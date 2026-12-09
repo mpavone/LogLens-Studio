@@ -153,4 +153,93 @@ public class BlockCacheTests
             Assert.Equal(data[off..(off + n)], buf[..n]);
         });
     }
+
+    /// <summary>Blocks every Read until <see cref="Release"/>; counts reads in flight.</summary>
+    private sealed class GatedSource(byte[] data) : IByteSource
+    {
+        private readonly ManualResetEventSlim _gate = new(false);
+        private int _inFlight;
+        public int MaxInFlight;
+        public readonly ManualResetEventSlim Entered = new(false);
+        public long Length => data.Length;
+        public void Release() => _gate.Set();
+
+        public int Read(long offset, Span<byte> destination)
+        {
+            int now = Interlocked.Increment(ref _inFlight);
+            InterlockedMax(ref MaxInFlight, now);
+            Entered.Set();
+            _gate.Wait(TimeSpan.FromSeconds(10));
+            Interlocked.Decrement(ref _inFlight);
+            if (offset >= data.Length) return 0;
+            var n = (int)Math.Min(destination.Length, data.Length - offset);
+            data.AsSpan((int)offset, n).CopyTo(destination);
+            return n;
+        }
+
+        private static void InterlockedMax(ref int target, int value)
+        {
+            int seen;
+            while ((seen = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, seen) != seen) { }
+        }
+    }
+
+    [Fact]
+    public void LargeAlignedReadOfUncachedBlocks_ReadsThemDirectlyWithoutCaching()
+    {
+        var data = Seq(100);
+        var src = new CountingSource(data);
+        var cache = new BlockCache(src, blockSize: 16);
+        var buf = new byte[64];
+        Assert.Equal(64, cache.Read(0, buf));
+        Assert.Equal(data[..64], buf);
+        Assert.Equal(1, src.Reads);          // one coalesced read of four blocks
+        Assert.Equal(0, cache.CachedBytes);  // a bulk scan does not evict what the viewer cached
+    }
+
+    [Fact]
+    public void LargeRead_UsesCachedBlocksAndReadsTheRest()
+    {
+        var data = Seq(100);
+        var src = new CountingSource(data);
+        var cache = new BlockCache(src, blockSize: 16);
+        cache.Read(16, new byte[1]);         // caches block 1
+        var buf = new byte[70];
+        Assert.Equal(70, cache.Read(0, buf));
+        Assert.Equal(data[..70], buf);
+        // block 1 cached; block 0 direct; blocks 2-3 direct (one read); block 4 partial → cached miss
+        Assert.Equal(4, src.Reads);
+        Assert.Equal(32, cache.CachedBytes);
+    }
+
+    [Fact]
+    public async Task MissesOnDifferentBlocks_ReadConcurrently()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var src = new GatedSource(Seq(100));
+        var cache = new BlockCache(src, blockSize: 16);
+        var a = Task.Run(() => cache.Read(0, new byte[1]), ct);
+        var b = Task.Run(() => cache.Read(32, new byte[1]), ct);
+        SpinWait.SpinUntil(() => Volatile.Read(ref src.MaxInFlight) == 2, TimeSpan.FromSeconds(5));
+        int maxInFlight = Volatile.Read(ref src.MaxInFlight);
+        src.Release();
+        await Task.WhenAll(a, b);
+        Assert.Equal(2, maxInFlight);
+    }
+
+    [Fact]
+    public async Task ClearDuringInFlightMiss_DoesNotWaitAndDropsTheStaleBlock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var src = new GatedSource(Seq(100));
+        var cache = new BlockCache(src, blockSize: 16);
+        var read = Task.Run(() => cache.Read(0, new byte[1]), ct);
+        Assert.True(src.Entered.Wait(TimeSpan.FromSeconds(5), ct));
+        var clear = Task.Run(cache.Clear, ct);
+        bool cleared = await Task.WhenAny(clear, Task.Delay(TimeSpan.FromSeconds(5), ct)) == clear;
+        src.Release();
+        Assert.True(cleared, "Clear blocked behind an inner read");
+        Assert.Equal(1, await read);
+        Assert.Equal(0, cache.CachedBytes);
+    }
 }

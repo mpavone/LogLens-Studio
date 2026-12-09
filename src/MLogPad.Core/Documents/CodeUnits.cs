@@ -29,6 +29,17 @@ internal sealed class CodeUnits
         return i < 0 ? -1 : i * 2;
     }
 
+    /// <summary>Index (a multiple of <see cref="Size"/>) of the last LF code unit, or -1.
+    /// A trailing partial code unit is ignored.</summary>
+    public int LastIndexOfLf(ReadOnlySpan<byte> bytes)
+    {
+        if (Size == 1) return bytes.LastIndexOf((byte)'\n');
+        var units = MemoryMarshal.Cast<byte, ushort>(bytes[..(bytes.Length & ~1)]);
+        ushort lf = _bigEndianUnits == BitConverter.IsLittleEndian ? (ushort)0x0A00 : (ushort)0x000A;
+        int i = units.LastIndexOf(lf); // vectorized
+        return i < 0 ? -1 : i * 2;
+    }
+
     /// <summary>True when the code unit at <paramref name="pos"/> is the ASCII character <paramref name="c"/>.</summary>
     public bool IsUnit(ReadOnlySpan<byte> bytes, int pos, char c)
     {

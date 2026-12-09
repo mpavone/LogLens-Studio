@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using MLogPad.Core.Documents;
 using MLogPad.Core.Search;
 using MLogPad.Core.Tests.TestSupport;
@@ -125,5 +127,57 @@ public class SearchEngineOptionsTests
     public async Task Regex_ZeroLengthMatches_Skipped()
     {
         Assert.Empty(await Run("abc\ndef", new SearchQuery("^", SearchMode.Regex)));
+    }
+
+    /// <summary>
+    /// Both search paths (byte pre-filter: case-sensitive literal; every line decoded: ignore case,
+    /// regex) agree with matching each <c>GetLine</c> text:
+    /// across chunk and buffer boundaries, LF/CRLF, a trailing CR without LF, multi-byte and
+    /// UTF-16 text, lines longer than the read buffer and an unterminated last line.
+    /// </summary>
+    [Theory]
+    [InlineData("utf-8", 16L)]
+    [InlineData("utf-8", 4096L)]
+    [InlineData("utf-8", 8L * 1024 * 1024)]
+    [InlineData("utf-16", 16L)]
+    [InlineData("utf-16", 8L * 1024 * 1024)]
+    [InlineData("utf-16BE", 64L)]
+    public async Task SearchPaths_MatchGetLine(string encodingName, long chunkBytes)
+    {
+        var rng = new Random(11);
+        string[] words = ["Needle", "needle", "hay", "NEEDLE!", "é", "日本", "x", "", "\r"];
+        var sb = new StringBuilder();
+        for (int i = 0; i < 3000; i++)
+        {
+            int n = rng.Next(0, 10);
+            for (int w = 0; w < n; w++) sb.Append(words[rng.Next(words.Length)]).Append(' ');
+            if (i % 500 == 7) sb.Append(new string('z', 5000)).Append("needle");
+            if (rng.Next(3) == 0) sb.Append("needle");
+            sb.Append(rng.Next(2) == 0 ? "\n" : "\r\n");
+        }
+        sb.Append("last needle\r");
+        using var f = TempFile.WithText(sb.ToString(), Encoding.GetEncoding(encodingName));
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        var engine = new SearchEngine(maxParallelism: 4, chunkBytes: chunkBytes);
+
+        foreach (var (query, regex) in new[]
+        {
+            (new SearchQuery("needle"), new Regex("needle")),
+            (new SearchQuery("日本 n"), new Regex("日本 n")),
+            (new SearchQuery("NEEDLE", MatchCase: false), new Regex("NEEDLE", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            (new SearchQuery("needle$", SearchMode.Regex), new Regex("needle$")),
+            (new SearchQuery("e+d", SearchMode.Regex, WholeWord: false), new Regex("e+d")),
+        })
+        {
+            var expected = new List<SearchHit>();
+            for (long line = 0; line < doc.LineCount; line++)
+                foreach (Match m in regex.Matches(doc.GetLine(line, int.MaxValue).Text))
+                    expected.Add(new SearchHit(line, m.Index, m.Length));
+            var hits = new List<SearchHit>();
+            await foreach (var hit in engine.FindAllAsync(doc, query, ct: Ct)) hits.Add(hit);
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, hits);
+        }
     }
 }

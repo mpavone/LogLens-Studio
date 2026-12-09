@@ -15,6 +15,7 @@ namespace MLogPad.Core.Search;
 public sealed class SearchEngine
 {
     private const int MaxReadBuffer = 1 << 20;
+    private const int InitialCharBuffer = 4096;
 
     private readonly int _parallelism;
     private readonly long _chunkBytes;
@@ -181,6 +182,8 @@ public sealed class SearchEngine
         private readonly int _unit;
         private readonly long _preamble;
         private readonly int _bufferSize;
+        private readonly System.Text.Encoding _encoding;
+        private readonly CodeUnits _units;
 
         /// <param name="chunkBytes">Also bounds the read buffer, so tiny chunks (tests) get tiny reads.</param>
         public Context(ITextDocument doc, LineMatcher matcher, long chunkBytes)
@@ -190,12 +193,11 @@ public sealed class SearchEngine
             var encoding = doc.Encoding;
             _unit = encoding.CodeUnitSize;
             _preamble = encoding.PreambleLength;
+            _encoding = encoding.Encoding;
+            _units = new CodeUnits(encoding);
             _needle = EncodeLossless(encoding, matcher.RequiredLiteral);
-            if (_needle is not null)
-            {
-                long size = Math.Max(Math.Min(MaxReadBuffer, chunkBytes), 2L * _needle.Length);
-                _bufferSize = (int)((size + 1) & ~1L);
-            }
+            long size = Math.Max(Math.Min(MaxReadBuffer, chunkBytes), 2L * (_needle?.Length ?? _unit));
+            _bufferSize = (int)((size + 1) & ~1L);
             DocumentStart = doc.FindNextLineStart(0);
             DocumentEnd = doc.ByteLength;
         }
@@ -210,30 +212,90 @@ public sealed class SearchEngine
         public List<SearchHit> ScanChunk(long start, long end, CancellationToken ct) =>
             _needle is null ? ScanLines(start, end, ct) : ScanBytes(start, end, ct);
 
+        /// <summary>
+        /// Reads the chunk in large buffers, splits it at LFs and matches each line decoded into a
+        /// reused char buffer: no per-line string, cache lookup or index lookup. A line longer than
+        /// the buffer is read whole through <see cref="ITextDocument.GetLine"/>. Lines are decoded
+        /// exactly as GetLine decodes them (content without LF or CR+LF), so positions agree.
+        /// </summary>
         private List<SearchHit> ScanLines(long start, long end, CancellationToken ct)
         {
             var hits = new List<SearchHit>();
-            long count = _doc.LineCount;
-            for (long line = _doc.LineAtOffset(start); line >= 0 && line < count; line++)
+            long line = _doc.LineAtOffset(start);
+            if (line < 0) return hits;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
+            char[] chars = ArrayPool<char>.Shared.Rent(InitialCharBuffer);
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var text = _doc.GetLine(line, int.MaxValue);
-                if (text.StartOffset >= end) break;
-                _matcher.FindAll(text.Text, line, hits);
+                long pos = start;
+                while (pos < end)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int want = (int)Math.Min(_bufferSize, end - pos);
+                    int n = _doc.ReadBytes(pos, buffer.AsSpan(0, want));
+                    var span = buffer.AsSpan(0, n);
+                    int lineStart = 0;
+                    while (true)
+                    {
+                        int lf = _units.IndexOfLf(span[lineStart..]);
+                        if (lf < 0) break;
+                        lf += lineStart;
+                        MatchLine(span[lineStart..ContentEnd(span, lineStart, lf)], line++, ref chars, hits);
+                        lineStart = lf + _unit;
+                    }
+                    if (pos + n >= end)
+                    {
+                        // Chunk end: what follows the last LF is the unterminated last line of the document.
+                        if (lineStart < n) MatchLine(span[lineStart..], line, ref chars, hits);
+                        return hits;
+                    }
+                    if (n < want) return hits; // short read: the file shrank
+                    if (lineStart == 0)
+                    {
+                        // No LF in a full buffer: a long line; let the document read it whole.
+                        var text = _doc.GetLine(line, int.MaxValue);
+                        _matcher.FindAll(text.Text, line, hits);
+                        if (text.NextLineStart <= pos) return hits; // end unknown: the document changed
+                        pos = text.NextLineStart;
+                        line++;
+                        continue;
+                    }
+                    pos += lineStart;
+                }
+                return hits;
             }
-            return hits;
+            finally
+            {
+                ArrayPool<char>.Shared.Return(chars);
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        /// <summary>Decodes a line into <paramref name="chars"/> (grown from the pool when too small) and matches it.</summary>
+        private void MatchLine(ReadOnlySpan<byte> bytes, long line, ref char[] chars, List<SearchHit> hits)
+        {
+            int max = _encoding.GetMaxCharCount(bytes.Length);
+            if (max > chars.Length)
+            {
+                ArrayPool<char>.Shared.Return(chars);
+                chars = ArrayPool<char>.Shared.Rent(max);
+            }
+            int count = _encoding.GetChars(bytes, chars);
+            _matcher.FindAll(chars.AsSpan(0, count), line, hits);
         }
 
         /// <summary>
         /// Reads the chunk through a sliding buffer (overlapping by the needle length minus one
-        /// code unit) and decodes only the lines holding a byte hit. A match never crosses a line
-        /// end and chunks end at line starts, so every match lies inside one chunk.
+        /// code unit) and decodes only the lines holding a byte hit, straight from the buffer when
+        /// it holds the whole line (else through <see cref="ITextDocument.GetLine"/>). A match never
+        /// crosses a line end and chunks end at line starts, so every match lies inside one chunk.
         /// </summary>
         private List<SearchHit> ScanBytes(long start, long end, CancellationToken ct)
         {
             var hits = new List<SearchHit>();
             byte[] needle = _needle!;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
+            char[] chars = ArrayPool<char>.Shared.Rent(InitialCharBuffer);
             try
             {
                 long pos = start;
@@ -244,6 +306,11 @@ public sealed class SearchEngine
                     int want = (int)Math.Min(_bufferSize, end - pos);
                     int n = _doc.ReadBytes(pos, buffer.AsSpan(0, want));
                     var span = buffer.AsSpan(0, n);
+                    bool atChunkEnd = pos + n >= end;
+                    // Code units of the buffer line up with the document's (always, but for a broken
+                    // odd-length UTF-16 tail); only then may LFs be searched in it.
+                    bool aligned = _unit == 1 || ((pos - _preamble) & 1) == 0;
+                    bool startsAtLine = pos == start || pos == resume;
                     int from = 0;
                     while (n - from >= needle.Length)
                     {
@@ -255,10 +322,15 @@ public sealed class SearchEngine
 
                         long line = _doc.LineAtOffset(offset);
                         if (line < 0) return hits; // not indexed: the document changed under us
-                        var text = _doc.GetLine(line, int.MaxValue);
-                        _matcher.FindAll(text.Text, line, hits);
-                        if (text.NextLineStart <= offset) return hits; // end unknown: document changed
-                        resume = text.NextLineStart;
+                        long next = aligned ? MatchLineInBuffer(span, pos, at, startsAtLine, atChunkEnd, line, ref chars, hits) : -1;
+                        if (next < 0)
+                        {
+                            var text = _doc.GetLine(line, int.MaxValue);
+                            _matcher.FindAll(text.Text, line, hits);
+                            next = text.NextLineStart;
+                            if (next <= offset) return hits; // end unknown: document changed
+                        }
+                        resume = next;
                         if (resume >= pos + n) break;
                         from = (int)(resume - pos);
                     }
@@ -269,9 +341,39 @@ public sealed class SearchEngine
             }
             finally
             {
+                ArrayPool<char>.Shared.Return(chars);
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
+
+        /// <summary>
+        /// Matches line <paramref name="line"/>, which holds buffer position <paramref name="at"/>,
+        /// when the buffer holds all of it: it starts after an LF in the buffer (or at the buffer
+        /// start when that is a line start) and ends at an LF in the buffer (or at the chunk end).
+        /// Returns the next line start, or -1 when the line is not wholly in the buffer.
+        /// </summary>
+        private long MatchLineInBuffer(ReadOnlySpan<byte> span, long spanStart, int at, bool startsAtLine,
+            bool atChunkEnd, long line, ref char[] chars, List<SearchHit> hits)
+        {
+            int lfBefore = _units.LastIndexOfLf(span[..at]);
+            if (lfBefore < 0 && !startsAtLine) return -1;
+            int lineStart = lfBefore < 0 ? 0 : lfBefore + _unit;
+
+            int lfAfter = _units.IndexOfLf(span[at..]);
+            if (lfAfter < 0)
+            {
+                if (!atChunkEnd) return -1;
+                MatchLine(span[lineStart..], line, ref chars, hits); // unterminated last line
+                return spanStart + span.Length;
+            }
+            int lf = at + lfAfter;
+            MatchLine(span[lineStart..ContentEnd(span, lineStart, lf)], line, ref chars, hits);
+            return spanStart + lf + _unit;
+        }
+
+        /// <summary>End of the content of the line [<paramref name="lineStart"/>, <paramref name="lf"/>]: before a CR+LF or LF.</summary>
+        private int ContentEnd(ReadOnlySpan<byte> span, int lineStart, int lf) =>
+            lf > lineStart && _units.IsUnit(span, lf - _unit, '\r') ? lf - _unit : lf;
 
         /// <summary>
         /// The bytes of <paramref name="literal"/> when decoding them gives back exactly the literal

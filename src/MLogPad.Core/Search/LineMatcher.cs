@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -15,6 +16,9 @@ internal sealed class LineMatcher
     private readonly StringComparison _comparison;
     private readonly bool _wholeWord;
     private readonly Regex? _regex;
+    // Equivalent Regex instances, one per concurrent caller: a Regex used by several threads at
+    // once builds a new matching engine runner per call for all but one of them (allocation churn).
+    private readonly ConcurrentBag<Regex> _regexPool = new();
 
     private LineMatcher(string pattern, StringComparison comparison, bool wholeWord, Regex? regex)
     {
@@ -22,6 +26,7 @@ internal sealed class LineMatcher
         _comparison = comparison;
         _wholeWord = wholeWord;
         _regex = regex;
+        if (regex is not null) _regexPool.Add(regex);
     }
 
     /// <summary>
@@ -62,42 +67,39 @@ internal sealed class LineMatcher
 
     /// <summary>Appends the matches in <paramref name="text"/> (line <paramref name="line"/>) to <paramref name="hits"/>.</summary>
     /// <exception cref="InvalidSearchPatternException">A regex match timed out.</exception>
-    public void FindAll(string text, long line, List<SearchHit> hits)
+    public void FindAll(ReadOnlySpan<char> text, long line, List<SearchHit> hits)
     {
         if (_regex is null) FindLiteral(text, line, hits);
         else FindRegex(text, line, hits);
     }
 
-    private void FindLiteral(string text, long line, List<SearchHit> hits)
+    private void FindLiteral(ReadOnlySpan<char> text, long line, List<SearchHit> hits)
     {
         int length = _pattern.Length;
         int from = 0;
         while (from <= text.Length - length)
         {
-            int i = text.IndexOf(_pattern, from, _comparison);
+            int i = text[from..].IndexOf(_pattern, _comparison);
             if (i < 0) return;
+            i += from;
             if (_wholeWord && !IsWholeWord(text, i, length)) { from = i + 1; continue; }
             hits.Add(new SearchHit(line, i, length));
             from = i + length;
         }
     }
 
-    private void FindRegex(string text, long line, List<SearchHit> hits)
+    private void FindRegex(ReadOnlySpan<char> text, long line, List<SearchHit> hits)
     {
         try
         {
-            int from = 0;
-            while (from <= text.Length)
+            var regex = _regexPool.TryTake(out var pooled) ? pooled : new Regex(_regex!.ToString(), _regex.Options, _regex.MatchTimeout);
+            try
             {
-                var m = _regex!.Match(text, from);
-                if (!m.Success) return;
-                if (m.Length == 0 || (_wholeWord && !IsWholeWord(text, m.Index, m.Length)))
-                {
-                    from = m.Index + 1;
-                    continue;
-                }
-                hits.Add(new SearchHit(line, m.Index, m.Length));
-                from = m.Index + m.Length;
+                MatchRegex(regex, text, line, hits);
+            }
+            finally
+            {
+                _regexPool.Add(regex);
             }
         }
         catch (RegexMatchTimeoutException ex)
@@ -106,14 +108,32 @@ internal sealed class LineMatcher
         }
     }
 
-    private static bool IsWholeWord(string text, int start, int length)
+    private void MatchRegex(Regex regex, ReadOnlySpan<char> text, long line, List<SearchHit> hits)
+    {
+        int from = 0;
+        while (from <= text.Length)
+        {
+            var matches = regex.EnumerateMatches(text, from);
+            if (!matches.MoveNext()) return;
+            var m = matches.Current;
+            if (m.Length == 0 || (_wholeWord && !IsWholeWord(text, m.Index, m.Length)))
+            {
+                from = m.Index + 1;
+                continue;
+            }
+            hits.Add(new SearchHit(line, m.Index, m.Length));
+            from = m.Index + m.Length;
+        }
+    }
+
+    private static bool IsWholeWord(ReadOnlySpan<char> text, int start, int length)
     {
         if (start > 0 &&
-            Rune.DecodeLastFromUtf16(text.AsSpan(0, start), out var before, out _) == OperationStatus.Done &&
+            Rune.DecodeLastFromUtf16(text[..start], out var before, out _) == OperationStatus.Done &&
             IsWordRune(before)) return false;
         int end = start + length;
         if (end < text.Length &&
-            Rune.DecodeFromUtf16(text.AsSpan(end), out var after, out _) == OperationStatus.Done &&
+            Rune.DecodeFromUtf16(text[end..], out var after, out _) == OperationStatus.Done &&
             IsWordRune(after)) return false;
         return true;
     }
