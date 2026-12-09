@@ -1,0 +1,37 @@
+using MLogPad.Core.Text;
+
+namespace MLogPad.Core.Documents;
+
+/// <summary>Read access to a (possibly still indexing) text document. All members are thread-safe.</summary>
+public interface ITextDocument
+{
+    DetectedEncoding Encoding { get; }
+
+    /// <summary>Length in bytes as last observed.</summary>
+    long ByteLength { get; }
+
+    /// <summary>Lines indexed so far.</summary>
+    long LineCount { get; }
+
+    bool IsIndexComplete { get; }
+
+    LineEnding DominantLineEnding { get; }
+
+    /// <summary>Reads indexed line <paramref name="line"/> (0 ≤ line &lt; LineCount).</summary>
+    LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes);
+
+    /// <summary>Reads the line starting at <paramref name="startOffset"/>; needs no index.</summary>
+    LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes);
+
+    /// <summary>First line start ≥ <paramref name="byteOffset"/>; ByteLength if none.</summary>
+    long FindNextLineStart(long byteOffset);
+
+    /// <summary>Line containing <paramref name="byteOffset"/>; -1 if the offset is not yet indexed.</summary>
+    long LineAtOffset(long byteOffset);
+
+    int ReadBytes(long offset, Span<byte> destination);
+
+    Task WaitForIndexAsync(CancellationToken ct = default);
+
+    event EventHandler<DocumentChangedEventArgs>? Changed;
+}

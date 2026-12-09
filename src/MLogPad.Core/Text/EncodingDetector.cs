@@ -9,13 +9,15 @@ public static class EncodingDetector
 
     static EncodingDetector() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-    public static DetectedEncoding Detect(ReadOnlySpan<byte> sample, int fallbackCodePage = 1252)
+    /// <param name="sampleIsWholeFile">True when <paramref name="sample"/> is the entire file, so a
+    /// trailing incomplete UTF-8 sequence is genuinely invalid rather than cut by the sample size.</param>
+    public static DetectedEncoding Detect(ReadOnlySpan<byte> sample, int fallbackCodePage = 1252, bool sampleIsWholeFile = false)
     {
         if (sample.StartsWith(Utf8Bom)) return Make(TextEncodingKind.Utf8Bom, 3, fallbackCodePage);
         if (sample.StartsWith(Utf16LeBom)) return Make(TextEncodingKind.Utf16LE, 2, fallbackCodePage);
         if (sample.StartsWith(Utf16BeBom)) return Make(TextEncodingKind.Utf16BE, 2, fallbackCodePage);
 
-        var body = sample[..(sample.Length - IncompleteTailLength(sample))];
+        var body = sampleIsWholeFile ? sample : sample[..(sample.Length - IncompleteTailLength(sample))];
         return Utf8.IsValid(body)
             ? Make(TextEncodingKind.Utf8, 0, fallbackCodePage)
             : Make(TextEncodingKind.SingleByte, 0, fallbackCodePage);

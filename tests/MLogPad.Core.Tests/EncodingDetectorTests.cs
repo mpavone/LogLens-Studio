@@ -111,4 +111,18 @@ public class EncodingDetectorTests
     [InlineData(new byte[] { 0x61, 0x80, 0x62 }, TextEncodingKind.SingleByte)]        // stray continuation
     public void Detect_TailHandling(byte[] sample, TextEncodingKind kind)
         => Assert.Equal(kind, EncodingDetector.Detect(sample).Kind);
+
+    [Fact]
+    public void Detect_WholeFileEndingInLeadByte_IsSingleByte()
+    {
+        byte[] sample = [0x63, 0x61, 0x66, 0xE9]; // "caf" + Latin-1 é
+        Assert.Equal(TextEncodingKind.SingleByte, EncodingDetector.Detect(sample, sampleIsWholeFile: true).Kind);
+    }
+
+    [Fact]
+    public void Detect_PartialSampleEndingInLeadByte_IsUtf8()
+    {
+        byte[] sample = [0x63, 0x61, 0x66, 0xE9];
+        Assert.Equal(TextEncodingKind.Utf8, EncodingDetector.Detect(sample, sampleIsWholeFile: false).Kind);
+    }
 }
