@@ -52,6 +52,7 @@ public sealed class SearchEngine
         ArgumentOutOfRangeException.ThrowIfNegative(fromLine);
         ArgumentOutOfRangeException.ThrowIfNegative(fromChar);
         var matcher = LineMatcher.Create(query);
+        await LeaveCallerThread();
         await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
         var context = new Context(doc, matcher, _chunkBytes);
 
@@ -99,12 +100,22 @@ public sealed class SearchEngine
     private async IAsyncEnumerable<SearchHit> FindAllCoreAsync(ITextDocument doc, LineMatcher matcher,
         IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
     {
+        await LeaveCallerThread();
         await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
         var context = new Context(doc, matcher, _chunkBytes);
         var chunks = PlanChunks(doc, context.DocumentStart, context.DocumentEnd);
         await foreach (var hit in ScanAsync(context, chunks, backward: false, progress, ct).ConfigureAwait(false))
             yield return hit;
     }
+
+    /// <summary>
+    /// Continues on the thread pool. A complete index makes WaitForIndexAsync finish
+    /// synchronously, so without this the first line reads and matches (a regex may run up to its
+    /// timeout) would run on the caller's (UI) thread. Unlike Task.Yield it never resumes on the
+    /// caller's SynchronizationContext.
+    /// </summary>
+    private static ConfiguredTaskAwaitable LeaveCallerThread() =>
+        Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
     /// <summary>
     /// Splits [<paramref name="start"/>, <paramref name="end"/>) at line starts into ranges of

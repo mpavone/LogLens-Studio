@@ -26,6 +26,63 @@ public class SearchEngineTests
         return hits;
     }
 
+    /// <summary>Starts <paramref name="start"/> on a dedicated thread (no synchronization context,
+    /// so continuations never come back to it) and returns that thread and the started task.</summary>
+    private static (Thread Thread, Task Task) StartOnDedicatedThread(Func<Task> start)
+    {
+        Task? task = null;
+        var thread = new Thread(() => task = start());
+        thread.Start();
+        thread.Join();
+        return (thread, task!);
+    }
+
+    [Fact]
+    public async Task FindNext_DoesNoLineWorkOnCallerThread()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+        var rec = new RecordingDocument(doc);
+        Task<SearchHit?>? find = null;
+
+        var (caller, task) = StartOnDedicatedThread(() =>
+            find = new SearchEngine().FindNextAsync(rec, new SearchQuery("error"), 0, 0, ct: Ct));
+        await task;
+
+        Assert.Equal(new SearchHit(0, 0, 5), await find!);
+        Assert.NotEmpty(rec.ReadThreads);
+        Assert.DoesNotContain(caller, rec.ReadThreads);
+    }
+
+    [Fact]
+    public async Task FindAllAndCount_DoNoLineWorkOnCallerThread()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+        var rec = new RecordingDocument(doc);
+        var engine = new SearchEngine();
+        IAsyncEnumerator<SearchHit>? e = null;
+
+        var (caller1, first) = StartOnDedicatedThread(() =>
+        {
+            e = engine.FindAllAsync(rec, new SearchQuery("error"), ct: Ct).GetAsyncEnumerator(Ct);
+            return e.MoveNextAsync().AsTask();
+        });
+        await first;
+        Assert.Equal(new SearchHit(0, 0, 5), e!.Current);
+        await e.DisposeAsync();
+
+        Task<long>? count = null;
+        var (caller2, task) = StartOnDedicatedThread(() =>
+            count = engine.CountAsync(rec, new SearchQuery("error"), ct: Ct));
+        await task;
+        Assert.Equal(3, await count!);
+
+        Assert.NotEmpty(rec.ReadThreads);
+        Assert.DoesNotContain(caller1, rec.ReadThreads);
+        Assert.DoesNotContain(caller2, rec.ReadThreads);
+    }
+
     [Fact]
     public async Task FindAll_ReturnsHitsInOrder()
     {
