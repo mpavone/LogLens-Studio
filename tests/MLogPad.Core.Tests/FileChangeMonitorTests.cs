@@ -1,0 +1,111 @@
+using MLogPad.Core.IO;
+using MLogPad.Core.Tests.TestSupport;
+
+namespace MLogPad.Core.Tests;
+
+public class FileChangeMonitorTests
+{
+    private static void Overwrite(string path, int offset, byte value)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        fs.Position = offset;
+        fs.WriteByte(value);
+    }
+
+    [Fact]
+    public void Append_ReportsGrew_ThenNull()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        Assert.Null(monitor.Poll());
+        f.AppendText("x");
+        Assert.Equal(new FileChange(FileChangeKind.Grew, 10, 11), monitor.Poll());
+        Assert.Null(monitor.Poll());
+    }
+
+    [Fact]
+    public void Truncate_ReportsShrunk()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        f.Truncate(4);
+        Assert.Equal(new FileChange(FileChangeKind.Shrunk, 10, 4), monitor.Poll());
+        Assert.Null(monitor.Poll());
+    }
+
+    [Fact]
+    public void InPlaceRewrite_ReportsReplaced()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        Overwrite(f.Path, 0, (byte)'X');
+        Assert.Equal(FileChangeKind.Replaced, monitor.Poll()?.Kind);
+        Assert.Null(monitor.Poll());
+    }
+
+    [Fact]
+    public void MoveAndRecreate_ReportsRotatedOnce()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        var moved = f.Path + ".1";
+        try
+        {
+            File.Move(f.Path, moved);
+            File.WriteAllText(f.Path, "new");
+            Assert.Equal(FileChangeKind.Rotated, monitor.Poll()?.Kind);
+            Assert.Null(monitor.Poll());
+        }
+        finally
+        {
+            File.Delete(moved);
+        }
+    }
+
+    [Fact]
+    public void Delete_ReportsDeletedOnce()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        File.Delete(f.Path);
+        Assert.Equal(FileChangeKind.Deleted, monitor.Poll()?.Kind);
+        Assert.Null(monitor.Poll());
+    }
+
+    [Fact]
+    public void SmallFileGrowingPastSampleSize_ReportsGrew()
+    {
+        using var f = TempFile.WithBytes(new byte[100]);
+        using var source = FileSource.Open(f.Path);
+        var monitor = new FileChangeMonitor(source);
+        f.AppendBytes(new byte[4900]);
+        Assert.Equal(new FileChange(FileChangeKind.Grew, 100, 5000), monitor.Poll());
+        Assert.Null(monitor.Poll());
+    }
+
+    [Fact]
+    public void Detached_InPlaceRewrite_ReportsReplaced()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path, LockMode.Detached);
+        var monitor = new FileChangeMonitor(source);
+        Overwrite(f.Path, 0, (byte)'X');
+        Assert.Equal(FileChangeKind.Replaced, monitor.Poll()?.Kind);
+    }
+
+    [Fact]
+    public void Detached_Delete_ReportsDeleted()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path, LockMode.Detached);
+        var monitor = new FileChangeMonitor(source);
+        File.Delete(f.Path);
+        Assert.Equal(FileChangeKind.Deleted, monitor.Poll()?.Kind);
+        Assert.Null(monitor.Poll());
+    }
+}
