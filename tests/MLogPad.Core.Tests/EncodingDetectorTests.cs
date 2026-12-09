@@ -93,4 +93,22 @@ public class EncodingDetectorTests
         Assert.Equal(0, b.PreambleLength);
         Assert.Equal(1251, b.Encoding.CodePage);
     }
+
+    [Theory]
+    [InlineData(new byte[] { 0x61, 0xC3 }, TextEncodingKind.Utf8)]                    // 2-byte lead
+    [InlineData(new byte[] { 0x61, 0xE2, 0x82 }, TextEncodingKind.Utf8)]              // 3-byte, 2 of 3
+    [InlineData(new byte[] { 0x61, 0xE2 }, TextEncodingKind.Utf8)]                    // 3-byte, 1 of 3
+    [InlineData(new byte[] { 0x61, 0xF0, 0x9F, 0x98 }, TextEncodingKind.Utf8)]        // emoji, 3 of 4
+    [InlineData(new byte[] { 0x61, 0xF0, 0x9F }, TextEncodingKind.Utf8)]              // continuation walk
+    [InlineData(new byte[] { 0x61, 0xF0 }, TextEncodingKind.Utf8)]
+    [InlineData(new byte[] { 0x61, 0x62, 0x63, 0xFF }, TextEncodingKind.SingleByte)]  // never a lead
+    [InlineData(new byte[] { 0x61, 0xF5 }, TextEncodingKind.SingleByte)]
+    [InlineData(new byte[] { 0x61, 0xC0 }, TextEncodingKind.SingleByte)]
+    [InlineData(new byte[] { 0x61, 0xE0, 0x80 }, TextEncodingKind.SingleByte)]        // overlong
+    [InlineData(new byte[] { 0x61, 0xF4, 0x90 }, TextEncodingKind.SingleByte)]        // > U+10FFFF
+    [InlineData(new byte[] { 0x61, 0xED, 0xA0 }, TextEncodingKind.SingleByte)]        // surrogate
+    [InlineData(new byte[] { 0x61, 0x62, 0xE9, 0x63, 0x64 }, TextEncodingKind.SingleByte)] // invalid mid-sample
+    [InlineData(new byte[] { 0x61, 0x80, 0x62 }, TextEncodingKind.SingleByte)]        // stray continuation
+    public void Detect_TailHandling(byte[] sample, TextEncodingKind kind)
+        => Assert.Equal(kind, EncodingDetector.Detect(sample).Kind);
 }

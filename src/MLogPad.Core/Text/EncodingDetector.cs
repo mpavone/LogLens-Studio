@@ -61,8 +61,28 @@ public static class EncodingDetector
         {
             byte b = s[^back];
             if ((b & 0xC0) == 0x80) continue; // continuation, keep looking for the lead
-            int need = b >= 0xF0 && b <= 0xF4 ? 4 : b >= 0xE0 ? 3 : b >= 0xC2 && b < 0xE0 ? 2 : 0;
-            return need > back ? back : 0;
+            int need = b switch
+            {
+                >= 0xC2 and <= 0xDF => 2,
+                >= 0xE0 and <= 0xEF => 3,
+                >= 0xF0 and <= 0xF4 => 4,
+                _ => 0, // 0xC0/0xC1/0xF5..0xFF can never start a sequence
+            };
+            if (need <= back) return 0;
+            if (back >= 2)
+            {
+                byte second = s[^(back - 1)];
+                bool ok = b switch
+                {
+                    0xE0 => second >= 0xA0,
+                    0xED => second <= 0x9F,
+                    0xF0 => second >= 0x90,
+                    0xF4 => second <= 0x8F,
+                    _ => true,
+                };
+                if (!ok) return 0;
+            }
+            return back;
         }
         return 0;
     }
