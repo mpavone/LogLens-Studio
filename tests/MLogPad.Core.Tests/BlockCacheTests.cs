@@ -60,6 +60,22 @@ public class BlockCacheTests
     }
 
     [Fact]
+    public void CacheHitPromotesBlockSoItSurvivesEviction()
+    {
+        var src = new CountingSource(Seq(100));
+        var cache = new BlockCache(src, blockSize: 16, budgetBytes: 32);
+        var buf = new byte[1];
+        cache.Read(0, buf); cache.Read(16, buf);
+        cache.Read(0, buf);   // hit: promotes block 0
+        cache.Read(32, buf);  // evicts block 1 (LRU), not block 0
+        Assert.Equal(3, src.Reads);
+        cache.Read(0, buf);
+        Assert.Equal(3, src.Reads);
+        cache.Read(16, buf);
+        Assert.Equal(4, src.Reads);
+    }
+
+    [Fact]
     public void InvalidateFromDropsAffectedBlocksOnly()
     {
         var src = new CountingSource(Seq(100));
