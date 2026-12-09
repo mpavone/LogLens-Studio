@@ -1,0 +1,96 @@
+using System.Text;
+using MLogPad.Core.Text;
+
+namespace MLogPad.Core.Tests;
+
+public class EncodingDetectorTests
+{
+    [Theory]
+    [InlineData(new byte[] { 0xEF, 0xBB, 0xBF, 0x61 }, TextEncodingKind.Utf8Bom, 3)]
+    [InlineData(new byte[] { 0xFF, 0xFE, 0x61, 0x00 }, TextEncodingKind.Utf16LE, 2)]
+    [InlineData(new byte[] { 0xFE, 0xFF, 0x00, 0x61 }, TextEncodingKind.Utf16BE, 2)]
+    public void Detect_Bom(byte[] sample, TextEncodingKind kind, int preamble)
+    {
+        var d = EncodingDetector.Detect(sample);
+        Assert.Equal(kind, d.Kind);
+        Assert.Equal(preamble, d.PreambleLength);
+        Assert.Empty(d.Encoding.GetPreamble());
+    }
+
+    [Fact]
+    public void Detect_Utf8WithoutBom()
+    {
+        var d = EncodingDetector.Detect(Encoding.UTF8.GetBytes("héllo"));
+        Assert.Equal(TextEncodingKind.Utf8, d.Kind);
+        Assert.Equal(0, d.PreambleLength);
+        Assert.Equal(1, d.CodeUnitSize);
+    }
+
+    [Fact]
+    public void Detect_TruncatedTrailingSequence_StillUtf8()
+    {
+        byte[] sample = [0x61, 0x62, 0xC3];
+        Assert.Equal(TextEncodingKind.Utf8, EncodingDetector.Detect(sample).Kind);
+    }
+
+    [Fact]
+    public void Detect_Latin1_IsSingleByte()
+    {
+        var d = EncodingDetector.Detect(new byte[] { 0x68, 0xE9, 0x6C });
+        Assert.Equal(TextEncodingKind.SingleByte, d.Kind);
+        Assert.Equal(1252, d.Encoding.CodePage);
+        Assert.Equal("hél", d.Encoding.GetString([0x68, 0xE9, 0x6C]));
+    }
+
+    [Fact]
+    public void Detect_Empty_IsUtf8()
+    {
+        var d = EncodingDetector.Detect([]);
+        Assert.Equal(TextEncodingKind.Utf8, d.Kind);
+        Assert.Equal(0, d.PreambleLength);
+    }
+
+    [Fact]
+    public void Utf8Encoding_ReplacesInvalidBytes()
+    {
+        var d = EncodingDetector.Detect([]);
+        Assert.Equal("�", d.Encoding.GetString([0xFF]));
+    }
+
+    [Fact]
+    public void Utf16_CodeUnitSizeIsTwo()
+    {
+        Assert.Equal(2, EncodingDetector.Detect(new byte[] { 0xFF, 0xFE }).CodeUnitSize);
+    }
+
+    [Fact]
+    public void FromEncoding_KeepsMatchingBom()
+    {
+        var d = EncodingDetector.FromEncoding(Encoding.Unicode, new byte[] { 0xFF, 0xFE, 0x61, 0 });
+        Assert.Equal(TextEncodingKind.Utf16LE, d.Kind);
+        Assert.Equal(2, d.PreambleLength);
+    }
+
+    [Fact]
+    public void FromEncoding_NonMatchingBom_ZeroPreamble()
+    {
+        var d = EncodingDetector.FromEncoding(Encoding.Unicode, new byte[] { 0x61, 0 });
+        Assert.Equal(TextEncodingKind.Utf16LE, d.Kind);
+        Assert.Equal(0, d.PreambleLength);
+        var u = EncodingDetector.FromEncoding(Encoding.UTF8, new byte[] { 0xFF, 0xFE });
+        Assert.Equal(TextEncodingKind.Utf8, u.Kind);
+        Assert.Equal(0, u.PreambleLength);
+    }
+
+    [Fact]
+    public void FromEncoding_Utf8Bom_And_SingleByte()
+    {
+        var a = EncodingDetector.FromEncoding(Encoding.UTF8, new byte[] { 0xEF, 0xBB, 0xBF, 0x61 });
+        Assert.Equal(TextEncodingKind.Utf8Bom, a.Kind);
+        Assert.Equal(3, a.PreambleLength);
+        var b = EncodingDetector.FromEncoding(Encoding.GetEncoding(1251), new byte[] { 0xEF, 0xBB, 0xBF });
+        Assert.Equal(TextEncodingKind.SingleByte, b.Kind);
+        Assert.Equal(0, b.PreambleLength);
+        Assert.Equal(1251, b.Encoding.CodePage);
+    }
+}

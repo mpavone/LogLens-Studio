@@ -1,0 +1,69 @@
+using System.Text;
+using System.Text.Unicode;
+
+namespace MLogPad.Core.Text;
+
+public static class EncodingDetector
+{
+    public const int SampleSize = 65536;
+
+    static EncodingDetector() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+    public static DetectedEncoding Detect(ReadOnlySpan<byte> sample, int fallbackCodePage = 1252)
+    {
+        if (sample.StartsWith(Utf8Bom)) return Make(TextEncodingKind.Utf8Bom, 3, fallbackCodePage);
+        if (sample.StartsWith(Utf16LeBom)) return Make(TextEncodingKind.Utf16LE, 2, fallbackCodePage);
+        if (sample.StartsWith(Utf16BeBom)) return Make(TextEncodingKind.Utf16BE, 2, fallbackCodePage);
+
+        var body = sample[..(sample.Length - IncompleteTailLength(sample))];
+        return Utf8.IsValid(body)
+            ? Make(TextEncodingKind.Utf8, 0, fallbackCodePage)
+            : Make(TextEncodingKind.SingleByte, 0, fallbackCodePage);
+    }
+
+    public static DetectedEncoding FromEncoding(Encoding encoding, ReadOnlySpan<byte> sample)
+    {
+        switch (encoding.CodePage)
+        {
+            case 65001:
+                return sample.StartsWith(Utf8Bom)
+                    ? Make(TextEncodingKind.Utf8Bom, 3, 1252)
+                    : Make(TextEncodingKind.Utf8, 0, 1252);
+            case 1200:
+                return Make(TextEncodingKind.Utf16LE, sample.StartsWith(Utf16LeBom) ? 2 : 0, 1252);
+            case 1201:
+                return Make(TextEncodingKind.Utf16BE, sample.StartsWith(Utf16BeBom) ? 2 : 0, 1252);
+            default:
+                return Make(TextEncodingKind.SingleByte, 0, encoding.CodePage);
+        }
+    }
+
+    private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
+    private static readonly byte[] Utf16LeBom = [0xFF, 0xFE];
+    private static readonly byte[] Utf16BeBom = [0xFE, 0xFF];
+
+    private static DetectedEncoding Make(TextEncodingKind kind, int preamble, int codePage)
+    {
+        Encoding encoding = kind switch
+        {
+            TextEncodingKind.Utf8 or TextEncodingKind.Utf8Bom => new UTF8Encoding(false, false),
+            TextEncodingKind.Utf16LE => new UnicodeEncoding(false, false, false),
+            TextEncodingKind.Utf16BE => new UnicodeEncoding(true, false, false),
+            _ => Encoding.GetEncoding(codePage, EncoderFallback.ReplacementFallback, DecoderFallback.ReplacementFallback),
+        };
+        return new DetectedEncoding(kind, encoding, preamble);
+    }
+
+    /// <summary>Length (0..3) of a trailing, incomplete-but-so-far-valid UTF-8 sequence.</summary>
+    private static int IncompleteTailLength(ReadOnlySpan<byte> s)
+    {
+        for (int back = 1; back <= 3 && back <= s.Length; back++)
+        {
+            byte b = s[^back];
+            if ((b & 0xC0) == 0x80) continue; // continuation, keep looking for the lead
+            int need = b >= 0xF0 && b <= 0xF4 ? 4 : b >= 0xE0 ? 3 : b >= 0xC2 && b < 0xE0 ? 2 : 0;
+            return need > back ? back : 0;
+        }
+        return 0;
+    }
+}
