@@ -132,8 +132,9 @@ public sealed class FileChangeMonitor
     private FileChange Accept(FileChangeKind kind, long newLength)
     {
         var change = new FileChange(kind, _length, newLength);
+        var fingerprint = FileFingerprint.Compute(_source); // may throw: keep baseline untouched then
         _length = newLength;
-        _fingerprint = FileFingerprint.Compute(_source);
+        _fingerprint = fingerprint;
         return change;
     }
 

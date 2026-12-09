@@ -134,4 +134,26 @@ public class FileChangeMonitorTests
         fail = true;
         Assert.Null(monitor.Poll());
     }
+
+    [Fact]
+    public void Detached_FingerprintReadFailsInAccept_BaselineKept_ShrunkReportedNextPoll()
+    {
+        using var f = TempFile.WithText("0123456789");
+        var failOnce = false;
+        using var source = FileSource.Open(f.Path, LockMode.Detached, (path, _) =>
+        {
+            if (failOnce)
+            {
+                failOnce = false;
+                throw new IOException("sharing violation");
+            }
+            return File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        });
+        var monitor = new FileChangeMonitor(source);
+        f.Truncate(4);
+        failOnce = true;
+        Assert.Null(monitor.Poll());
+        Assert.Equal(new FileChange(FileChangeKind.Shrunk, 10, 4), monitor.Poll());
+        Assert.Null(monitor.Poll());
+    }
 }
