@@ -6,6 +6,7 @@ namespace MLogPad.Core.IO;
 public sealed class FileSource : IByteSource, IDisposable
 {
     private SafeFileHandle? _handle;
+    private readonly Func<string, LockMode, SafeFileHandle> _opener;
 
     public string Path { get; }
     public LockMode LockMode { get; private set; }
@@ -14,11 +15,19 @@ public sealed class FileSource : IByteSource, IDisposable
     /// <summary>True when the OS only offers advisory locks (everything but Windows).</summary>
     public static bool LocksAreAdvisory => !OperatingSystem.IsWindows();
 
-    private FileSource(string path) => Path = path;
-
-    public static FileSource Open(string path, LockMode lockMode = LockMode.None)
+    private FileSource(string path, Func<string, LockMode, SafeFileHandle> opener)
     {
-        var source = new FileSource(path);
+        Path = path;
+        _opener = opener;
+    }
+
+    public static FileSource Open(string path, LockMode lockMode = LockMode.None) =>
+        Open(path, lockMode, OpenOsHandle);
+
+    /// <summary>Test seam: lets tests control how handles are opened.</summary>
+    internal static FileSource Open(string path, LockMode lockMode, Func<string, LockMode, SafeFileHandle> opener)
+    {
+        var source = new FileSource(path, opener);
         try
         {
             source.Apply(lockMode);
@@ -48,7 +57,7 @@ public sealed class FileSource : IByteSource, IDisposable
         // Detached: open, read, close on every call.
         try
         {
-            using var h = OpenHandle(LockMode.Detached);
+            using var h = _opener(Path, LockMode.Detached);
             return ReadAll(h, offset, destination);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -69,7 +78,18 @@ public sealed class FileSource : IByteSource, IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            try { Apply(previous); } catch (Exception) when (previous == LockMode.Detached) { }
+            try
+            {
+                Apply(previous);
+            }
+            catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException)
+            {
+                // Could not restore the previous lock either: fall back to a consistent
+                // handle-less state (reads keep working) and report both failures.
+                _handle = null;
+                LockMode = LockMode.Detached;
+                throw new FileLockException(Path, mode, new AggregateException(e, rollback));
+            }
             throw new FileLockException(Path, mode, e);
         }
     }
@@ -78,7 +98,7 @@ public sealed class FileSource : IByteSource, IDisposable
 
     private void Apply(LockMode mode)
     {
-        _handle = mode == LockMode.Detached ? null : OpenHandle(mode);
+        _handle = mode == LockMode.Detached ? null : _opener(Path, mode);
         LockMode = mode;
     }
 
@@ -88,7 +108,7 @@ public sealed class FileSource : IByteSource, IDisposable
         _handle = null;
     }
 
-    private SafeFileHandle OpenHandle(LockMode mode)
+    private static SafeFileHandle OpenOsHandle(string path, LockMode mode)
     {
         var share = mode switch
         {
@@ -96,7 +116,7 @@ public sealed class FileSource : IByteSource, IDisposable
             LockMode.Exclusive => FileShare.None,
             _ => FileShare.ReadWrite | FileShare.Delete,
         };
-        return File.OpenHandle(Path, FileMode.Open, FileAccess.Read, share, FileOptions.RandomAccess);
+        return File.OpenHandle(path, FileMode.Open, FileAccess.Read, share, FileOptions.RandomAccess);
     }
 
     private static int ReadAll(SafeFileHandle handle, long offset, Span<byte> destination)

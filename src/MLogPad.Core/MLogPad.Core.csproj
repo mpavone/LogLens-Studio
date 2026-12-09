@@ -3,4 +3,8 @@
   <PropertyGroup>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MLogPad.Core.Tests" />
+  </ItemGroup>
+
 </Project>

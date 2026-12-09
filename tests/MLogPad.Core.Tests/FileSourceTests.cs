@@ -86,6 +86,29 @@ public class FileSourceTests
     }
 
     [Fact]
+    public void ChangeLockMode_WhenRollbackAlsoFails_FallsBackToDetachedAndReportsBoth()
+    {
+        using var f = TempFile.WithText("0123456789");
+        var fail = false;
+        using var source = FileSource.Open(f.Path, LockMode.None, (path, mode) =>
+        {
+            if (fail && mode != LockMode.Detached) throw new IOException("refused " + mode);
+            return File.OpenHandle(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
+        });
+        fail = true;
+        var ex = Assert.Throws<FileLockException>(() => source.ChangeLockMode(LockMode.Exclusive));
+        var inner = Assert.IsType<AggregateException>(ex.InnerException);
+        Assert.Equal(["refused Exclusive", "refused None"], inner.InnerExceptions.Select(e => e.Message));
+        Assert.Equal(LockMode.Detached, source.LockMode);
+        Assert.True(source.IsDetached);
+        var buf = new byte[4];
+        Assert.Equal(4, source.Read(0, buf));
+        Assert.Equal("0123", Str(buf, 4));
+        Assert.Equal(10, source.Length);
+    }
+
+    [Fact]
     public void ChangeLockMode_ReopensWithNewMode()
     {
         using var f = TempFile.WithText("0123456789");
