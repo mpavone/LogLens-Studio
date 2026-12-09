@@ -12,16 +12,44 @@ namespace MLogPad.Core.Search;
 /// document encoding, chunks are scanned as raw bytes and only lines holding a byte hit are
 /// decoded; otherwise every line is decoded. Searches wait for the index first.
 /// </summary>
+/// <remarks>
+/// Memory stays bounded however dense the matches: a chunk result holds at most about
+/// <c>maxBufferedHits</c> hits (the rest of the chunk is scanned next, before any later chunk's
+/// hits are yielded), and <see cref="CountAsync"/> only counts.
+/// </remarks>
 public sealed class SearchEngine
 {
     private const int MaxReadBuffer = 1 << 20;
     private const int InitialCharBuffer = 4096;
+    private const int DefaultMaxBufferedHits = 65536;
+
+    /// <summary>What a chunk scan keeps of its hits.</summary>
+    private enum HitMode
+    {
+        /// <summary>All hits, in order; stops at a line end once the cap is reached (resumable).</summary>
+        All,
+        /// <summary>Only the number of hits.</summary>
+        Count,
+        /// <summary>Only the hits of the last line that has any.</summary>
+        Last,
+    }
 
     private readonly int _parallelism;
     private readonly long _chunkBytes;
 
+    private readonly int _maxBufferedHits;
+    private int _peakChunkHits;
+
     public SearchEngine(int maxParallelism = 0, long chunkBytes = 8L * 1024 * 1024)
+        : this(maxParallelism, chunkBytes, DefaultMaxBufferedHits)
     {
+    }
+
+    /// <param name="maxBufferedHits">Hits a chunk result may hold before the chunk is split (test seam).</param>
+    internal SearchEngine(int maxParallelism, long chunkBytes, int maxBufferedHits)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBufferedHits);
+        _maxBufferedHits = maxBufferedHits;
         ArgumentOutOfRangeException.ThrowIfNegative(maxParallelism);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkBytes);
         _parallelism = maxParallelism == 0 ? Environment.ProcessorCount : maxParallelism;
@@ -82,9 +110,12 @@ public sealed class SearchEngine
             rangeEnd = context.DocumentEnd;
         }
 
+        // Forward needs the first hit only (stop each chunk at its first matching line);
+        // backward the last one (keep only the last matching line of each chunk).
         var chunks = PlanChunks(doc, rangeStart, rangeEnd);
-        await foreach (var hit in ScanAsync(context, chunks, backward, null, ct).ConfigureAwait(false))
-            return hit;
+        var mode = backward ? HitMode.Last : HitMode.All;
+        await foreach (var result in ScanAsync(context, chunks, backward, mode, 1, null, ct).ConfigureAwait(false))
+            if (result.Hits.Count > 0) return backward ? result.Hits[^1] : result.Hits[0];
         return null;
     }
 
@@ -92,8 +123,16 @@ public sealed class SearchEngine
     public async Task<long> CountAsync(ITextDocument doc, SearchQuery query,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(doc);
+        var matcher = LineMatcher.Create(query);
+        await LeaveCallerThread();
+        await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
+        var context = new Context(doc, matcher, _chunkBytes);
+        var chunks = PlanChunks(doc, context.DocumentStart, context.DocumentEnd);
         long count = 0;
-        await foreach (var _ in FindAllAsync(doc, query, progress, ct).ConfigureAwait(false)) count++;
+        await foreach (var result in ScanAsync(context, chunks, backward: false, HitMode.Count, int.MaxValue, progress, ct)
+                           .ConfigureAwait(false))
+            count += result.Count;
         return count;
     }
 
@@ -104,8 +143,15 @@ public sealed class SearchEngine
         await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
         var context = new Context(doc, matcher, _chunkBytes);
         var chunks = PlanChunks(doc, context.DocumentStart, context.DocumentEnd);
-        await foreach (var hit in ScanAsync(context, chunks, backward: false, progress, ct).ConfigureAwait(false))
-            yield return hit;
+        await foreach (var result in ScanAsync(context, chunks, backward: false, HitMode.All, _maxBufferedHits, progress, ct)
+                           .ConfigureAwait(false))
+        {
+            foreach (var hit in result.Hits)
+            {
+                ct.ThrowIfCancellationRequested();
+                yield return hit;
+            }
+        }
     }
 
     /// <summary>
@@ -116,6 +162,19 @@ public sealed class SearchEngine
     /// </summary>
     private static ConfiguredTaskAwaitable LeaveCallerThread() =>
         Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+    internal int PeakChunkHits => Volatile.Read(ref _peakChunkHits);
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen = Volatile.Read(ref target);
+        while (value > seen)
+        {
+            int prior = Interlocked.CompareExchange(ref target, value, seen);
+            if (prior == seen) return;
+            seen = prior;
+        }
+    }
 
     /// <summary>
     /// Splits [<paramref name="start"/>, <paramref name="end"/>) at line starts into ranges of
@@ -136,11 +195,12 @@ public sealed class SearchEngine
 
     /// <summary>
     /// Scans <paramref name="chunks"/> with at most <see cref="_parallelism"/> in flight and yields
-    /// their hits in chunk order (both reversed when <paramref name="backward"/>). Leaving the
-    /// enumeration early cancels and awaits the outstanding chunks.
+    /// their results in chunk order (reversed when <paramref name="backward"/>). A result that stopped
+    /// at the hit cap is followed by the rest of its chunk, which is scanned next, so hits still come
+    /// strictly in file order. Leaving the enumeration early cancels and awaits the outstanding chunks.
     /// </summary>
-    private async IAsyncEnumerable<SearchHit> ScanAsync(Context context, List<(long Start, long End)> chunks,
-        bool backward, IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
+    private async IAsyncEnumerable<ChunkResult> ScanAsync(Context context, List<(long Start, long End)> chunks,
+        bool backward, HitMode mode, int maxHits, IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
     {
         if (backward) chunks.Reverse();
         long total = 0;
@@ -148,39 +208,95 @@ public sealed class SearchEngine
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = cts.Token;
-        var pending = new Queue<(Task<List<SearchHit>> Task, long Bytes)>();
+        var pending = new LinkedList<(Task<ChunkResult> Task, long Start, long End)>();
         int next = 0;
-        void StartNext()
-        {
-            var (s, e) = chunks[next++];
-            pending.Enqueue((Task.Run(() => context.ScanChunk(s, e, token), token), e - s));
-        }
+        (Task<ChunkResult>, long, long) Launch(long s, long e) =>
+            (Task.Run(() => context.ScanChunk(s, e, mode, maxHits, token), token), s, e);
 
         try
         {
-            while (next < chunks.Count && pending.Count < _parallelism) StartNext();
+            while (next < chunks.Count && pending.Count < _parallelism)
+            {
+                var (s, e) = chunks[next++];
+                pending.AddLast(Launch(s, e));
+            }
             long done = 0;
             while (pending.Count > 0)
             {
-                var (task, bytes) = pending.Dequeue();
-                var hits = await task.ConfigureAwait(false);
-                if (next < chunks.Count) StartNext();
-                done += bytes;
-                progress?.Report(done == total ? 1.0 : (double)done / total);
-                if (backward) hits.Reverse();
-                foreach (var hit in hits)
+                var (task, start, end) = pending.First!.Value;
+                pending.RemoveFirst();
+                var result = await task.ConfigureAwait(false);
+                InterlockedMax(ref _peakChunkHits, result.Hits.Count);
+                if (result.ResumeAt >= 0)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    yield return hit;
+                    pending.AddFirst(Launch(result.ResumeAt, end)); // the rest of this chunk comes next
                 }
+                else if (next < chunks.Count)
+                {
+                    var (s, e) = chunks[next++];
+                    pending.AddLast(Launch(s, e));
+                }
+                done += (result.ResumeAt >= 0 ? result.ResumeAt : end) - start;
+                progress?.Report(done == total ? 1.0 : (double)done / total);
+                ct.ThrowIfCancellationRequested();
+                yield return result;
             }
             if (total == 0) progress?.Report(1.0);
         }
         finally
         {
             cts.Cancel();
-            foreach (var (task, _) in pending)
+            foreach (var (task, _, _) in pending)
                 await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>
+    /// Hits of one chunk scan, kept according to a <see cref="HitMode"/>. The scan calls
+    /// <see cref="LineDone"/> after every line it matched and stops when it returns true.
+    /// </summary>
+    private sealed class ChunkResult(HitMode mode, int maxHits, long chunkEnd)
+    {
+        private long _counted;
+        private int _kept; // Last: hits of the last matching line start at 0 and end here
+
+        /// <summary>Hits (All: in order, at most about maxHits; Last: the last matching line's; Count: none).</summary>
+        public List<SearchHit> Hits { get; } = new();
+
+        /// <summary>Number of hits the scan found.</summary>
+        public long Count => _counted + Hits.Count;
+
+        /// <summary>Line start where the rest of the chunk begins when the hit cap stopped the scan; -1 when done.</summary>
+        public long ResumeAt { get; private set; } = -1;
+
+        /// <summary>A matched line ended; <paramref name="nextLineStart"/> is where the following one starts.</summary>
+        public bool LineDone(long nextLineStart)
+        {
+            switch (mode)
+            {
+                case HitMode.Count:
+                    _counted += Hits.Count;
+                    Hits.Clear();
+                    return false;
+                case HitMode.Last:
+                    if (Hits.Count > _kept)
+                    {
+                        Hits.RemoveRange(0, _kept);
+                        _kept = Hits.Count;
+                    }
+                    return false;
+                default:
+                    if (Hits.Count < maxHits || nextLineStart >= chunkEnd) return false;
+                    ResumeAt = nextLineStart;
+                    return true;
+            }
+        }
+
+        /// <summary>The scan ended (chunk end or a changed document).</summary>
+        public ChunkResult Done()
+        {
+            if (mode != HitMode.All) LineDone(chunkEnd);
+            return this;
         }
     }
 
@@ -225,8 +341,11 @@ public sealed class SearchEngine
         public long DocumentEnd { get; }
 
         /// <summary>Hits of the lines starting in [<paramref name="start"/>, <paramref name="end"/>), in order.</summary>
-        public List<SearchHit> ScanChunk(long start, long end, CancellationToken ct) =>
-            _needle is null ? ScanLines(start, end, ct) : ScanBytes(start, end, ct);
+        public ChunkResult ScanChunk(long start, long end, HitMode mode, int maxHits, CancellationToken ct)
+        {
+            var result = new ChunkResult(mode, maxHits, end);
+            return _needle is null ? ScanLines(start, end, result, ct) : ScanBytes(start, end, result, ct);
+        }
 
         /// <summary>
         /// Reads the chunk in large buffers, splits it at LFs and matches each line decoded into a
@@ -234,11 +353,11 @@ public sealed class SearchEngine
         /// the buffer is read whole through <see cref="ITextDocument.GetLine"/>. Lines are decoded
         /// exactly as GetLine decodes them (content without LF or CR+LF), so positions agree.
         /// </summary>
-        private List<SearchHit> ScanLines(long start, long end, CancellationToken ct)
+        private ChunkResult ScanLines(long start, long end, ChunkResult result, CancellationToken ct)
         {
-            var hits = new List<SearchHit>();
+            var hits = result.Hits;
             long line = _doc.LineAtOffset(start);
-            if (line < 0) return hits;
+            if (line < 0) return result.Done();
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
             char[] chars = ArrayPool<char>.Shared.Rent(InitialCharBuffer);
             try
@@ -258,27 +377,29 @@ public sealed class SearchEngine
                         lf += lineStart;
                         MatchLine(span[lineStart..ContentEnd(span, lineStart, lf)], line++, ref chars, hits);
                         lineStart = lf + _unit;
+                        if (result.LineDone(pos + lineStart)) return result;
                     }
                     if (pos + n >= end)
                     {
                         // Chunk end: what follows the last LF is the unterminated last line of the document.
                         if (lineStart < n) MatchLine(span[lineStart..], line, ref chars, hits);
-                        return hits;
+                        return result.Done();
                     }
-                    if (n < want) return hits; // short read: the file shrank
+                    if (n < want) return result.Done(); // short read: the file shrank
                     if (lineStart == 0)
                     {
                         // No LF in a full buffer: a long line; let the document read it whole.
                         var text = _doc.GetLine(line, int.MaxValue);
                         _matcher.FindAll(text.Text, line, hits);
-                        if (text.NextLineStart <= pos) return hits; // end unknown: the document changed
+                        if (text.NextLineStart <= pos) return result.Done(); // end unknown: the document changed
                         pos = text.NextLineStart;
                         line++;
+                        if (result.LineDone(pos)) return result;
                         continue;
                     }
                     pos += lineStart;
                 }
-                return hits;
+                return result.Done();
             }
             finally
             {
@@ -306,9 +427,9 @@ public sealed class SearchEngine
         /// it holds the whole line (else through <see cref="ITextDocument.GetLine"/>). A match never
         /// crosses a line end and chunks end at line starts, so every match lies inside one chunk.
         /// </summary>
-        private List<SearchHit> ScanBytes(long start, long end, CancellationToken ct)
+        private ChunkResult ScanBytes(long start, long end, ChunkResult result, CancellationToken ct)
         {
-            var hits = new List<SearchHit>();
+            var hits = result.Hits;
             byte[] needle = _needle!;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
             char[] chars = ArrayPool<char>.Shared.Rent(InitialCharBuffer);
@@ -337,23 +458,24 @@ public sealed class SearchEngine
                         if (_unit == 2 && ((offset - _preamble) & 1) != 0) { from = at + 1; continue; }
 
                         long line = _doc.LineAtOffset(offset);
-                        if (line < 0) return hits; // not indexed: the document changed under us
+                        if (line < 0) return result.Done(); // not indexed: the document changed under us
                         long next = aligned ? MatchLineInBuffer(span, pos, at, startsAtLine, atChunkEnd, line, ref chars, hits) : -1;
                         if (next < 0)
                         {
                             var text = _doc.GetLine(line, int.MaxValue);
                             _matcher.FindAll(text.Text, line, hits);
                             next = text.NextLineStart;
-                            if (next <= offset) return hits; // end unknown: document changed
+                            if (next <= offset) return result.Done(); // end unknown: document changed
                         }
                         resume = next;
+                        if (result.LineDone(resume)) return result;
                         if (resume >= pos + n) break;
                         from = (int)(resume - pos);
                     }
                     if (n < want) break; // short read: the file shrank
                     pos = Math.Max(pos + n - needle.Length + _unit, resume);
                 }
-                return hits;
+                return result.Done();
             }
             finally
             {
