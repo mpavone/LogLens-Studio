@@ -85,6 +85,16 @@ public class SearchEngineOptionsTests
     }
 
     [Fact]
+    public async Task Regex_NonBacktracking_UnsupportedConstruct_ThrowsSynchronously()
+    {
+        using var f = TempFile.WithText("aa");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        Assert.Throws<InvalidSearchPatternException>(() =>
+            new SearchEngine().FindAllAsync(doc, new SearchQuery(@"(a)\1", SearchMode.Regex, NonBacktracking: true), ct: Ct));
+    }
+
+    [Fact]
     public async Task Regex_Timeout_SurfacesAsInvalidSearchPattern()
     {
         var q = new SearchQuery("(a+)+$", SearchMode.Regex) { RegexTimeout = TimeSpan.FromMilliseconds(10) };

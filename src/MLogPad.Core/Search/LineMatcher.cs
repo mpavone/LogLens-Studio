@@ -46,9 +46,12 @@ internal sealed class LineMatcher
                 return new LineMatcher(pattern, StringComparison.Ordinal, query.WholeWord,
                     new Regex(pattern, options, query.RegexTimeout));
             }
-            catch (ArgumentException ex) // RegexParseException, unsupported construct, bad timeout
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
             {
-                throw new InvalidSearchPatternException($"Invalid regular expression: {ex.Message}", ex);
+                // ArgumentException: parse error or bad timeout; NotSupportedException: construct
+                // (backreference, lookaround, atomic group) unsupported by NonBacktracking.
+                string hint = ex is NotSupportedException ? " (unsupported with NonBacktracking)" : "";
+                throw new InvalidSearchPatternException($"Invalid regular expression{hint}: {ex.Message}", ex);
             }
         }
         if (pattern.AsSpan().IndexOfAny('\r', '\n') >= 0)
