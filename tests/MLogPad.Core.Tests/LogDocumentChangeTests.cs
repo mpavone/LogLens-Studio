@@ -332,6 +332,94 @@ public class LogDocumentChangeTests
     }
 
     [Fact]
+    public async Task ChangeLockMode_OnDeletedDocument_IsRefusedAndKeepsHandle()
+    {
+        using var f = TempFile.WithText("one\ntwo\n");
+        using var doc = await OpenIndexed(f.Path, Manual);
+
+        File.Delete(f.Path);
+        await doc.CheckForChangesAsync();
+        Assert.True(doc.IsDeleted);
+
+        Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Exclusive));
+        Assert.Equal(LockMode.None, doc.LockMode);
+        Assert.Equal("one", doc.GetLine(0).Text); // never cached: read through the kept handle
+        Assert.Equal("two", doc.GetLine(1).Text);
+    }
+
+    [Fact]
+    public async Task ChangeLockMode_AfterUnfollowedRotation_IsRefusedAndStaysOnOldFile()
+    {
+        using var f = TempFile.WithText("old 1\nold 2\n");
+        string moved = f.Path + ".1";
+        try
+        {
+            using var doc = await OpenIndexed(f.Path, Manual);
+            File.Move(f.Path, moved);
+            File.WriteAllText(f.Path, "fresh\n");
+            await doc.CheckForChangesAsync();
+            Assert.True(doc.IsDeleted);
+
+            Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Write));
+            Assert.Equal(LockMode.None, doc.LockMode);
+
+            await doc.CheckForChangesAsync();
+            await doc.WaitForIndexAsync(Ct);
+            Assert.True(doc.IsDeleted);
+            Assert.Equal(2, doc.LineCount);
+            Assert.Equal("old 2", doc.GetLine(1).Text);
+        }
+        finally
+        {
+            File.Delete(moved);
+        }
+    }
+
+    [Fact]
+    public async Task ChangeLockMode_WaitsForRunningCheck()
+    {
+        using var f = TempFile.WithText("a\n");
+        using var doc = await OpenIndexed(f.Path, Manual);
+
+        await doc.CheckGate.WaitAsync(Ct); // a check is running
+        Task change;
+        try
+        {
+            change = Task.Run(() => doc.ChangeLockMode(LockMode.Write), Ct);
+            await Task.Delay(100, Ct);
+            Assert.False(change.IsCompleted);
+        }
+        finally
+        {
+            doc.CheckGate.Release();
+        }
+        await change.WaitAsync(EventTimeout, Ct);
+        Assert.Equal(LockMode.Write, doc.LockMode);
+    }
+
+    [Fact]
+    public async Task ChangeLockMode_DuringIndexing_IndexCompletesWithCorrectContent()
+    {
+        var (f, lines) = WriteLines(20L * 1024 * 1024);
+        using var _ = f;
+        using var doc = LogDocument.Open(f.Path, Manual with { ScanBufferSize = 64 * 1024 });
+
+        doc.ChangeLockMode(LockMode.Detached);
+        doc.ChangeLockMode(LockMode.Write);
+        doc.ChangeLockMode(LockMode.None);
+        await doc.WaitForIndexAsync(Ct);
+
+        Assert.True(doc.IsIndexComplete);
+        Assert.Equal(LockMode.None, doc.LockMode);
+        Assert.Equal(lines, doc.LineCount);
+        Assert.Equal(CountLf(f.Path), doc.LineCount);
+        string expected = "2026-12-09 12:00:00.000 INFO  [worker-7] Processed request id=123456 in 42 ms";
+        Assert.Equal(expected, doc.GetLine(0).Text);
+        Assert.Equal(expected, doc.GetLine(lines / 2).Text);
+        Assert.Equal(expected, doc.GetLine(lines - 1).Text);
+    }
+
+    [Fact]
     public async Task WatcherHints_WhileCheckRuns_AreCoalescedToOneCheck()
     {
         using var f = TempFile.WithText("a\n");

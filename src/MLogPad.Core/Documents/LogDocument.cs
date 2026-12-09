@@ -170,7 +170,32 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     public event EventHandler<DocumentChangedEventArgs>? Changed;
 
-    public void ChangeLockMode(LockMode mode) => _source.ChangeLockMode(mode);
+    /// <summary>
+    /// Reopens the file with <paramref name="mode"/> (see <see cref="FileSource.ChangeLockMode"/>).
+    /// Waits for a running check, so it never interleaves with a reload or rotation.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The document is <see cref="IsDeleted"/> or a
+    /// rotation is pending: reopening by path would lose the only handle to the content or
+    /// silently switch to the new file at the path.</exception>
+    /// <exception cref="FileLockException">The file cannot be opened with <paramref name="mode"/>.</exception>
+    public void ChangeLockMode(LockMode mode)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        _checkGate.Wait();
+        try
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_isDeleted || _rotationPending)
+                throw new InvalidOperationException(
+                    $"Cannot change the lock mode of '{Path}': the file was deleted or replaced at its path; " +
+                    "the document keeps reading the content it opened.");
+            _source.ChangeLockMode(mode);
+        }
+        finally
+        {
+            _checkGate.Release();
+        }
+    }
 
     /// <summary>
     /// Polls the file once and reacts: growth extends the index (<c>Appended</c>), truncation or
