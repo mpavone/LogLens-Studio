@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MLogPad.Core\MLogPad.Core.csproj" />
+    <ProjectReference Include="..\..\tools\LogGen\LogGen.csproj" />
   </ItemGroup>
 
   <ItemGroup>
