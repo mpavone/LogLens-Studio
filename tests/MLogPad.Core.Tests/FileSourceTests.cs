@@ -139,6 +139,26 @@ public class FileSourceTests
     }
 
     [Fact]
+    public void Detached_ExclusiveHolder_ReadRetriesThenReportsBusy()
+    {
+        using var f = TempFile.WithText("0123456789");
+        int opens = 0;
+        using var source = FileSource.Open(f.Path, LockMode.Detached, (path, mode) =>
+        {
+            opens++;
+            return File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        });
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var ex = Assert.ThrowsAny<IOException>(() => source.Read(0, new byte[4]));
+            Assert.IsType<FileBusyException>(ex);
+            Assert.Equal(FileSource.BusyOpenAttempts, opens);
+            Assert.Equal(10, source.Length); // length needs no open
+        }
+        Assert.Equal(4, source.Read(0, new byte[4]));
+    }
+
+    [Fact]
     public void Detached_FileDeleted_ReadReturnsZeroAndLengthZero()
     {
         using var f = TempFile.WithText("0123456789");

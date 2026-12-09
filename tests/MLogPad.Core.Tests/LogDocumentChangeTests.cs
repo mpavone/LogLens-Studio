@@ -202,6 +202,70 @@ public class LogDocumentChangeTests
     }
 
     [Fact]
+    public async Task Detached_ExclusiveHolderDuringIndexing_ReadsDoNotThrow_AndIndexCompletesAfterRelease()
+    {
+        using var f = TempFile.WithText("line0\nline1\nline2\n");
+        using var doc = LogDocument.Open(f.Path, Manual with { LockMode = LockMode.Detached }, startIndexing: false);
+
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            doc.StartIndexing();
+            await doc.WaitForIndexAsync(Ct); // must not rethrow the sharing violation
+            Assert.False(doc.IsIndexComplete);
+            doc.ReadLineAt(0);
+            Assert.Equal(0, doc.ReadBytes(0, new byte[4]));
+            await doc.CheckForChangesAsync(); // still locked: no verdict, no exception
+        }
+
+        await doc.CheckForChangesAsync(); // file unchanged: the interrupted scan is re-queued
+        await doc.WaitForIndexAsync(Ct);
+
+        Assert.True(doc.IsIndexComplete);
+        Assert.Equal(3, doc.LineCount);
+        Assert.Equal("line0", doc.GetLine(0).Text); // nothing empty was cached while locked
+        Assert.Equal("line1", doc.ReadLineAt(6).Text);
+    }
+
+    [Fact]
+    public async Task Detached_ExclusiveHolder_GetLineDoesNotThrow()
+    {
+        using var f = TempFile.WithText("line0\nline1\n");
+        using var doc = await OpenIndexed(f.Path, Manual with { LockMode = LockMode.Detached });
+
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            doc.GetLine(1);
+            doc.ReadLineAt(0);
+        }
+
+        Assert.Equal("line1", doc.GetLine(1).Text);
+        Assert.Equal("line0", doc.ReadLineAt(0).Text);
+    }
+
+    [Fact]
+    public async Task Reload_WhenItFails_IsRetriedAtNextCheck()
+    {
+        using var f = TempFile.WithText("one\ntwo\nthree\n");
+        using var doc = await OpenIndexed(f.Path, Manual);
+        var events = new EventLog(doc);
+        int faults = 1;
+        doc.ReloadFault = () => { if (faults-- > 0) throw new IOException("injected"); };
+
+        f.Truncate(4);
+        await doc.CheckForChangesAsync(); // monitor accepts the change, the reload fails
+        Assert.Equal(3, doc.LineCount);
+
+        await doc.CheckForChangesAsync(); // file unchanged since: the reload is retried
+        var e = await events.WaitFor(DocumentChangeKind.Reloaded);
+        await doc.WaitForIndexAsync(Ct);
+
+        Assert.Equal(4, e.NewLength);
+        Assert.Equal(1, doc.LineCount);
+        Assert.Equal("one", doc.GetLine(0).Text);
+        Assert.True(doc.IsIndexComplete);
+    }
+
+    [Fact]
     public async Task Reloads_WhileReading_NeverBreakReaders()
     {
         var (f, _) = WriteLines(4L * 1024 * 1024);

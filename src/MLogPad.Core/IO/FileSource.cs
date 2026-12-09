@@ -57,12 +57,37 @@ public sealed class FileSource : IByteSource, IDisposable
         // Detached: open, read, close on every call.
         try
         {
-            using var h = _opener(Path, LockMode.Detached);
+            using var h = OpenDetached();
             return ReadAll(h, offset, destination);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             return 0;
+        }
+    }
+
+    /// <summary>Attempts a Detached open makes before giving up on a sharing violation.</summary>
+    internal const int BusyOpenAttempts = 3;
+    private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>
+    /// Opens the path for one Detached read. Another process holding the file exclusively is a
+    /// transient condition: retried briefly (bounded, a few tens of milliseconds), then reported
+    /// as <see cref="FileBusyException"/> so callers can tell it from a real I/O failure.
+    /// </summary>
+    private SafeFileHandle OpenDetached()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return _opener(Path, LockMode.Detached);
+            }
+            catch (IOException e) when (FileBusyException.IsSharingViolation(e))
+            {
+                if (attempt >= BusyOpenAttempts) throw new FileBusyException(Path, e);
+                Thread.Sleep(BusyRetryDelay);
+            }
         }
     }
 

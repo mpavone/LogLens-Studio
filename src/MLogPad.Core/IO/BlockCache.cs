@@ -11,7 +11,9 @@ namespace MLogPad.Core.IO;
 /// <remarks>
 /// A miss inserts its block only if no <see cref="InvalidateFrom"/>, <see cref="Clear"/> or
 /// <see cref="SetInner"/> happened while it was read (<c>_version</c>), so stale data never enters
-/// the cache. One <see cref="Read"/> uses the inner source and length it saw first.
+/// the cache. One <see cref="Read"/> uses the inner source and length it saw first. A block read
+/// shorter than that length promised is never cached (a transient short read must not become
+/// a permanent hole).
 /// </remarks>
 public sealed class BlockCache : IByteSource
 {
@@ -95,10 +97,14 @@ public sealed class BlockCache : IByteSource
             if (block is null)
             {
                 var data = new byte[_blockSize];
-                block = new Block(index, data, inner.Read(index * _blockSize, data));
+                long blockStart = index * _blockSize;
+                block = new Block(index, data, inner.Read(blockStart, data));
+                // A block shorter than the length promised is a failed or racing read (file busy or
+                // shrinking): use it for this read only, never cache it.
+                bool whole = block.Length >= Math.Min(_blockSize, innerLength - blockStart);
                 lock (_gate)
                 {
-                    if (version == _version) Insert(block);
+                    if (whole && version == _version) Insert(block);
                 }
             }
             if (within >= block.Length) break; // EOF

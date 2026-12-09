@@ -72,6 +72,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     private Generation _gen;               // published with Volatile.Write under _stateLock
     private FileChangeMonitor _monitor;    // used only inside a check (behind _checkGate)
     private bool _rotationPending;         // a rotation was seen but not followed yet (check-only)
+    private FileChange? _pendingReload;    // a reload the monitor reported but that failed (check-only)
     private long _length;
     private int _pendingScans;             // queued + running indexing runs
     private CancellationTokenSource _indexCts = new();
@@ -93,7 +94,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         _monitor = monitor;
         _length = length;
         _gen = new Generation(encoding, options.ScanBufferSize);
-        _cacheSource = new RetainedLengthSource(source);
+        _cacheSource = new RetainedLengthSource(new BusyTolerantSource(source));
         _cache = new BlockCache(_cacheSource, options.BlockSize, options.CacheBudgetBytes);
         _events = new SerialEventDispatcher(this, () => Changed);
     }
@@ -295,8 +296,20 @@ public sealed class LogDocument : ITextDocument, IDisposable
             return;
         }
 
+        // The monitor already moved its baseline past a change whose reload failed: retry it now
+        // (a newer change found by the poll below would supersede it anyway).
+        if (_pendingReload is { } failed)
+        {
+            Reload(failed);
+            if (_pendingReload is not null) return;
+        }
+
         var monitor = _monitor;
-        if (_source.Use(_ => monitor.Poll()) is not { } change) return;
+        if (_source.Use(_ => monitor.Poll()) is not { } change)
+        {
+            RequeueInterruptedScan();
+            return;
+        }
         switch (change.Kind)
         {
             case FileChangeKind.Grew:
@@ -317,6 +330,20 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
     }
 
+    /// <summary>
+    /// The latest scan stopped short of its end without a reload or growth to follow it (e.g. a
+    /// Detached read refused while another process held the file exclusively): scan again from
+    /// where it stopped. Not for a deleted document, whose path no longer leads to its content.
+    /// </summary>
+    private void RequeueInterruptedScan()
+    {
+        lock (_stateLock)
+        {
+            if (IsDisposed || _isDeleted || IsIndexComplete || Volatile.Read(ref _pendingScans) != 0) return;
+            QueueScan(Current);
+        }
+    }
+
     /// <summary>Growth: drop the cached tail block(s) and continue scanning the same index.</summary>
     private void OnGrew(FileChange change)
     {
@@ -333,11 +360,25 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     /// <summary>Truncation or rewrite: re-detect the encoding and index the content from scratch
     /// into a new generation (a Detached document is bound to the path, so this reloads whatever
-    /// file is there now).</summary>
+    /// file is there now). If the file cannot be read now (e.g. locked by another process), the
+    /// change is kept and retried at the next check: the monitor has already accepted it.</summary>
     private void Reload(FileChange change)
     {
-        long length = _source.Length;
-        var generation = new Generation(DetectEncoding(_source, length, _options), _options.ScanBufferSize);
+        Generation generation;
+        long length;
+        try
+        {
+            ReloadFault?.Invoke();
+            length = _source.Length;
+            generation = new Generation(DetectEncoding(_source, length, _options), _options.ScanBufferSize);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _pendingReload = change;
+            Trace.TraceWarning($"Reload of '{Path}' failed, retrying at the next check: {e.Message}");
+            return;
+        }
+        _pendingReload = null;
         lock (_stateLock)
         {
             if (IsDisposed) return;
@@ -384,6 +425,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 _cache.Clear();
                 _monitor = monitor;
                 _rotationPending = false;
+                _pendingReload = null;
                 ClearDeleted();
                 Volatile.Write(ref _length, length);
                 Raise(DocumentChangeKind.Rotated, oldLength, length);
@@ -491,6 +533,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
     }
 
+    /// <summary>Test seam: runs at the start of every reload attempt (may throw to simulate a failure).</summary>
+    internal Action? ReloadFault { get; set; }
+
     /// <summary>Test seam: the gate that serializes checks.</summary>
     internal SemaphoreSlim CheckGate => _checkGate;
 
@@ -570,15 +615,23 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
             var clock = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;
-            g.Scanner.Scan(_source, length, ct, _ =>
+            try
             {
-                if (clock.Elapsed - lastReport < ProgressInterval) return;
-                lastReport = clock.Elapsed;
-                lock (_stateLock)
+                g.Scanner.Scan(_source, length, ct, _ =>
                 {
-                    if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, length);
-                }
-            });
+                    if (clock.Elapsed - lastReport < ProgressInterval) return;
+                    lastReport = clock.Elapsed;
+                    lock (_stateLock)
+                    {
+                        if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, length);
+                    }
+                });
+            }
+            catch (FileBusyException)
+            {
+                // Detached and the file is held exclusively by another process: keep what was
+                // indexed; the next check re-queues the rest (see RequeueInterruptedScan).
+            }
         }
         finally
         {
@@ -589,7 +642,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         {
             // The scanner may return normally on a cancelled token when there was nothing to scan.
             ct.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref _pendingScans) == 0 && ReferenceEquals(g, Current))
+            if (Volatile.Read(ref _pendingScans) == 0 && ReferenceEquals(g, Current) && g.Index.ScannedBytes >= g.ScanEnd)
             {
                 long final = ByteLength;
                 Raise(DocumentChangeKind.IndexCompleted, final, final);
@@ -678,7 +731,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                     limit = Math.Min(buf.Length, cap);
                 }
                 int want = limit - filled;
-                int n = _cache.Read(start + filled, buf.AsSpan(filled, want));
+                int n = ReadForLine(start + filled, buf.AsSpan(filled, want));
                 filled += n;
                 int aligned = filled - filled % unit;
                 int hit = g.Units.IndexOfLf(buf.AsSpan(searched, aligned - searched));
@@ -730,6 +783,20 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
     }
 
+    /// <summary>Line reads never throw for I/O: a failed read counts as end of data, so the
+    /// caller gets what was read so far (the next read retries the file).</summary>
+    private int ReadForLine(long offset, Span<byte> destination)
+    {
+        try
+        {
+            return _cache.Read(offset, destination);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
     /// <summary>Start of the LF or CRLF that ends just before <paramref name="next"/>, or
     /// <paramref name="next"/> itself when the line has no terminator (end of file).</summary>
     private long TerminatorStart(Generation g, long start, long next)
@@ -737,7 +804,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         int unit = g.Units.Size;
         Span<byte> tail = stackalloc byte[4];
         long from = Math.Max(start, next - 2L * unit);
-        int n = _cache.Read(from, tail[..(int)(next - from)]);
+        int n = ReadForLine(from, tail[..(int)(next - from)]);
         int lfPos = (int)(next - from) - unit;
         if (n < next - from || !g.Units.IsUnit(tail, lfPos, '\n')) return next;
         return g.Units.IsUnit(tail, lfPos - unit, '\r') ? next - 2L * unit : next - unit;
@@ -758,7 +825,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             while (pos < end)
             {
                 int want = (int)Math.Min(ForwardScanChunk, end - pos);
-                int n = _cache.Read(pos, buf.AsSpan(0, want));
+                int n = ReadForLine(pos, buf.AsSpan(0, want));
                 int aligned = n - n % g.Units.Size;
                 if (aligned == 0) return LfNotFound;
                 int hit = g.Units.IndexOfLf(buf.AsSpan(0, aligned));
@@ -766,7 +833,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 pos += aligned;
             }
             // Bound reached: distinguish "file ends exactly here" from "line goes on".
-            return _cache.Read(pos, buf.AsSpan(0, g.Units.Size)) < g.Units.Size ? LfNotFound : LfUndetermined;
+            return ReadForLine(pos, buf.AsSpan(0, g.Units.Size)) < g.Units.Size ? LfNotFound : LfUndetermined;
         }
         finally
         {
