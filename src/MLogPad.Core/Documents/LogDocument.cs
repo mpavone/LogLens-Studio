@@ -33,7 +33,6 @@ public sealed class LogDocument : ITextDocument, IDisposable
     internal const int MaxForwardSearchBytes = 4 * 1024 * 1024;
     private const long LfNotFound = -1;      // EOF reached without an LF
     private const long LfUndetermined = -2;  // search bound reached first
-    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan DisposeWait = TimeSpan.FromSeconds(5);
 
     /// <summary>Encoding, index and scanner of one file content; replaced as a whole, never cleared.</summary>
@@ -137,6 +136,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     public DetectedEncoding Encoding => Current.Encoding;
     public long ByteLength => Volatile.Read(ref _length);
     public long LineCount => Current.Index.LineCount;
+    public long IndexedBytes => Current.Index.ScannedBytes;
     public LineEnding DominantLineEnding => Current.Index.DominantLineEnding;
 
     /// <summary>No indexing run is queued or running and the last one reached the length it observed.</summary>
@@ -558,6 +558,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
     }
 
+    /// <summary>Test seam: least time between two <see cref="DocumentChangeKind.IndexProgress"/> events of a run.</summary>
+    internal TimeSpan ProgressInterval { get; set; } = TimeSpan.FromMilliseconds(100);
+
     /// <summary>Test seam: runs at the start of every reload attempt (may throw to simulate a failure).</summary>
     internal Action? ReloadFault { get; set; }
 
@@ -642,13 +645,13 @@ public sealed class LogDocument : ITextDocument, IDisposable
             var lastReport = TimeSpan.Zero;
             try
             {
-                g.Scanner.Scan(_source, length, ct, _ =>
+                g.Scanner.Scan(_source, length, ct, scanned =>
                 {
                     if (clock.Elapsed - lastReport < ProgressInterval) return;
                     lastReport = clock.Elapsed;
                     lock (_stateLock)
                     {
-                        if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, length);
+                        if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, scanned);
                     }
                 });
             }

@@ -211,6 +211,37 @@ public class LogDocumentTests
     }
 
     [Fact]
+    public async Task Indexing_ReportsScannedBytes_Monotonically()
+    {
+        using var f = WriteLargeFile(4L * 1024 * 1024);
+        var progress = new List<DocumentChangedEventArgs>();
+        using var doc = LogDocument.Open(f.Path,
+            new LogDocumentOptions { MonitorChanges = false, ScanBufferSize = 64 * 1024 }, startIndexing: false);
+        doc.ProgressInterval = TimeSpan.Zero; // report after every buffer
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        doc.Changed += (_, e) =>
+        {
+            if (e.Kind == DocumentChangeKind.IndexProgress) lock (progress) progress.Add(e);
+            if (e.Kind == DocumentChangeKind.IndexCompleted) completed.TrySetResult();
+        };
+        Assert.Equal(0, doc.IndexedBytes);
+
+        doc.StartIndexing();
+        await doc.WaitForIndexAsync(Ct);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        Assert.Equal(doc.ByteLength, doc.IndexedBytes);
+        lock (progress)
+        {
+            Assert.True(progress.Count > 1);
+            for (int i = 1; i < progress.Count; i++)
+                Assert.True(progress[i].NewLength > progress[i - 1].NewLength);
+            Assert.All(progress, e => Assert.Equal(doc.ByteLength, e.OldLength));
+            Assert.Equal(doc.ByteLength, progress[^1].NewLength);
+        }
+    }
+
+    [Fact]
     public async Task ThrowingHandler_DoesNotStopIndexingOrOtherHandlers()
     {
         using var f = WriteLargeFile(4L * 1024 * 1024);

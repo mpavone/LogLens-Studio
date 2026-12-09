@@ -13,6 +13,11 @@ public interface ITextDocument
     /// <summary>Lines indexed so far.</summary>
     long LineCount { get; }
 
+    /// <summary>Bytes of the current content scanned by the indexer so far (from 0, preamble
+    /// included); equals the indexed end of <see cref="ByteLength"/> once <see cref="IsIndexComplete"/>.
+    /// Starts again from 0 when the document reloads.</summary>
+    long IndexedBytes { get; }
+
     bool IsIndexComplete { get; }
 
     LineEnding DominantLineEnding { get; }
