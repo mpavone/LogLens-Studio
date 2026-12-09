@@ -62,6 +62,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     private readonly LogDocumentOptions _options;
     private readonly GuardedFileSource _source;
+    private readonly RetainedLengthSource _cacheSource; // keeps cached content readable after deletion
     private readonly BlockCache _cache;
     private readonly SerialEventDispatcher _events;
     private readonly object _stateLock = new();
@@ -79,6 +80,8 @@ public sealed class LogDocument : ITextDocument, IDisposable
     private volatile bool _isDeleted;
     private FileSystemWatcher? _watcher;
     private int _hintQueued;
+    private int _hintedChecks;
+    private Task _lastHintTask = Task.CompletedTask;
     private int _disposed;
 
     private LogDocument(string path, GuardedFileSource source, FileChangeMonitor monitor,
@@ -90,7 +93,8 @@ public sealed class LogDocument : ITextDocument, IDisposable
         _monitor = monitor;
         _length = length;
         _gen = new Generation(encoding, options.ScanBufferSize);
-        _cache = new BlockCache(source, options.BlockSize, options.CacheBudgetBytes);
+        _cacheSource = new RetainedLengthSource(source);
+        _cache = new BlockCache(_cacheSource, options.BlockSize, options.CacheBudgetBytes);
         _events = new SerialEventDispatcher(this, () => Changed);
     }
 
@@ -321,7 +325,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             if (IsDisposed) return;
             _cache.InvalidateFrom(change.OldLength);
             Volatile.Write(ref _length, change.NewLength);
-            if (_source.LockMode == LockMode.Detached) _isDeleted = false; // a file is at the path again
+            if (_source.LockMode == LockMode.Detached) ClearDeleted(); // a file is at the path again
             Raise(DocumentChangeKind.Appended, change.OldLength, change.NewLength);
             QueueScan(Current);
         }
@@ -340,7 +344,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             CancelIndexing();
             _cache.Clear();
             Volatile.Write(ref _length, length);
-            if (_source.LockMode == LockMode.Detached) _isDeleted = false;
+            if (_source.LockMode == LockMode.Detached) ClearDeleted();
             Raise(DocumentChangeKind.Reloaded, change.OldLength, length);
             Publish(generation);
         }
@@ -380,7 +384,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 _cache.Clear();
                 _monitor = monitor;
                 _rotationPending = false;
-                _isDeleted = false;
+                ClearDeleted();
                 Volatile.Write(ref _length, length);
                 Raise(DocumentChangeKind.Rotated, oldLength, length);
                 Publish(generation);
@@ -399,8 +403,17 @@ public sealed class LogDocument : ITextDocument, IDisposable
             if (IsDisposed || _isDeleted) return;
             _isDeleted = true;
             long length = ByteLength;
+            // The file may now report 0 bytes (Detached, path gone): keep cached blocks readable.
+            _cacheSource.Retain(length);
             Raise(DocumentChangeKind.Deleted, length, length);
         }
+    }
+
+    /// <summary>Caller holds _stateLock. The document reads the file at the path again.</summary>
+    private void ClearDeleted()
+    {
+        _isDeleted = false;
+        _cacheSource.Release();
     }
 
     /// <summary>Caller holds _stateLock. Stops the current indexing chain; later runs get a fresh token.</summary>
@@ -478,15 +491,44 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
     }
 
+    /// <summary>Test seam: the gate that serializes checks.</summary>
+    internal SemaphoreSlim CheckGate => _checkGate;
+
+    /// <summary>Test seam: hinted checks started so far.</summary>
+    internal int HintedChecks => Volatile.Read(ref _hintedChecks);
+
+    /// <summary>Test seam: the latest hinted check.</summary>
+    internal Task LastHintTask => Volatile.Read(ref _lastHintTask);
+
     /// <summary>Coalesces watcher bursts: at most one hinted check waits behind the running one.</summary>
-    private void Hint()
+    internal void Hint()
     {
         if (IsDisposed || Interlocked.Exchange(ref _hintQueued, 1) != 0) return;
-        _ = Task.Run(async () =>
+        Interlocked.Increment(ref _hintedChecks);
+        Volatile.Write(ref _lastHintTask, Task.Run(HintedCheckAsync));
+    }
+
+    /// <summary>The hint flag is cleared only once this check owns the gate, so hints arriving
+    /// while it waits are absorbed by it; hints arriving while it runs queue exactly one more.</summary>
+    private async Task HintedCheckAsync()
+    {
+        try
         {
-            Volatile.Write(ref _hintQueued, 0);
-            await BackgroundCheckAsync().ConfigureAwait(false);
-        });
+            await _checkGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                Volatile.Write(ref _hintQueued, 0);
+                if (!IsDisposed) await CheckCoreAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _checkGate.Release();
+            }
+        }
+        catch (Exception e)
+        {
+            Trace.TraceError($"Background change check failed for '{Path}': {e}");
+        }
     }
 
     // ---- Indexing ----

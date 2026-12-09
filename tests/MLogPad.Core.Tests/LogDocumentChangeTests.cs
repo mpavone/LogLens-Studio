@@ -249,6 +249,58 @@ public class LogDocumentChangeTests
     }
 
     [Fact]
+    public async Task Detached_Deleted_KeepsCachedLinesReadable()
+    {
+        using var f = TempFile.WithText("one\ntwo\n");
+        using var doc = await OpenIndexed(f.Path, Manual with { LockMode = LockMode.Detached });
+        Assert.Equal("one", doc.GetLine(0).Text); // caches the block
+        Assert.Equal("two", doc.GetLine(1).Text);
+
+        File.Delete(f.Path);
+        await doc.CheckForChangesAsync();
+
+        Assert.True(doc.IsDeleted);
+        Assert.Equal(8, doc.ByteLength);
+        Assert.Equal("one", doc.GetLine(0).Text);
+        Assert.Equal("two", doc.GetLine(1).Text);
+        var buf = new byte[8];
+        Assert.Equal(8, doc.ReadBytes(0, buf));
+    }
+
+    [Fact]
+    public async Task WatcherHints_WhileCheckRuns_AreCoalescedToOneCheck()
+    {
+        using var f = TempFile.WithText("a\n");
+        using var doc = await OpenIndexed(f.Path, Manual);
+
+        await doc.CheckGate.WaitAsync(Ct); // a long-running check holds the gate
+        Task first;
+        try
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                doc.Hint();
+                await Task.Yield();
+            }
+            first = doc.LastHintTask;
+            await Task.Delay(50, Ct); // let hinted tasks reach the gate
+            for (int i = 0; i < 100; i++) doc.Hint();
+        }
+        finally
+        {
+            doc.CheckGate.Release();
+        }
+        await first.WaitAsync(EventTimeout, Ct);
+        await doc.LastHintTask.WaitAsync(EventTimeout, Ct);
+        Assert.Equal(1, doc.HintedChecks);
+
+        // Once that check ran, a new hint starts a new one.
+        doc.Hint();
+        await doc.LastHintTask.WaitAsync(EventTimeout, Ct);
+        Assert.Equal(2, doc.HintedChecks);
+    }
+
+    [Fact]
     public async Task BackgroundMonitor_DetectsAppend()
     {
         using var f = TempFile.WithText("a\nb\n");
