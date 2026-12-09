@@ -13,6 +13,14 @@ passes to `File.OpenHandle` (always `FileAccess.Read`).
 `ChangeLockMode` closes the old handle before opening the new one (our own handle would
 conflict with the new share mode on Windows). If the new open fails, the previous mode is
 reopened and `FileLockException` is thrown. A file deleted while `Detached` reads as length 0.
+`LogDocument.ChangeLockMode` refuses (`InvalidOperationException`) once the document is deleted
+or a rotation is pending: reopening by path would drop the only handle to the content or switch
+to the new file.
+
+A `Detached` read refused because another process holds the file exclusively (sharing/lock
+violation) is retried briefly (3 attempts, 10 ms apart), then treated as transient: line and
+byte reads return what they could read (nothing is cached from it), indexing pauses, and the
+next change check resumes it.
 
 ## Behaviour by OS
 

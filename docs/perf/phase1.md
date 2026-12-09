@@ -41,6 +41,10 @@ Command: `dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- --fil
 | Simple regex `ERROR.*Timeout` | ≥ 200 MB/s | 7,612.5 ms = 141 MB/s | 621.31 ms = 1.73 GB/s (1.61 GiB/s) | PASS (was a miss) |
 | Open + first line | ≤ 200 ms | 0.279 ms | 0.303 ms | PASS |
 
+Re-check after the final-review fixes (bounded search memory, count-only `CountAsync`,
+same machine and method, `--filter '*Search*'`): literal case-sensitive 54.56 ms = 19.7 GB/s,
+ignore case 76.15 ms = 14.1 GB/s, regex 624.50 ms = 1.72 GB/s: unchanged within noise, all PASS.
+
 ### Large-file test (`LargeFileTests`, opt-in)
 
 `MLOGPAD_LARGE_TESTS=1 dotnet test --project tests/MLogPad.Core.Tests -- --filter-class "*LargeFileTests"`

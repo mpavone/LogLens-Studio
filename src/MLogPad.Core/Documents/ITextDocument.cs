@@ -22,7 +22,9 @@ public interface ITextDocument
 
     LineEnding DominantLineEnding { get; }
 
-    /// <summary>Reads indexed line <paramref name="line"/> (0 ≤ line &lt; LineCount).</summary>
+    /// <summary>Reads indexed line <paramref name="line"/> (0 ≤ line &lt; LineCount). For the last
+    /// indexed line, followed by a huge unindexed tail, <see cref="LineText.ContentEndOffset"/> and
+    /// <see cref="LineText.NextLineStart"/> can be -1 (end not determinable yet; see <see cref="LineText"/>).</summary>
     LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes);
 
     /// <summary>Reads the line starting at <paramref name="startOffset"/>; needs no index. Never

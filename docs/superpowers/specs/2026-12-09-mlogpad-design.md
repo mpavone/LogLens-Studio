@@ -126,7 +126,7 @@ the process.
 | Mode | .NET open | Effect on other processes |
 |---|---|---|
 | `Detached` | No handle kept: each read opens the file with `FileShare.ReadWrite \| FileShare.Delete`, reads, closes | Anything, including opening the file exclusively (`FileShare.None`) and deleting it; MLogPad never holds the file between reads |
-| `None` (default) | `FileShare.ReadWrite \| FileShare.Delete` | May read, write, rename, delete (but on Windows cannot open it exclusively while MLogPad holds it) |
+| `None` (default) | `FileShare.ReadWrite \| FileShare.Delete` | May read, write, rename, delete, but cannot open it exclusively while MLogPad holds it: on Windows through mandatory sharing; on Linux/macOS .NET also takes a shared `flock` on the handle, so other processes' exclusive opens (`FileShare.None`, i.e. `flock` `LOCK_EX`) fail too. `Detached` is the mode that avoids this (see `docs/locking.md`) |
 | `Write` | `FileShare.Read` | May only read |
 | `Exclusive` | `FileShare.None` | No access |
 
