@@ -83,6 +83,25 @@ public class SearchEngineTests
         Assert.DoesNotContain(caller2, rec.ReadThreads);
     }
 
+    [Theory]
+    [InlineData(SearchMode.Regex)]   // line-by-line scan
+    [InlineData(SearchMode.Literal)] // byte pre-filter
+    public async Task FindAll_DocumentLongerThanIndex_ReturnsOnlyIndexedLines(SearchMode mode)
+    {
+        using var f = TempFile.WithText("a x\nb x\n");
+        using var doc = await OpenIndexed(f.Path);
+        f.AppendText("c x\nd x\n"); // not yet seen by the index (no check)
+        // The document's length moved ahead of its index between WaitForIndexAsync and the scan.
+        var rec = new RecordingDocument(doc) { ByteLengthOverride = () => new FileInfo(f.Path).Length };
+
+        var hits = new List<SearchHit>();
+        await foreach (var hit in new SearchEngine().FindAllAsync(rec, new SearchQuery("x", mode), ct: Ct))
+            hits.Add(hit);
+
+        Assert.Equal([new SearchHit(0, 2, 1), new SearchHit(1, 2, 1)], hits);
+        Assert.All(hits, h => Assert.Equal("x", doc.GetLine(h.Line).Text[h.MatchStart..(h.MatchStart + h.MatchLength)]));
+    }
+
     [Fact]
     public async Task FindAll_ReturnsHitsInOrder()
     {

@@ -210,13 +210,18 @@ public sealed class SearchEngine
             long size = Math.Max(Math.Min(MaxReadBuffer, chunkBytes), 2L * (_needle?.Length ?? _unit));
             _bufferSize = (int)((size + 1) & ~1L);
             DocumentStart = doc.FindNextLineStart(0);
-            DocumentEnd = doc.ByteLength;
+            // Only the indexed extent has line numbers: a document that grew after the index was
+            // awaited must not produce hits on lines beyond LineCount. A complete index may stop
+            // short of the length by a partial code unit (odd UTF-16 tail); that tail is kept.
+            long indexed = doc.IndexedBytes;
+            long length = doc.ByteLength;
+            DocumentEnd = length - indexed >= _unit ? indexed : length;
         }
 
         /// <summary>Start of the first line (after the preamble).</summary>
         public long DocumentStart { get; }
 
-        /// <summary>Document length when the search started.</summary>
+        /// <summary>End of the indexed content when the search started (the document length once indexed).</summary>
         public long DocumentEnd { get; }
 
         /// <summary>Hits of the lines starting in [<paramref name="start"/>, <paramref name="end"/>), in order.</summary>
