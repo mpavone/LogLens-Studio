@@ -68,19 +68,25 @@ public class LineIndexTests
     [Fact]
     public void LargeGaps_CrossSegmentBoundaries()
     {
-        // 9-10 byte varints force the segment-skip path.
+        // Gaps of 2^35 encode as 6-byte varints: 400k lines write ~2.4 MB, crossing two 1 MiB
+        // segment boundaries. 1 MiB is not a multiple of 6, so varints start in the last 9 bytes
+        // of a segment and take the skip-to-next-segment path (padding shows up as extra bytes).
+        const int n = 400_000;
+        const long gap = 1L << 35;
         var idx = new LineIndex();
-        var starts = new List<long>();
-        long pos = 0;
-        for (int i = 0; i < 300_000; i++)
+        for (long i = 0; i < n; i++) idx.Append(i * gap);
+        idx.Commit(n * gap, n, 0);
+
+        long blocks = (n + 63) / 64;
+        long varintBytes = idx.ApproximateMemoryBytes - blocks * 16;
+        Assert.True(varintBytes > 2 * (1 << 20), "segments were not crossed");
+        Assert.True(varintBytes > (n - blocks) * 6, "segment-skip path was not taken");
+
+        for (long i = 0; i < n; i++)
         {
-            starts.Add(pos);
-            idx.Append(pos);
-            pos += (i % 64 == 0 ? 1L : 1L << 50) + i % 7;
-            if (pos > long.MaxValue / 2) pos = starts[^1] + 1;
+            Assert.Equal(i * gap, idx.GetLineStart(i));
+            Assert.Equal(i, idx.FindLine(i * gap + gap / 2));
         }
-        idx.Commit(pos, 0, 0);
-        for (int i = 0; i < starts.Count; i++) Assert.Equal(starts[i], idx.GetLineStart(i));
     }
 
     [Fact]
