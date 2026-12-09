@@ -108,4 +108,30 @@ public class FileChangeMonitorTests
         Assert.Equal(FileChangeKind.Deleted, monitor.Poll()?.Kind);
         Assert.Null(monitor.Poll());
     }
+
+    [Fact]
+    public void Detached_PathVanishesAfterExistsCheck_ReportsDeletedNotShrunk()
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path, LockMode.Detached);
+        var calls = 0;
+        var monitor = new FileChangeMonitor(source, _ => ++calls <= 1 ? true : false);
+        calls = 0;
+        File.Delete(f.Path);
+        Assert.Equal(FileChangeKind.Deleted, monitor.Poll()?.Kind);
+    }
+
+    [Fact]
+    public void Detached_IOExceptionDuringRead_ReturnsNull()
+    {
+        using var f = TempFile.WithText("0123456789");
+        var fail = false;
+        using var source = FileSource.Open(f.Path, LockMode.Detached, (path, _) =>
+            fail
+                ? throw new IOException("sharing violation")
+                : File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        var monitor = new FileChangeMonitor(source);
+        fail = true;
+        Assert.Null(monitor.Poll());
+    }
 }

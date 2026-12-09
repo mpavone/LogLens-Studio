@@ -15,9 +15,17 @@ public sealed class FileChangeMonitor
     private bool _deletedReported;
     private (FileFingerprint Fingerprint, long Length)? _rotatedReported;
 
-    public FileChangeMonitor(FileSource source)
+    private readonly Func<string, bool> _exists;
+
+    public FileChangeMonitor(FileSource source) : this(source, File.Exists)
+    {
+    }
+
+    /// <summary>Test seam: lets tests control the path-existence check.</summary>
+    internal FileChangeMonitor(FileSource source, Func<string, bool> exists)
     {
         _source = source;
+        _exists = exists;
         ResetBaseline();
     }
 
@@ -31,7 +39,23 @@ public sealed class FileChangeMonitor
 
     public FileChange? Poll()
     {
-        var pathMissing = !File.Exists(_source.Path);
+        try
+        {
+            return PollCore();
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ReportDeleted();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null; // transient (e.g. sharing violation): no verdict this poll
+        }
+    }
+
+    private FileChange? PollCore()
+    {
+        var pathMissing = !_exists(_source.Path);
 
         // Detached has no handle of its own: a missing path is simply a deleted file.
         if (_source.IsDetached && pathMissing)
@@ -39,10 +63,10 @@ public sealed class FileChangeMonitor
 
         var length = _source.Length;
         if (length < _length)
-            return Accept(FileChangeKind.Shrunk, length);
+            return VanishedDetached() ? ReportDeleted() : Accept(FileChangeKind.Shrunk, length);
 
         if (FileFingerprint.Compute(_source, _fingerprint.SampleLength) != _fingerprint)
-            return Accept(FileChangeKind.Replaced, length);
+            return VanishedDetached() ? ReportDeleted() : Accept(FileChangeKind.Replaced, length);
 
         if (pathMissing)
             return ReportDeleted();
@@ -55,6 +79,9 @@ public sealed class FileChangeMonitor
             return Accept(FileChangeKind.Grew, length);
         return null;
     }
+
+    // Detached reads swallow "file not found" as length 0 / empty reads; confirm before trusting them.
+    private bool VanishedDetached() => _source.IsDetached && !_exists(_source.Path);
 
     private FileChange? ReportDeleted()
     {
