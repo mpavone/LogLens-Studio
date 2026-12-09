@@ -1,0 +1,289 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using MLogPad.Core.Documents;
+using MLogPad.Core.Text;
+
+namespace MLogPad.Core.Search;
+
+/// <summary>
+/// Searches a document in line-aligned chunks of about <c>chunkBytes</c>, up to
+/// <c>maxParallelism</c> (0 = <see cref="Environment.ProcessorCount"/>) at a time, and yields
+/// hits strictly in file order. When the query has a literal that encodes losslessly in the
+/// document encoding, chunks are scanned as raw bytes and only lines holding a byte hit are
+/// decoded; otherwise every line is decoded. Searches wait for the index first.
+/// </summary>
+public sealed class SearchEngine
+{
+    private const int MaxReadBuffer = 1 << 20;
+
+    private readonly int _parallelism;
+    private readonly long _chunkBytes;
+
+    public SearchEngine(int maxParallelism = 0, long chunkBytes = 8L * 1024 * 1024)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxParallelism);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkBytes);
+        _parallelism = maxParallelism == 0 ? Environment.ProcessorCount : maxParallelism;
+        _chunkBytes = chunkBytes;
+    }
+
+    /// <summary>
+    /// All hits in file order. <paramref name="progress"/> receives the fraction of bytes
+    /// searched (monotonic, ending with 1.0). The query is validated before this returns.
+    /// </summary>
+    /// <exception cref="InvalidSearchPatternException">The pattern is not usable.</exception>
+    public IAsyncEnumerable<SearchHit> FindAllAsync(ITextDocument doc, SearchQuery query,
+        IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        var matcher = LineMatcher.Create(query);
+        return FindAllCoreAsync(doc, matcher, progress, ct);
+    }
+
+    /// <summary>
+    /// Forward: the first hit at or after (<paramref name="fromLine"/>, <paramref name="fromChar"/>);
+    /// backward: the last hit starting before it. Null when there is none (no wrap-around).
+    /// </summary>
+    public async Task<SearchHit?> FindNextAsync(ITextDocument doc, SearchQuery query,
+        long fromLine, int fromChar, bool backward = false, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentOutOfRangeException.ThrowIfNegative(fromLine);
+        ArgumentOutOfRangeException.ThrowIfNegative(fromChar);
+        var matcher = LineMatcher.Create(query);
+        await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
+        var context = new Context(doc, matcher, _chunkBytes);
+
+        var hits = new List<SearchHit>();
+        LineText? current = null;
+        if (fromLine < doc.LineCount)
+        {
+            var line = doc.GetLine(fromLine, int.MaxValue);
+            current = line;
+            matcher.FindAll(line.Text, fromLine, hits);
+        }
+
+        long rangeStart, rangeEnd;
+        if (backward)
+        {
+            for (int i = hits.Count - 1; i >= 0; i--)
+                if (hits[i].MatchStart < fromChar) return hits[i];
+            rangeStart = context.DocumentStart;
+            rangeEnd = current?.StartOffset ?? context.DocumentEnd;
+        }
+        else
+        {
+            foreach (var hit in hits)
+                if (hit.MatchStart >= fromChar) return hit;
+            if (current is not { NextLineStart: >= 0 } line) return null;
+            rangeStart = line.NextLineStart;
+            rangeEnd = context.DocumentEnd;
+        }
+
+        var chunks = PlanChunks(doc, rangeStart, rangeEnd);
+        await foreach (var hit in ScanAsync(context, chunks, backward, null, ct).ConfigureAwait(false))
+            return hit;
+        return null;
+    }
+
+    /// <summary>Number of hits; same progress reporting as <see cref="FindAllAsync"/>.</summary>
+    public async Task<long> CountAsync(ITextDocument doc, SearchQuery query,
+        IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        long count = 0;
+        await foreach (var _ in FindAllAsync(doc, query, progress, ct).ConfigureAwait(false)) count++;
+        return count;
+    }
+
+    private async IAsyncEnumerable<SearchHit> FindAllCoreAsync(ITextDocument doc, LineMatcher matcher,
+        IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
+        var context = new Context(doc, matcher, _chunkBytes);
+        var chunks = PlanChunks(doc, context.DocumentStart, context.DocumentEnd);
+        await foreach (var hit in ScanAsync(context, chunks, backward: false, progress, ct).ConfigureAwait(false))
+            yield return hit;
+    }
+
+    /// <summary>
+    /// Splits [<paramref name="start"/>, <paramref name="end"/>) at line starts into ranges of
+    /// about <see cref="_chunkBytes"/>; a range extends to the end of the line holding its nominal end.
+    /// </summary>
+    private List<(long Start, long End)> PlanChunks(ITextDocument doc, long start, long end)
+    {
+        var chunks = new List<(long, long)>();
+        while (start < end)
+        {
+            long next = end - start <= _chunkBytes ? end : doc.FindNextLineStart(start + _chunkBytes);
+            if (next <= start || next > end) next = end; // -1 (undeterminable) or a changed document
+            chunks.Add((start, next));
+            start = next;
+        }
+        return chunks;
+    }
+
+    /// <summary>
+    /// Scans <paramref name="chunks"/> with at most <see cref="_parallelism"/> in flight and yields
+    /// their hits in chunk order (both reversed when <paramref name="backward"/>). Leaving the
+    /// enumeration early cancels and awaits the outstanding chunks.
+    /// </summary>
+    private async IAsyncEnumerable<SearchHit> ScanAsync(Context context, List<(long Start, long End)> chunks,
+        bool backward, IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
+    {
+        if (backward) chunks.Reverse();
+        long total = 0;
+        foreach (var (s, e) in chunks) total += e - s;
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = cts.Token;
+        var pending = new Queue<(Task<List<SearchHit>> Task, long Bytes)>();
+        int next = 0;
+        void StartNext()
+        {
+            var (s, e) = chunks[next++];
+            pending.Enqueue((Task.Run(() => context.ScanChunk(s, e, token), token), e - s));
+        }
+
+        try
+        {
+            while (next < chunks.Count && pending.Count < _parallelism) StartNext();
+            long done = 0;
+            while (pending.Count > 0)
+            {
+                var (task, bytes) = pending.Dequeue();
+                var hits = await task.ConfigureAwait(false);
+                if (next < chunks.Count) StartNext();
+                done += bytes;
+                progress?.Report(done == total ? 1.0 : (double)done / total);
+                if (backward) hits.Reverse();
+                foreach (var hit in hits)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    yield return hit;
+                }
+            }
+            if (total == 0) progress?.Report(1.0);
+        }
+        finally
+        {
+            cts.Cancel();
+            foreach (var (task, _) in pending)
+                await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>Per-search state shared by the chunk workers (all read-only).</summary>
+    private sealed class Context
+    {
+        private readonly ITextDocument _doc;
+        private readonly LineMatcher _matcher;
+        private readonly byte[]? _needle;
+        private readonly int _unit;
+        private readonly long _preamble;
+        private readonly int _bufferSize;
+
+        /// <param name="chunkBytes">Also bounds the read buffer, so tiny chunks (tests) get tiny reads.</param>
+        public Context(ITextDocument doc, LineMatcher matcher, long chunkBytes)
+        {
+            _doc = doc;
+            _matcher = matcher;
+            var encoding = doc.Encoding;
+            _unit = encoding.CodeUnitSize;
+            _preamble = encoding.PreambleLength;
+            _needle = EncodeLossless(encoding, matcher.RequiredLiteral);
+            if (_needle is not null)
+            {
+                long size = Math.Max(Math.Min(MaxReadBuffer, chunkBytes), 2L * _needle.Length);
+                _bufferSize = (int)((size + 1) & ~1L);
+            }
+            DocumentStart = doc.FindNextLineStart(0);
+            DocumentEnd = doc.ByteLength;
+        }
+
+        /// <summary>Start of the first line (after the preamble).</summary>
+        public long DocumentStart { get; }
+
+        /// <summary>Document length when the search started.</summary>
+        public long DocumentEnd { get; }
+
+        /// <summary>Hits of the lines starting in [<paramref name="start"/>, <paramref name="end"/>), in order.</summary>
+        public List<SearchHit> ScanChunk(long start, long end, CancellationToken ct) =>
+            _needle is null ? ScanLines(start, end, ct) : ScanBytes(start, end, ct);
+
+        private List<SearchHit> ScanLines(long start, long end, CancellationToken ct)
+        {
+            var hits = new List<SearchHit>();
+            long count = _doc.LineCount;
+            for (long line = _doc.LineAtOffset(start); line >= 0 && line < count; line++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var text = _doc.GetLine(line, int.MaxValue);
+                if (text.StartOffset >= end) break;
+                _matcher.FindAll(text.Text, line, hits);
+            }
+            return hits;
+        }
+
+        /// <summary>
+        /// Reads the chunk through a sliding buffer (overlapping by the needle length minus one
+        /// code unit) and decodes only the lines holding a byte hit. A match never crosses a line
+        /// end and chunks end at line starts, so every match lies inside one chunk.
+        /// </summary>
+        private List<SearchHit> ScanBytes(long start, long end, CancellationToken ct)
+        {
+            var hits = new List<SearchHit>();
+            byte[] needle = _needle!;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
+            try
+            {
+                long pos = start;
+                long resume = start; // end of the last decoded line: never search before it again
+                while (end - pos >= needle.Length)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int want = (int)Math.Min(_bufferSize, end - pos);
+                    int n = _doc.ReadBytes(pos, buffer.AsSpan(0, want));
+                    var span = buffer.AsSpan(0, n);
+                    int from = 0;
+                    while (n - from >= needle.Length)
+                    {
+                        int i = span[from..].IndexOf(needle);
+                        if (i < 0) break;
+                        int at = from + i;
+                        long offset = pos + at;
+                        if (_unit == 2 && ((offset - _preamble) & 1) != 0) { from = at + 1; continue; }
+
+                        long line = _doc.LineAtOffset(offset);
+                        if (line < 0) return hits; // not indexed: the document changed under us
+                        var text = _doc.GetLine(line, int.MaxValue);
+                        _matcher.FindAll(text.Text, line, hits);
+                        if (text.NextLineStart <= offset) return hits; // end unknown: document changed
+                        resume = text.NextLineStart;
+                        if (resume >= pos + n) break;
+                        from = (int)(resume - pos);
+                    }
+                    if (n < want) break; // short read: the file shrank
+                    pos = Math.Max(pos + n - needle.Length + _unit, resume);
+                }
+                return hits;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        /// <summary>
+        /// The bytes of <paramref name="literal"/> when decoding them gives back exactly the literal
+        /// and the encoding maps each character independently enough that a decoded match implies a
+        /// byte match (UTF-8, UTF-16, true single-byte code pages); otherwise null.
+        /// </summary>
+        private static byte[]? EncodeLossless(DetectedEncoding encoding, string? literal)
+        {
+            if (literal is null || literal.Contains('�')) return null;
+            if (encoding.Kind == TextEncodingKind.SingleByte && !encoding.Encoding.IsSingleByte) return null;
+            byte[] bytes = encoding.Encoding.GetBytes(literal);
+            return encoding.Encoding.GetString(bytes) == literal ? bytes : null;
+        }
+    }
+}

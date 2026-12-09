@@ -1,0 +1,222 @@
+using System.Text;
+using MLogPad.Core.Documents;
+using MLogPad.Core.Search;
+using MLogPad.Core.Tests.TestSupport;
+
+namespace MLogPad.Core.Tests;
+
+public class SearchEngineTests
+{
+    private static readonly LogDocumentOptions Manual = new() { MonitorChanges = false };
+    private const string FirstDoc = "error x\nok\nx error error";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static async Task<LogDocument> OpenIndexed(string path)
+    {
+        var doc = LogDocument.Open(path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        return doc;
+    }
+
+    private static async Task<List<SearchHit>> FindAll(SearchEngine engine, ITextDocument doc, string pattern)
+    {
+        var hits = new List<SearchHit>();
+        await foreach (var hit in engine.FindAllAsync(doc, new SearchQuery(pattern), ct: Ct)) hits.Add(hit);
+        return hits;
+    }
+
+    [Fact]
+    public async Task FindAll_ReturnsHitsInOrder()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+
+        var hits = await FindAll(new SearchEngine(), doc, "error");
+
+        Assert.Equal([new SearchHit(0, 0, 5), new SearchHit(2, 2, 5), new SearchHit(2, 8, 5)], hits);
+    }
+
+    [Fact]
+    public async Task FindAll_IsCaseSensitive()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+
+        Assert.Empty(await FindAll(new SearchEngine(), doc, "Error"));
+    }
+
+    [Fact]
+    public async Task FindAll_Utf16()
+    {
+        using var f = TempFile.WithText("aé\néé", new UnicodeEncoding(false, true));
+        using var doc = await OpenIndexed(f.Path);
+
+        var hits = await FindAll(new SearchEngine(), doc, "é");
+
+        Assert.Equal([new SearchHit(0, 1, 1), new SearchHit(1, 0, 1), new SearchHit(1, 1, 1)], hits);
+    }
+
+    [Fact]
+    public async Task FindAll_AcrossManyChunks_MatchesNaive()
+    {
+        var rng = new Random(7);
+        string[] words = ["needle", "hay", "stack", "needleneedle", "neeneedle", "é", "x", ""];
+        var lines = new string[5000];
+        for (int i = 0; i < lines.Length; i++)
+        {
+            int n = rng.Next(0, 12);
+            var sb = new StringBuilder();
+            for (int w = 0; w < n; w++) sb.Append(words[rng.Next(words.Length)]).Append(' ');
+            lines[i] = sb.ToString();
+        }
+        using var f = TempFile.WithText(string.Join('\n', lines));
+        using var doc = await OpenIndexed(f.Path);
+
+        var expected = new List<SearchHit>();
+        var fileLines = File.ReadAllLines(f.Path);
+        for (int l = 0; l < fileLines.Length; l++)
+        {
+            for (int i = fileLines[l].IndexOf("needle", StringComparison.Ordinal); i >= 0;
+                 i = fileLines[l].IndexOf("needle", i + 6, StringComparison.Ordinal))
+            {
+                expected.Add(new SearchHit(l, i, 6));
+            }
+        }
+
+        var hits = await FindAll(new SearchEngine(maxParallelism: 4, chunkBytes: 64), doc, "needle");
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, hits);
+    }
+
+    [Theory]
+    [InlineData(8L * 1024 * 1024)]
+    [InlineData(64L)]
+    public async Task FindAll_LongLine(long chunkBytes)
+    {
+        var text = new StringBuilder(new string('a', 200_000));
+        text.Remove(150_000, 6).Insert(150_000, "needle");
+        using var f = TempFile.WithText(text + "\nshort needle");
+        using var doc = await OpenIndexed(f.Path);
+
+        var hits = await FindAll(new SearchEngine(maxParallelism: 4, chunkBytes: chunkBytes), doc, "needle");
+
+        Assert.Equal([new SearchHit(0, 150_000, 6), new SearchHit(1, 6, 6)], hits);
+    }
+
+    [Fact]
+    public async Task FindNext_Forward_And_Backward()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+        var engine = new SearchEngine();
+        var q = new SearchQuery("error");
+
+        Assert.Equal(new SearchHit(2, 8, 5), await engine.FindNextAsync(doc, q, fromLine: 2, fromChar: 3, ct: Ct));
+        Assert.Equal(new SearchHit(2, 2, 5), await engine.FindNextAsync(doc, q, 2, 8, backward: true, ct: Ct));
+        Assert.Null(await engine.FindNextAsync(doc, q, 0, 0, backward: true, ct: Ct));
+        Assert.Equal(new SearchHit(0, 0, 5), await engine.FindNextAsync(doc, q, 0, 0, ct: Ct));
+        Assert.Equal(new SearchHit(2, 2, 5), await engine.FindNextAsync(doc, q, 0, 1, ct: Ct));
+        Assert.Equal(new SearchHit(0, 0, 5), await engine.FindNextAsync(doc, q, 2, 0, backward: true, ct: Ct));
+        Assert.Null(await engine.FindNextAsync(doc, q, 2, 9, ct: Ct));
+    }
+
+    [Fact]
+    public async Task FindNext_AcrossChunks_WalksLikeFindAll()
+    {
+        using var f = TempFile.WithText(string.Join('\n', Enumerable.Range(0, 300).Select(i => i % 7 == 0 ? $"{i} ab ab" : $"{i} x")));
+        using var doc = await OpenIndexed(f.Path);
+        var engine = new SearchEngine(maxParallelism: 3, chunkBytes: 16);
+        var q = new SearchQuery("ab");
+        var all = await FindAll(engine, doc, "ab");
+
+        var forward = new List<SearchHit>();
+        for (var h = await engine.FindNextAsync(doc, q, 0, 0, ct: Ct); h is { } hit;
+             h = await engine.FindNextAsync(doc, q, hit.Line, hit.MatchStart + hit.MatchLength, ct: Ct))
+        {
+            forward.Add(hit);
+        }
+        var backward = new List<SearchHit>();
+        for (var h = await engine.FindNextAsync(doc, q, doc.LineCount, 0, backward: true, ct: Ct); h is { } hit;
+             h = await engine.FindNextAsync(doc, q, hit.Line, hit.MatchStart, backward: true, ct: Ct))
+        {
+            backward.Add(hit);
+        }
+        backward.Reverse();
+
+        Assert.Equal(86, all.Count);
+        Assert.Equal(all, forward);
+        Assert.Equal(all, backward);
+    }
+
+    [Fact]
+    public async Task FindAll_ReplacementChar_SearchesDecodedText()
+    {
+        // UTF-16LE with BOM: "a", lone high surrogate, "b", LF, lone low surrogate.
+        using var f = TempFile.WithBytes([0xFF, 0xFE, 0x61, 0, 0x00, 0xD8, 0x62, 0, 0x0A, 0, 0x00, 0xDC]);
+        using var doc = await OpenIndexed(f.Path);
+
+        var hits = await FindAll(new SearchEngine(), doc, "�");
+
+        Assert.Equal([new SearchHit(0, 1, 1), new SearchHit(1, 0, 1)], hits);
+    }
+
+    [Fact]
+    public async Task InvalidPatterns_Throw()
+    {
+        using var f = TempFile.WithText(FirstDoc);
+        using var doc = await OpenIndexed(f.Path);
+        var engine = new SearchEngine();
+
+        Assert.Throws<InvalidSearchPatternException>(() => engine.FindAllAsync(doc, new SearchQuery(""), ct: Ct));
+        Assert.Throws<InvalidSearchPatternException>(() => engine.FindAllAsync(doc, new SearchQuery("a\nb"), ct: Ct));
+        Assert.Throws<InvalidSearchPatternException>(() => engine.FindAllAsync(doc, new SearchQuery("a\rb"), ct: Ct));
+        await Assert.ThrowsAsync<InvalidSearchPatternException>(() => engine.FindNextAsync(doc, new SearchQuery(""), 0, 0, ct: Ct));
+        await Assert.ThrowsAsync<InvalidSearchPatternException>(() => engine.CountAsync(doc, new SearchQuery("a\nb"), ct: Ct));
+    }
+
+    [Fact]
+    public async Task Cancellation_StopsEnumeration()
+    {
+        using var f = TempFile.WithText(string.Join('\n', Enumerable.Repeat("a needle b", 10_000)));
+        using var doc = await OpenIndexed(f.Path);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var engine = new SearchEngine(maxParallelism: 4, chunkBytes: 256);
+        int seen = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in engine.FindAllAsync(doc, new SearchQuery("needle"), ct: cts.Token))
+            {
+                seen++;
+                cts.Cancel();
+            }
+        });
+        Assert.Equal(1, seen);
+    }
+
+    [Fact]
+    public async Task Count_EqualsFindAll()
+    {
+        using var f = TempFile.WithText(FirstDoc + "\nerrorerror\n\nerro");
+        using var doc = await OpenIndexed(f.Path);
+        var engine = new SearchEngine(maxParallelism: 2, chunkBytes: 8);
+        var progress = new List<double>();
+
+        long count = await engine.CountAsync(doc, new SearchQuery("error"), new SyncProgress(progress), Ct);
+
+        Assert.Equal(5, count);
+        Assert.Equal((await FindAll(engine, doc, "error")).Count, count);
+        Assert.Equal(1.0, progress[^1]);
+        Assert.Equal(progress.Order(), progress);
+    }
+
+    private sealed class SyncProgress(List<double> values) : IProgress<double>
+    {
+        public void Report(double value)
+        {
+            lock (values) values.Add(value);
+        }
+    }
+}
