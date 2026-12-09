@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MLogPad.Core/MLogPad.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MLogPad.Core.Tests/MLogPad.Core.Tests.csproj" />
+  </Folder>
+</Solution>
