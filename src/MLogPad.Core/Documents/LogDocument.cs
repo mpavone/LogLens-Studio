@@ -13,6 +13,10 @@ public sealed class LogDocument : ITextDocument, IDisposable
 {
     private const int InitialLineBuffer = 4096;
     private const int ForwardScanChunk = 65536;
+    /// <summary>Most bytes a forward LF search outside the index may read on the caller's thread.</summary>
+    internal const int MaxForwardSearchBytes = 4 * 1024 * 1024;
+    private const long LfNotFound = -1;      // EOF reached without an LF
+    private const long LfUndetermined = -2;  // search bound reached first
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan DisposeWait = TimeSpan.FromSeconds(5);
 
@@ -21,6 +25,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     private readonly LineIndex _index = new();
     private readonly LineScanner _scanner;
     private readonly CodeUnits _units;
+    private readonly SerialEventDispatcher _events;
 
     private long _length;
     private long _scanEnd = long.MaxValue; // effective end of the current/last scan
@@ -38,13 +43,18 @@ public sealed class LogDocument : ITextDocument, IDisposable
         _units = new CodeUnits(encoding);
         _cache = new BlockCache(source, options.BlockSize, options.CacheBudgetBytes);
         _scanner = new LineScanner(_index, encoding, options.ScanBufferSize);
+        _events = new SerialEventDispatcher(this, () => Changed);
     }
 
     /// <summary>
     /// Opens <paramref name="path"/>, detects the encoding from the first
     /// <see cref="EncodingDetector.SampleSize"/> bytes and starts background indexing.
     /// </summary>
-    public static LogDocument Open(string path, LogDocumentOptions? options = null)
+    public static LogDocument Open(string path, LogDocumentOptions? options = null) =>
+        Open(path, options, startIndexing: true);
+
+    /// <summary>Test seam: <paramref name="startIndexing"/> false leaves indexing to <see cref="StartIndexing"/>.</summary>
+    internal static LogDocument Open(string path, LogDocumentOptions? options, bool startIndexing)
     {
         ArgumentNullException.ThrowIfNull(path);
         options ??= new LogDocumentOptions();
@@ -60,7 +70,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 : EncodingDetector.Detect(span, options.FallbackCodePage, sampleIsWholeFile: length <= EncodingDetector.SampleSize);
 
             var doc = new LogDocument(path, new GuardedFileSource(file), encoding, length, options);
-            doc.StartIndexing();
+            if (startIndexing) doc.StartIndexing();
             return doc;
         }
         catch
@@ -132,7 +142,12 @@ public sealed class LogDocument : ITextDocument, IDisposable
         }
 
         long lf = FindLf(scanFrom);
-        return lf >= 0 ? lf + unit : length;
+        return lf switch
+        {
+            >= 0 => lf + unit,
+            LfUndetermined => -1,
+            _ => length,
+        };
     }
 
     public long LineAtOffset(long byteOffset)
@@ -166,16 +181,21 @@ public sealed class LogDocument : ITextDocument, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        // Pending events are dropped; never wait for handlers (Dispose may run inside one).
+        _events.Complete();
         _indexCts.Cancel();
+        bool stopped;
         try
         {
-            _indexTask.Wait(DisposeWait);
+            stopped = _indexTask.Wait(DisposeWait);
         }
         catch (AggregateException)
         {
-            // Cancelled or failed indexing: nothing left to observe.
+            stopped = true; // cancelled or failed: finished either way
         }
-        _indexCts.Dispose();
+        // A scan still running after the timeout keeps using the token; leave its source alive
+        // (the file below falls back to open-per-read once its handle is closed).
+        if (stopped) _indexCts.Dispose();
         _source.Dispose();
     }
 
@@ -183,7 +203,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     /// <summary>Starts (or, for Task 9, restarts) background indexing from the scanner's position.
     /// Callers must ensure no indexing run is in progress.</summary>
-    private void StartIndexing()
+    internal void StartIndexing()
     {
         Volatile.Write(ref _scanEnd, long.MaxValue);
         _scanRunning = true;
@@ -225,8 +245,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
         return length <= pre ? 0 : length - (length - pre) % _units.Size;
     }
 
+    /// <summary>Queues the event for the background dispatcher; never runs handlers here.</summary>
     private void Raise(DocumentChangeKind kind, long oldLength, long newLength) =>
-        Changed?.Invoke(this, new DocumentChangedEventArgs(kind, oldLength, newLength));
+        _events.Post(new DocumentChangedEventArgs(kind, oldLength, newLength));
 
     // ---- Line reading ----
 
@@ -289,14 +310,24 @@ public sealed class LogDocument : ITextDocument, IDisposable
             }
             else
             {
-                // Longer than the buffer cap: locate the real end without decoding it.
+                // Longer than the buffer cap: locate the real end without decoding it (bounded
+                // search when not indexed; -1 = not determinable yet).
                 long scannedTo = start + searched;
-                next = knownNext >= scannedTo + unit ? knownNext : Math.Max(scannedTo, FindNextLineStart(scannedTo));
-                contentEnd = TerminatorStart(start, next);
+                next = knownNext >= scannedTo + unit ? knownNext : FindNextLineStart(scannedTo);
+                if (next < 0)
+                {
+                    contentEnd = next = -1;
+                }
+                else
+                {
+                    next = Math.Max(scannedTo, next);
+                    contentEnd = TerminatorStart(start, next);
+                }
             }
 
+            // Without an LF or EOF in the buffer the content is longer than maxBytes.
+            bool truncated = contentEnd < 0 || contentEnd - start > maxBytes;
             long contentBytes = contentEnd - start;
-            bool truncated = contentBytes > maxBytes;
             int decode = truncated
                 ? _units.TrimToCodePoint(buf, Math.Min(maxBytes, filled))
                 : (int)contentBytes;
@@ -322,22 +353,30 @@ public sealed class LogDocument : ITextDocument, IDisposable
         return _units.IsUnit(tail, lfPos - unit, '\r') ? next - 2L * unit : next - unit;
     }
 
-    /// <summary>Offset of the first LF code unit at or after <paramref name="from"/>, or -1.</summary>
+    /// <summary>
+    /// Offset of the first LF code unit at or after <paramref name="from"/>; <see cref="LfNotFound"/>
+    /// when the file ends first; <see cref="LfUndetermined"/> after <see cref="MaxForwardSearchBytes"/>
+    /// without either (keeps the caller's thread from walking a huge unindexed line).
+    /// </summary>
     private long FindLf(long from)
     {
         byte[] buf = ArrayPool<byte>.Shared.Rent(ForwardScanChunk);
         try
         {
             long pos = from;
-            while (true)
+            long end = from + MaxForwardSearchBytes;
+            while (pos < end)
             {
-                int n = _cache.Read(pos, buf.AsSpan(0, ForwardScanChunk));
+                int want = (int)Math.Min(ForwardScanChunk, end - pos);
+                int n = _cache.Read(pos, buf.AsSpan(0, want));
                 int aligned = n - n % _units.Size;
-                if (aligned == 0) return -1;
+                if (aligned == 0) return LfNotFound;
                 int hit = _units.IndexOfLf(buf.AsSpan(0, aligned));
                 if (hit >= 0) return pos + hit;
                 pos += aligned;
             }
+            // Bound reached: distinguish "file ends exactly here" from "line goes on".
+            return _cache.Read(pos, buf.AsSpan(0, _units.Size)) < _units.Size ? LfNotFound : LfUndetermined;
         }
         finally
         {

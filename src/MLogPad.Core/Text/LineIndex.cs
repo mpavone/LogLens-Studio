@@ -111,12 +111,18 @@ public sealed class LineIndex
     }
 
     /// <summary>Publishes all appended lines and the scan progress to readers.</summary>
+    /// <remarks>
+    /// Ordering: all storage writes happen before both releases; <see cref="LineCount"/> is
+    /// published before <see cref="ScannedBytes"/>. A reader that reads ScannedBytes first and
+    /// LineCount second therefore always sees every line start below that ScannedBytes (it may
+    /// see more lines, never fewer).
+    /// </remarks>
     public void Commit(long scannedBytes, long lfCount, long crLfCount)
     {
-        Volatile.Write(ref _scannedBytes, scannedBytes);
         Volatile.Write(ref _lfCount, lfCount);
         Volatile.Write(ref _crLfCount, crLfCount);
-        Volatile.Write(ref _lineCount, _appended); // release: storage writes above are visible
+        Volatile.Write(ref _lineCount, _appended);     // release: storage writes above are visible
+        Volatile.Write(ref _scannedBytes, scannedBytes); // release: LineCount above is visible
     }
 
     /// <summary>Resets to empty. Writer-only; callers must not read concurrently.</summary>

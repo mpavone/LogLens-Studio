@@ -20,10 +20,12 @@ public interface ITextDocument
     /// <summary>Reads indexed line <paramref name="line"/> (0 ≤ line &lt; LineCount).</summary>
     LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes);
 
-    /// <summary>Reads the line starting at <paramref name="startOffset"/>; needs no index.</summary>
+    /// <summary>Reads the line starting at <paramref name="startOffset"/>; needs no index. Never
+    /// blocks on long unindexed lines: their end may come back as -1 (see <see cref="LineText"/>).</summary>
     LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes);
 
-    /// <summary>First line start ≥ <paramref name="byteOffset"/>; ByteLength if none.</summary>
+    /// <summary>First line start ≥ <paramref name="byteOffset"/>; ByteLength if none; -1 if not
+    /// determinable yet (no LF within a bounded search beyond the indexed region).</summary>
     long FindNextLineStart(long byteOffset);
 
     /// <summary>Line containing <paramref name="byteOffset"/>; -1 if the offset is not yet indexed.</summary>

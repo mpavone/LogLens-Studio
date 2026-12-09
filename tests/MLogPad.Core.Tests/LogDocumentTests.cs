@@ -190,23 +190,101 @@ public class LogDocumentTests
     [Fact]
     public async Task Indexing_RaisesIndexCompleted()
     {
-        // Large enough (512 scan buffers) that indexing is still running when the handler is attached.
-        using var f = WriteLargeFile(32L * 1024 * 1024);
+        using var f = WriteLargeFile(4L * 1024 * 1024);
         var kinds = new List<DocumentChangeKind>();
-        long completedLength = -1;
-        using var doc = LogDocument.Open(f.Path, new LogDocumentOptions { ScanBufferSize = 64 * 1024 });
+        var completed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var doc = LogDocument.Open(f.Path, null, startIndexing: false);
         doc.Changed += (_, e) =>
         {
             lock (kinds) kinds.Add(e.Kind);
-            if (e.Kind == DocumentChangeKind.IndexCompleted) completedLength = e.NewLength;
+            if (e.Kind == DocumentChangeKind.IndexCompleted) completed.TrySetResult(e.NewLength);
         };
+        doc.StartIndexing();
         await doc.WaitForIndexAsync(Ct);
+        long completedLength = await completed.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
 
         Assert.True(doc.IsIndexComplete);
-        Assert.Equal(DocumentChangeKind.IndexCompleted, kinds[^1]);
+        lock (kinds) Assert.Equal(DocumentChangeKind.IndexCompleted, kinds[^1]);
         Assert.Equal(doc.ByteLength, completedLength);
         Assert.Equal(doc.FindNextLineStart(doc.ByteLength - 1), doc.ByteLength);
         Assert.Equal(doc.ByteLength / 78, doc.LineCount);
+    }
+
+    [Fact]
+    public async Task ThrowingHandler_DoesNotStopIndexingOrOtherHandlers()
+    {
+        using var f = WriteLargeFile(4L * 1024 * 1024);
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var doc = LogDocument.Open(f.Path, null, startIndexing: false);
+        doc.Changed += (_, _) => throw new InvalidOperationException("handler failure");
+        doc.Changed += (_, e) => { if (e.Kind == DocumentChangeKind.IndexCompleted) completed.TrySetResult(); };
+        doc.StartIndexing();
+
+        await doc.WaitForIndexAsync(Ct);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.True(doc.IsIndexComplete);
+    }
+
+    [Fact]
+    public async Task Dispose_FromChangedHandler_ReturnsPromptly()
+    {
+        using var f = TempFile.WithText("a\nb\n");
+        var disposed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var doc = LogDocument.Open(f.Path, null, startIndexing: false);
+        doc.Changed += (_, e) =>
+        {
+            if (e.Kind != DocumentChangeKind.IndexCompleted) return;
+            var sw = Stopwatch.StartNew();
+            doc.Dispose();
+            disposed.TrySetResult(sw.ElapsedMilliseconds);
+        };
+        doc.StartIndexing();
+
+        long elapsed = await disposed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.True(elapsed < 1000, $"Dispose took {elapsed} ms");
+    }
+
+    [Fact]
+    public void LongUnterminatedLine_BeforeIndexing_IsBoundedAndEndUnknown()
+    {
+        using var f = TempFile.WithBytes(Enumerable.Repeat((byte)'x', 20 * 1024 * 1024).ToArray());
+        using var doc = LogDocument.Open(f.Path, null, startIndexing: false);
+
+        var sw = Stopwatch.StartNew();
+        var line = doc.ReadLineAt(0);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 200, $"took {sw.ElapsedMilliseconds} ms");
+        Assert.Equal(LineText.DefaultMaxBytes, line.Text.Length);
+        Assert.True(line.IsTruncated);
+        Assert.Equal(-1, line.NextLineStart);
+        Assert.Equal(-1, line.ContentEndOffset);
+        Assert.Equal(-1, doc.FindNextLineStart(1));
+    }
+
+    [Fact]
+    public void UnterminatedLine_EndingWithinSearchBound_HasKnownEnd()
+    {
+        using var f = TempFile.WithBytes(Enumerable.Repeat((byte)'x', 3 * 1024 * 1024).ToArray());
+        using var doc = LogDocument.Open(f.Path, null, startIndexing: false);
+
+        var line = doc.ReadLineAt(0);
+        Assert.True(line.IsTruncated);
+        Assert.Equal(3 * 1024 * 1024, line.NextLineStart);
+        Assert.Equal(3 * 1024 * 1024, line.ContentEndOffset);
+        Assert.Equal(3 * 1024 * 1024, doc.FindNextLineStart(1));
+    }
+
+    [Fact]
+    public async Task LongUnterminatedLine_AfterIndexing_HasKnownEnd()
+    {
+        using var f = TempFile.WithBytes(Enumerable.Repeat((byte)'x', 20 * 1024 * 1024).ToArray());
+        using var doc = await OpenIndexed(f.Path);
+
+        var line = doc.GetLine(0);
+        Assert.True(line.IsTruncated);
+        Assert.Equal(doc.ByteLength, line.NextLineStart);
+        Assert.Equal(doc.ByteLength, line.ContentEndOffset);
     }
 
     [Fact]
