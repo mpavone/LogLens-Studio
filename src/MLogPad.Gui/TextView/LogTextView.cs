@@ -25,7 +25,7 @@ internal readonly record struct FrameInfo(long FirstRow, long LastRow, int TextR
 /// they arrive. Background notifications (<see cref="IRowSource.Changed"/>, lines arrived) are marshalled with
 /// <see cref="Dispatcher.UIThread"/> and coalesced into one refresh per posted job.
 /// </summary>
-public sealed class LogTextView : Control
+public sealed partial class LogTextView : Control
 {
     public static readonly StyledProperty<ITextDocument?> DocumentProperty =
         AvaloniaProperty.Register<LogTextView, ITextDocument?>(nameof(Document));
@@ -90,6 +90,7 @@ public sealed class LogTextView : Control
         LogicalChildren.Add(_vbar);
         LogicalChildren.Add(_hbar);
         Viewport.Changed += OnViewportChanged;
+        Selection.Changed += OnSelectionChanged;
         ActualThemeVariantChanged += (_, _) => InvalidateSettings();
     }
 
@@ -198,6 +199,7 @@ public sealed class LogTextView : Control
     {
         base.OnDetachedFromVisualTree(e);
         _attached = false;
+        _blinkTimer?.Stop();
         Unsubscribe();
     }
 
@@ -272,11 +274,16 @@ public sealed class LogTextView : Control
                 maxLine = Math.Max(maxLine, line.DocumentLine + 1);
                 double y = i * s.LineHeight;
                 using (context.PushClip(_textRect))
+                {
+                    DrawSelection(context, row, shaped, y, s.LineHeight);
                     shaped.Layout.Draw(context, new Point(_textRect.X - Viewport.HorizontalOffset, y + shaped.TextOffsetY));
+                }
                 if (gutter > 0)
                     shaped.LineNumber.Draw(context,
                         new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
             }
+            using (context.PushClip(_textRect))
+                DrawCaret(context, s.Foreground);
         }
         _lastFrame = new FrameInfo(top, last, textRows, shapedRows, shaping.Elapsed.TotalMilliseconds);
         FrameRendered?.Invoke(_lastFrame);
@@ -299,6 +306,7 @@ public sealed class LogTextView : Control
     {
         base.OnPointerPressed(e);
         Focus();
+        HandlePointerPressed(e);
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -321,13 +329,15 @@ public sealed class LogTextView : Control
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
-        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (HandleCaretKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.PageDown: Viewport.ScrollPages(1); break;
             case Key.PageUp: Viewport.ScrollPages(-1); break;
-            case Key.Home when ctrl: Viewport.ScrollTo(0, ScrollAlign.Top); Viewport.SetHorizontal(0); break;
-            case Key.End when ctrl: Viewport.ScrollToEnd(); break;
             default: return;
         }
         e.Handled = true;
@@ -337,6 +347,7 @@ public sealed class LogTextView : Control
     private void ReplaceRows()
     {
         Unsubscribe();
+        ResetSelection();
         _rowsEpoch++;
         _maxLineNumber = 0;
         _shaped.Clear();
@@ -396,6 +407,7 @@ public sealed class LogTextView : Control
         if (renumbered)
         {
             _rowsVersion = version;
+            ResetSelection();
             _rowsEpoch++;
             _maxLineNumber = 0;
             _shaped.Clear();
@@ -468,6 +480,7 @@ public sealed class LogTextView : Control
     private void InvalidateSettings()
     {
         _settings = null;
+        _selectionBrush = null;
         _rowsEpoch++;                       // width reports measured with the old font are stale
         Viewport.ResetHorizontalExtent();
         InvalidateMeasure();
