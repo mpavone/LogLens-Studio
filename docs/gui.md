@@ -50,7 +50,8 @@ automatically; the status bar shows the encoding and the line ending (LF, CRLF, 
 sequences are shown as `�`. A file whose first 64 KiB contain a NUL byte shows the notice
 **"This looks like a binary file"** above the text (it still opens; UTF-16 files are not checked).
 
-**Tabs.** Close a tab with Ctrl+W, its ✕ button or a middle click on its header. Each tab keeps its own
+**Tabs.** Close a tab with Ctrl+W, its ✕ button or a middle click on its header. **File › Exit** closes
+the window and every open file. Each tab keeps its own
 scroll position, selection, search, bookmarks and follow state.
 
 ## Reading and navigating
@@ -62,7 +63,9 @@ scroll position, selection, search, bookmarks and follow state.
   at its start. A number past the end goes to the last line. If indexing has not reached the line yet,
   the status bar says *"Waiting for indexing… (Esc to cancel)"* and the jump happens as soon as it does.
 - Very long lines are displayed up to **65,536 bytes**; the rest is replaced by a dim
-  `… [line truncated: <N> bytes]` marker. Copy and export always take the **whole** line.
+  `… [line truncated: <N> bytes]` marker. A selection that reaches the end of a truncated line copies
+  and exports the **whole** line (beyond the cap); a selection that ends inside the displayed part takes
+  just the selected part.
 - Tabs are drawn on a grid of 4 columns (setting `tabWidth`). Control characters are drawn visibly
   (C0 codes as their symbol, e.g. NUL as `␀`); emoji, CJK, right-to-left and combining text are shaped
   with the system fonts.
@@ -92,7 +95,7 @@ else the system monospace font.
 
 ### Find all and the filtered view
 
-**Search › Find All** (Ctrl+Shift+A, Alt+Enter in the bar, or the bar's **Find all** button) lists every
+**Search › Find All** (Ctrl+Shift+A or Alt+Enter anywhere in the window, or the bar's **Find all** button) lists every
 line that matches the bar's query in a panel below the text, with a preview around the first match. The
 panel shows the progress and the count while the search runs; the list fills in as results arrive.
 Double-click a result (or select it and press Enter) to show that line, centred, with the match selected. At most
@@ -142,7 +145,7 @@ What other programs can and cannot do on each operating system is described in
 ## Copy
 
 Select text with the mouse (drag, Shift+click to extend, double-click a word, triple-click a line) or the
-keyboard (Shift with the arrow keys, Home/End, Ctrl+arrows by word); Ctrl+A selects everything. Copy with
+keyboard (Shift with the arrow keys, Home/End, Ctrl+arrows by word, Alt+arrows on macOS); Ctrl+A selects everything. Copy with
 Ctrl+C or Ctrl+Insert.
 
 - Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
@@ -157,9 +160,10 @@ Ctrl+C or Ctrl+Insert.
 
 **File › Export…** writes to a new file, chosen in the save dialog (which asks before overwriting):
 
-- the **selection**, if there is one: the selected text as copy takes it, with lines truncated for display
-  written in full;
-- otherwise the **filtered view's lines** (all matching lines of the last find all).
+- the **selection**, if there is one: the selected text as copy takes it (a selection reaching the end of
+  a line truncated for display writes that line in full);
+- otherwise, when the **Filtered View** is on, its lines (all matching lines of the last find all).
+  Find-all results with the filtered view turned off are not exported: select text or turn the filter on.
 
 The command is disabled when there is neither. The export is UTF-8 without BOM, one line per line,
 each ended with `\n`. It runs in the background with progress in the status bar; Esc cancels it. It is
@@ -204,25 +208,27 @@ to defaults: …"*). Unknown keys are ignored.
 
 ## Keyboard shortcuts
 
-On macOS, Cmd replaces Ctrl in every shortcut below.
+On macOS, Cmd replaces Ctrl in the shortcuts below, with two exceptions: Ctrl+Insert stays Ctrl+Insert,
+and moving the caret by word uses Alt+Left/Right (the macOS convention) instead of Ctrl.
 
 | Action | Shortcut |
 |---|---|
 | Open files | Ctrl+O |
 | Close tab | Ctrl+W (or middle click on the tab) |
+| Quit | File › Exit, or close the window (no shortcut of its own) |
 | Follow on/off | Ctrl+Shift+F |
 | Go to line | Ctrl+G |
 | Toggle bookmark | Ctrl+F2 |
 | Next / previous bookmark | F2 / Shift+F2 |
 | Find (open the search bar) | Ctrl+F |
 | Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
-| Find all | Ctrl+Shift+A (Alt+Enter) |
+| Find all | Ctrl+Shift+A, Alt+Enter |
 | Close the search bar | Esc (in the bar) |
 | Cancel search, copy, export, go-to wait | Esc (in the text) |
 | Open a find-all result | Enter or double-click (in the panel) |
 | Select all | Ctrl+A |
 | Copy | Ctrl+C, Ctrl+Insert |
-| Move caret | arrows; Ctrl+Left/Right by word; Home/End line start/end |
+| Move caret | arrows; Ctrl+Left/Right by word (Alt on macOS); Home/End line start/end |
 | First / last line | Ctrl+Home / Ctrl+End |
 | Extend selection | Shift + any caret movement |
 | Scroll a page | Page Up / Page Down |

@@ -35,10 +35,14 @@ dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- gui --sizes 1,5
   starts with the open and is not waited for: the page comes from the lines known so far. 10 runs
   (1 GiB) or 5 runs (5, 10 GiB), each a fresh open and close.
 - **Indexing**: `OpenAsync` start → `WaitForIndexAsync` complete, with the tab shown.
-- **Jump**: 100 jumps (after 10 warm-up jumps) to random rows (seed 13) of the indexed document with
-  `ScrollToRow(row, Top)`, 50 ms apart; time until that page is drawn with all its text.
+- **Jump**: 100 jumps to random rows (seed 13) of the indexed document with `ScrollToRow(row, Top)`,
+  50 ms apart; time until that page is drawn with all its text. They follow 10 warm-up jumps with a
+  different seed (7), so no measured row is cached by the warm-up.
 - **Page scroll**: 100 × `ScrollPages(1)` (Page Down) from a third of the file, 33 ms apart
-  (keyboard auto-repeat pace).
+  (keyboard auto-repeat pace), after 10 warm-up pages from two thirds of the file.
+- The jump and page-scroll figures come from a second run, `-- gui --sizes 1,5,10 --nav-only`
+  (22:48), made after the first run's warm-up had been found to reuse the measured rows; all other
+  figures come from the full run (22:39). Both raw outputs are below.
 - **Memory**: `GC.GetTotalMemory(true)` with the tab open, minus the same figure measured just before
   opening (the "UI baseline": the app, a closed warm-up tab's leftovers, pooled buffers). Limit:
   64 MiB (block cache) + 4 B × lines; the rest of the UI is on top of that by the spec's definition,
@@ -68,6 +72,11 @@ reported twice:
 - **headless end-to-end**: until the window frame has also been composited and read back by the
   headless platform; shown for transparency, it is not a desktop latency.
 
+**Target interpretation (pending the product owner's decision):** the 16 ms jump and scroll target is
+judged on the **view** figure. The headless end-to-end figure misses it (24–27 ms, almost all of it
+the ~11 ms per-frame headless composite paid twice), and the frame latency on a real desktop was not
+measured.
+
 The first diagnostic runs, before this split, measured window captures only and gave jump
 23–25 ms and page scroll ~25 ms; the breakdown showed that the view's own render took about 1 ms of
 that and a blank window cost the same ~11 ms per frame, so they were not defects of MLogPad. Line reads
@@ -82,12 +91,12 @@ in Core were measured at 0.14 ms for 150 lines at random positions.
 | First frame, view (mean / p95) | ≤ 200 ms | 10.9 / 17.2 ms | 7.8 / 10.2 ms | 7.6 / 8.7 ms | PASS |
 | First frame, headless end-to-end (mean / p95) | (≤ 200 ms) | 36.3 / 45.2 ms | 29.4 / 36.8 ms | 29.4 / 37.5 ms | PASS |
 | Full indexing (open → index complete) | — (Phase 1: ≥ 1 GB/s) | 246 ms = 4.36 GB/s | 937 ms = 5.73 GB/s | 1,854 ms = 5.79 GB/s | PASS |
-| Jump to a random line + render, view (mean / p95) | ≤ 16 ms | 3.70 / 5.24 ms | 3.93 / 5.87 ms | 3.61 / 5.01 ms | PASS |
-| Jump, headless end-to-end (mean / p95) | (≤ 16 ms) | 25.1 / 28.4 ms | 24.4 / 27.8 ms | 24.4 / 28.5 ms | see above |
-| Scroll one page + render, view (mean / p95) | ≤ 16 ms | 1.55 / 3.59 ms | 1.36 / 2.61 ms | 1.26 / 1.51 ms | PASS |
-| Scroll one page, headless end-to-end (mean / p95) | (≤ 16 ms) | 24.6 / 26.6 ms | 24.8 / 27.3 ms | 24.4 / 26.6 ms | see above |
+| Jump to a random line + render, view (mean / p95) | ≤ 16 ms | 3.89 / 5.56 ms | 3.82 / 5.19 ms | 3.85 / 4.89 ms | PASS (view figure, see Method) |
+| Jump, headless end-to-end (mean / p95) | ≤ 16 ms | 26.5 / 28.9 ms | 26.4 / 29.0 ms | 27.1 / 31.4 ms | MISS headless (see Method); desktop frame latency not measured |
+| Scroll one page + render, view (mean / p95) | ≤ 16 ms | 1.51 / 3.52 ms | 1.37 / 2.35 ms | 1.30 / 2.00 ms | PASS (view figure, see Method) |
+| Scroll one page, headless end-to-end (mean / p95) | ≤ 16 ms | 25.4 / 28.3 ms | 25.5 / 28.6 ms | 25.3 / 27.6 ms | MISS headless (see Method); desktop frame latency not measured |
 | Managed memory after indexing (delta) | ≤ 64 MiB + 4 B/line + UI | 13.5 MB | 68.1 MB | 136.2 MB | PASS |
-| … after 110 jumps and 100 page scrolls | same | 24.5 MB | 59.9 MB | 123.0 MB | PASS |
+| … after 110 jumps and 100 page scrolls (full run) | same | 24.5 MB | 59.9 MB | 123.0 MB | PASS |
 | … after 5 find-all runs (block cache full) | same | 102.7 MB | 139.1 MB | 207.3 MB | PASS |
 | Limit 64 MiB + 4 B × lines | | 104.5 MB | 254.0 MB | 440.9 MB | |
 | Find all `for order 42`: hits, mean time | — | 914, 135 ms | 4,852, 516 ms | 9,766, 1,004 ms | |
@@ -113,7 +122,8 @@ Notes:
 
 ## Defects found and fixed
 
-None. No metric missed its target, so there are no `perf:` commits in this task.
+None. No metric missed its target on the figure it is judged on (see the target interpretation in
+Method), so there are no `perf:` commits in this task.
 
 ## Manual smoke test on the desktop
 
@@ -134,6 +144,8 @@ The native open/save dialogs, the overwrite prompt, drag and drop and macOS shor
 (see "Manual checks" in [docs/gui.md](../gui.md)).
 
 ## Raw output
+
+Full run (all metrics; its jump and page figures are superseded by the second run):
 
 ```
 # GUI benchmarks (headless Skia, window 1280×800), 2026-12-10 22:39
@@ -188,4 +200,40 @@ find all 'for order 42': 9,766 matching lines; 5 runs, mean 1004 ms (min 979, ma
 UI dispatcher latency during find all: n=210 mean 11.09 ms, median 1.70, p95 40.98, min 0.02, max 57.05; target p95 ≤ 50 ms
 managed memory after find all, results kept: 238,306,384 B total, 207,250,392 B over the UI baseline 31,055,992 B (document block cache 67,044,225 B); limit 64 MiB + 4 B × 93,454,414 lines = 440,926,520 B → PASS
 managed memory after find all, results cleared: 238,146,088 B total, 207,090,096 B over the UI baseline 31,055,992 B (document block cache 67,044,225 B); limit 64 MiB + 4 B × 93,454,414 lines = 440,926,520 B → PASS
+```
+
+Second run, jumps and page scrolls only (`--nav-only`, separate warm-up rows; its memory lines have a
+different baseline because no first-frame runs precede them and are not used above):
+
+```
+# GUI benchmarks (headless Skia, window 1280×800), 2026-12-10 22:48
+# .NET 10.0.16, 20 logical CPUs, GC server=False, data /home/martin/.cache/mlogpad-bench
+calibration: headless frame of a blank window (composite + software raster + read back): n=20 mean 11.64 ms, median 11.40, p95 13.40, min 10.43, max 13.76; target n/a
+
+## 1 GiB file: 1,073,741,889 bytes (generated and warmed in 2 s)
+lines 9,345,653; OpenAsync start → index complete 246 ms = 4.37 GB/s
+managed memory after indexing: 24,390,984 B total, 16,708,832 B over the UI baseline 7,682,152 B (document block cache 65,536 B); limit 64 MiB + 4 B × 9,345,653 lines = 104,491,476 B → PASS
+jump to a random line (view, 100 jumps): n=100 mean 3.89 ms, median 3.59, p95 5.56, min 3.22, max 6.72; target ≤ 16 ms mean and p95
+jump to a random line, headless end-to-end: n=100 mean 26.49 ms, median 26.25, p95 28.90, min 23.45, max 32.01; target ≤ 16 ms mean and p95
+scroll one page (view, 100 pages 33 ms apart): n=100 mean 1.51 ms, median 1.18, p95 3.52, min 1.05, max 5.75; target ≤ 16 ms
+scroll one page, headless end-to-end: n=100 mean 25.38 ms, median 25.14, p95 28.26, min 23.00, max 32.82; target ≤ 16 ms
+managed memory after jumps and page scrolls: 36,264,304 B total, 28,582,152 B over the UI baseline 7,682,152 B (document block cache 9,633,792 B); limit 64 MiB + 4 B × 9,345,653 lines = 104,491,476 B → PASS
+
+## 5 GiB file: 5,368,709,164 bytes (generated and warmed in 7 s)
+lines 46,727,449; OpenAsync start → index complete 990 ms = 5.42 GB/s
+managed memory after indexing: 77,945,536 B total, 45,281,720 B over the UI baseline 32,663,816 B (document block cache 65,536 B); limit 64 MiB + 4 B × 46,727,449 lines = 254,018,660 B → PASS
+jump to a random line (view, 100 jumps): n=100 mean 3.82 ms, median 3.59, p95 5.19, min 3.25, max 5.91; target ≤ 16 ms mean and p95
+jump to a random line, headless end-to-end: n=100 mean 26.41 ms, median 26.15, p95 29.04, min 23.62, max 32.26; target ≤ 16 ms mean and p95
+scroll one page (view, 100 pages 33 ms apart): n=100 mean 1.37 ms, median 1.19, p95 2.35, min 1.07, max 3.98; target ≤ 16 ms
+scroll one page, headless end-to-end: n=100 mean 25.54 ms, median 25.09, p95 28.61, min 22.88, max 37.17; target ≤ 16 ms
+managed memory after jumps and page scrolls: 86,582,256 B total, 53,918,440 B over the UI baseline 32,663,816 B (document block cache 9,699,328 B); limit 64 MiB + 4 B × 46,727,449 lines = 254,018,660 B → PASS
+
+## 10 GiB file: 10,737,419,137 bytes (generated and warmed in 14 s)
+lines 93,454,414; OpenAsync start → index complete 1890 ms = 5.68 GB/s
+managed memory after indexing: 142,902,864 B total, 58,854,136 B over the UI baseline 84,048,728 B (document block cache 65,536 B); limit 64 MiB + 4 B × 93,454,414 lines = 440,926,520 B → PASS
+jump to a random line (view, 100 jumps): n=100 mean 3.85 ms, median 3.62, p95 4.89, min 3.14, max 6.99; target ≤ 16 ms mean and p95
+jump to a random line, headless end-to-end: n=100 mean 27.07 ms, median 26.43, p95 31.39, min 23.45, max 40.02; target ≤ 16 ms mean and p95
+scroll one page (view, 100 pages 33 ms apart): n=100 mean 1.30 ms, median 1.17, p95 2.00, min 1.07, max 5.83; target ≤ 16 ms
+scroll one page, headless end-to-end: n=100 mean 25.32 ms, median 24.95, p95 27.60, min 23.03, max 31.46; target ≤ 16 ms
+managed memory after jumps and page scrolls: 155,066,552 B total, 71,017,824 B over the UI baseline 84,048,728 B (document block cache 10,027,008 B); limit 64 MiB + 4 B × 93,454,414 lines = 440,926,520 B → PASS
 ```

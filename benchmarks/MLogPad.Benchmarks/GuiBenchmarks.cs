@@ -18,7 +18,7 @@ namespace MLogPad.Benchmarks;
 
 /// <summary>
 /// GUI latency benchmarks (spec §11), run headless with real Skia rendering on a dedicated Avalonia UI thread:
-/// <c>dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- gui [--sizes 1,5,10]</c> (GiB).
+/// <c>dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- gui [--sizes 1,5,10] [--nav-only]</c> (sizes in GiB; --nav-only: jumps and page scrolls only).
 /// Not BenchmarkDotNet: the targets are per-operation latencies (first frame, mean and p95 of jumps), measured with
 /// a Stopwatch around the real view model and the real <see cref="DocumentView"/>.
 /// <para>
@@ -40,6 +40,8 @@ public static class GuiBenchmarks
 {
     private const double WindowWidth = 1280, WindowHeight = 800;
     private const int Jumps = 100, Pages = 100, WarmupOps = 10, FindAllRuns = 5;
+    private const int WarmupSeed = 7, MeasuredSeed = 13;          // jumps: different rows for warm-up and measurement
+    private const double WarmupStart = 2.0 / 3, MeasuredStart = 1.0 / 3;   // page scrolls: start at this fraction of the rows
     private const string FewHitsPattern = "for order 42";   // ~0.01 % of the lines (see docs/perf/phase2.md)
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(10);
     private static readonly AppSettings Settings = new();
@@ -55,13 +57,14 @@ public static class GuiBenchmarks
         int[] sizes = [1, 5];
         int i = Array.IndexOf(args, "--sizes");
         if (i >= 0 && i + 1 < args.Length) sizes = args[i + 1].Split(',').Select(int.Parse).ToArray();
+        bool navOnly = args.Contains("--nav-only");   // only the jump and page-scroll measurements
         using var session = HeadlessUnitTestSession.StartNew(typeof(GuiBenchmarks));
-        session.Dispatch<object?>(async () => { await RunAllAsync(sizes); return null; }, CancellationToken.None)
+        session.Dispatch<object?>(async () => { await RunAllAsync(sizes, navOnly); return null; }, CancellationToken.None)
             .GetAwaiter().GetResult();
         return 0;
     }
 
-    private static async Task RunAllAsync(int[] sizesGiB)
+    private static async Task RunAllAsync(int[] sizesGiB, bool navOnly)
     {
         Console.WriteLine($"# GUI benchmarks (headless Skia, window {WindowWidth}×{WindowHeight}), {DateTime.Now:yyyy-MM-dd HH:mm}");
         Console.WriteLine($"# .NET {Environment.Version}, {Environment.ProcessorCount} logical CPUs, " +
@@ -74,8 +77,8 @@ public static class GuiBenchmarks
             await OpenToFirstFrameAsync(small.Path, 3, report: false);
             await using var s = await OpenedTab.OpenAsync(small.Path);
             await s.WaitIndexedAsync();
-            await JumpsAsync(s, WarmupOps, report: false);
-            await PagesAsync(s, WarmupOps, report: false);
+            await JumpsAsync(s, WarmupOps, WarmupSeed, report: false);
+            await PagesAsync(s, WarmupOps, WarmupStart, report: false);
             await FindAllLatencyAsync(s, 1, report: false);
         }
 
@@ -85,7 +88,7 @@ public static class GuiBenchmarks
             var gen = Stopwatch.StartNew();
             using var file = await CreateFileAsync((long)gib << 30);
             Console.WriteLine($"\n## {gib} GiB file: {file.Length:N0} bytes (generated and warmed in {gen.Elapsed.TotalSeconds:F0} s)");
-            await OpenToFirstFrameAsync(file.Path, gib == 1 ? 10 : 5, report: true);
+            if (!navOnly) await OpenToFirstFrameAsync(file.Path, gib == 1 ? 10 : 5, report: true);
 
             long baseline = ManagedBytes();
             var open = Stopwatch.StartNew();
@@ -96,10 +99,13 @@ public static class GuiBenchmarks
                               $"= {file.Length / open.Elapsed.TotalSeconds / 1e9:F2} GB/s");
             ReportMemory("after indexing", baseline, lines, tab);
 
-            await JumpsAsync(tab, WarmupOps, report: false);
-            await JumpsAsync(tab, Jumps, report: true);
-            await PagesAsync(tab, Pages, report: true);
+            // Warm-up rows and pages differ from the measured ones, so no measured row is already cached.
+            await JumpsAsync(tab, WarmupOps, WarmupSeed, report: false);
+            await PagesAsync(tab, WarmupOps, WarmupStart, report: false);
+            await JumpsAsync(tab, Jumps, MeasuredSeed, report: true);
+            await PagesAsync(tab, Pages, MeasuredStart, report: true);
             ReportMemory("after jumps and page scrolls", baseline, lines, tab);
+            if (navOnly) continue;
 
             if (!idleReported)
             {
@@ -159,10 +165,10 @@ public static class GuiBenchmarks
         Print("OpenAsync start → first page, headless end-to-end", total, "≤ 200 ms");
     }
 
-    /// <summary>Random row at the top (indexed document) → page drawn with text.</summary>
-    private static async Task JumpsAsync(OpenedTab tab, int count, bool report)
+    /// <summary>Random row (from <paramref name="seed"/>) at the top of the indexed document → page drawn with text.</summary>
+    private static async Task JumpsAsync(OpenedTab tab, int count, int seed, bool report)
     {
-        var rnd = new Random(13);
+        var rnd = new Random(seed);
         var view = new List<double>();
         var total = new List<double>();
         long rows = tab.View.Viewport.RowCount;
@@ -183,10 +189,10 @@ public static class GuiBenchmarks
     }
 
     /// <summary>Page Down → new page drawn with text, at keyboard auto-repeat pace (33 ms apart).</summary>
-    private static async Task PagesAsync(OpenedTab tab, int count, bool report)
+    private static async Task PagesAsync(OpenedTab tab, int count, double startFraction, bool report)
     {
         var lv = tab.View;
-        lv.ScrollToRow(lv.Viewport.RowCount / 3, ScrollAlign.Top);
+        lv.ScrollToRow((long)(lv.Viewport.RowCount * startFraction), ScrollAlign.Top);
         await tab.RenderUntilAsync(Stopwatch.GetTimestamp(), tab.PageHasText);
         var view = new List<double>();
         var total = new List<double>();
@@ -410,8 +416,6 @@ public static class GuiBenchmarks
             if (Stopwatch.GetElapsedTime(start) > OperationTimeout)
                 throw new TimeoutException("no complete page within " + OperationTimeout);
         }
-
-        private static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
 
         public async Task WaitIndexedAsync()
         {
