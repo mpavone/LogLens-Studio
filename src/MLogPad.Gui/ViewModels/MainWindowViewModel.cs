@@ -55,7 +55,8 @@ public partial class MainWindowViewModel : ObservableObject
             ? mode : LockMode.None;
 
     /// <summary>Opens <paramref name="path"/> in a new, selected tab; a path already open (or being opened) selects its
-    /// tab instead. A success puts the file at the top of <see cref="RecentFiles"/>. An open failure is reported (the
+    /// tab instead (paths are compared in full form; symbolic links are not resolved, so a link and its target open
+    /// two tabs). A success puts the file at the top of <see cref="RecentFiles"/>. An open failure is reported (the
     /// CLI's message; any other exception as an unexpected error) and adds no tab; returns null then — a file that does
     /// not exist is also removed from the recent files. Only cancellation throws.</summary>
     public async Task<DocumentViewModel?> OpenFileAsync(string path, LockMode? mode = null, CancellationToken ct = default)
@@ -131,7 +132,17 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task Open()
     {
         if (Dialogs is not { } dialogs) return;
-        await OpenFilesAsync(await dialogs.PickFilesToOpenAsync());
+        IReadOnlyList<string> paths;
+        try
+        {
+            paths = await dialogs.PickFilesToOpenAsync();
+        }
+        catch (Exception ex)
+        {
+            await ReportDialogFailureAsync($"Cannot show the file picker: {ex.Message}");
+            return;
+        }
+        await OpenFilesAsync(paths);
     }
 
     /// <summary>File › Open Recent.</summary>
@@ -156,6 +167,13 @@ public partial class MainWindowViewModel : ObservableObject
         if (line is { } n && ReferenceEquals(tab, SelectedTab) && !tab.IsDisposed) await tab.GoToLine(n);
     }
 
+    /// <summary>A dialog failed to show (e.g. no file-picker portal): told to the user, never left unobserved.</summary>
+    private async Task ReportDialogFailureAsync(string message)
+    {
+        StatusMessage = message;
+        await TabPrompt.ShowMessageAsync("MLogPad", message);
+    }
+
     [RelayCommand]
     private void ToggleLineNumbers() => ShowLineNumbers = !ShowLineNumbers;
 
@@ -164,7 +182,17 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task ChangeFont()
     {
         if (Dialogs is not { } dialogs) return;
-        if (await dialogs.AskFontAsync(new FontChoice(Settings.FontFamily, Settings.FontSize)) is not { } font) return;
+        FontChoice? chosen;
+        try
+        {
+            chosen = await dialogs.AskFontAsync(new FontChoice(Settings.FontFamily, Settings.FontSize));
+        }
+        catch (Exception ex)
+        {
+            await ReportDialogFailureAsync($"Cannot show the font dialog: {ex.Message}");
+            return;
+        }
+        if (chosen is not { } font) return;
         string? family = string.IsNullOrWhiteSpace(font.Family) ? null : font.Family.Trim();
         double size = double.IsFinite(font.Size) ? Math.Clamp(font.Size, 6, 72) : Settings.FontSize;
         UpdateSettings(Settings with { FontFamily = family, FontSize = size });

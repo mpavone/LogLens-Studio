@@ -118,6 +118,59 @@ public sealed class RecentFilesTests : IDisposable
     });
 
     [Fact]
+    public void AnUnexpectedSaveFailure_DoesNotBreakLaterSaves() => HeadlessApp.RunAsync(async () =>
+    {
+        using var a = new TempLog("a\n");
+        using var b = new TempLog("b\n");
+        // A NUL in the directory: Save throws ArgumentException (neither IOException nor UnauthorizedAccessException).
+        var main = new MainWindowViewModel { Store = new SettingsStore(Path.Combine(_dir, "bad\0dir")) };
+
+        await main.OpenFileAsync(a.Path);
+        await main.SettingsSaved;   // does not throw
+        Assert.StartsWith("Could not save settings", main.StatusMessage);
+        main.StatusMessage = null;
+        await main.OpenFileAsync(b.Path);
+        await main.SettingsSaved;   // the chain is not faulted: the next save runs (and fails the same way)
+
+        Assert.StartsWith("Could not save settings", main.StatusMessage);
+        Assert.Equal([b.Path, a.Path], main.RecentFiles.ToArray());
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FlushSettings_WaitsForPendingSaves_WithinTheBound() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("x\n");
+        var main = NewMain();
+        await main.OpenFileAsync(log.Path);   // queues a save
+
+        Assert.True(await main.FlushSettingsAsync(TimeSpan.FromSeconds(2)));
+
+        Assert.True(main.SettingsSaved.IsCompleted);
+        Assert.Equal([log.Path], NewMain().RecentFiles.ToArray());
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void ClosingTheWindow_SavesPendingSettings() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("x\n");
+        var main = NewMain();
+        var window = new MLogPad.Gui.Views.MainWindow { DataContext = main };
+        window.Show();
+        var closed = new TaskCompletionSource();
+        window.Closed += (_, _) => closed.TrySetResult();
+        await main.OpenFileAsync(log.Path);
+
+        window.Close();
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(main.SettingsSaved.IsCompleted);
+        Assert.Equal([log.Path], NewMain().RecentFiles.ToArray());
+        await Poll.UntilAsync(() => main.Tabs.Count == 0, "tabs closed");
+    });
+
+    [Fact]
     public void Settings_SanitizesTheRecentList()
     {
         Directory.CreateDirectory(_dir);

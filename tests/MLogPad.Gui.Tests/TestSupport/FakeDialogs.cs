@@ -9,11 +9,14 @@ internal sealed class FakeDialogs : IAppDialogs
     public long? LineAnswer { get; set; }
     public FontChoice? FontAnswer { get; set; }
     public int FilePickerCalls { get; private set; }
+    /// <summary>When set, every dialog throws it.</summary>
+    public Exception? Failure { get; set; }
     public List<(long KnownLines, bool Indexing)> LineQuestions { get; } = [];
 
     public Task<IReadOnlyList<string>> PickFilesToOpenAsync()
     {
         FilePickerCalls++;
+        if (Failure is { } f) return Task.FromException<IReadOnlyList<string>>(f);
         return Task.FromResult(FilesToOpen);
     }
 
@@ -23,5 +26,6 @@ internal sealed class FakeDialogs : IAppDialogs
         return Task.FromResult(LineAnswer);
     }
 
-    public Task<FontChoice?> AskFontAsync(FontChoice current) => Task.FromResult(FontAnswer);
+    public Task<FontChoice?> AskFontAsync(FontChoice current) =>
+        Failure is { } f ? Task.FromException<FontChoice?>(f) : Task.FromResult(FontAnswer);
 }

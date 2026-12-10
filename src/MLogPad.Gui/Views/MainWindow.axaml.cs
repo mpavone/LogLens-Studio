@@ -23,11 +23,26 @@ public partial class MainWindow : Window
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
+        Closing += OnClosing;
         Closed += async (_, _) =>
         {
             if (_vm is { } vm) await vm.CloseAllAsync();
         };
     }
+
+    /// <summary>Settings saves still queued (recent files, font) are waited for, at most <see cref="SaveFlushBound"/>,
+    /// before the window closes: the close is deferred once, then repeated.</summary>
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_savesFlushed || _vm is not { } vm || vm.SettingsSaved.IsCompleted) return;
+        e.Cancel = true;
+        _savesFlushed = true;
+        await vm.FlushSettingsAsync(SaveFlushBound);   // never throws
+        Close();
+    }
+
+    private static readonly TimeSpan SaveFlushBound = TimeSpan.FromSeconds(2);
+    private bool _savesFlushed;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -64,7 +79,10 @@ public partial class MainWindow : Window
     }
 
     private static IReadOnlyList<string> LocalFiles(DragEventArgs e) =>
-        e.DataTransfer.TryGetFiles() is { } files ? files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList() : [];
+        // Files only: a dropped folder (or other item) is ignored, not reported as a file that cannot be opened.
+        e.DataTransfer.TryGetFiles() is { } items
+            ? items.OfType<IStorageFile>().Select(f => f.TryGetLocalPath()).OfType<string>().ToList()
+            : [];
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {

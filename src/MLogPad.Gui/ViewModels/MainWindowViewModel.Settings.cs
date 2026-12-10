@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.ObjectModel;
 using MLogPad.Gui.Settings;
 
@@ -15,6 +16,14 @@ public partial class MainWindowViewModel
 
     /// <summary>Completes when every settings save queued so far has ended (tests).</summary>
     internal Task SettingsSaved => _saving;
+
+    /// <summary>Waits for the queued saves, at most <paramref name="bound"/>; true when they all ended.</summary>
+    public async Task<bool> FlushSettingsAsync(TimeSpan bound)
+    {
+        var saving = _saving;
+        if (saving.IsCompleted) return true;
+        return await Task.WhenAny(saving, Task.Delay(bound)) == saving;   // the chain never faults
+    }
 
     private void LoadSettings(AppSettings settings)
     {
@@ -53,13 +62,16 @@ public partial class MainWindowViewModel
 
     private async Task SaveAfterAsync(Task previous, SettingsStore store, AppSettings settings)
     {
-        await previous;   // never faults: failures are reported below
+        await previous;   // never faults: every failure is caught below
         try
         {
             await Task.Run(() => store.Save(settings));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
+            // Any failure (I/O, access, an unusable path…) is reported and ends here: the chain never faults, so later
+            // saves still run.
+            Trace.TraceWarning($"MLogPad: saving settings failed: {ex}");
             StatusMessage = $"Could not save settings: {ex.Message}";
         }
     }

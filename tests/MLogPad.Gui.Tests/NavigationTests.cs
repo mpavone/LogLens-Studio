@@ -166,6 +166,7 @@ public sealed class NavigationTests
     });
 
     [Fact]
+    [Trait("Category", "Timing")]
     public void GoToLine_InALargeFileStillIndexing_CompletesOnceTheLineIsIndexed() => HeadlessApp.RunAsync(async () =>
     {
         // ~5.9 M lines (~60 MB): the index is still running when the go-to is asked right after the open.
@@ -189,7 +190,8 @@ public sealed class NavigationTests
         };
         bool indexedAtCall = vm.Document.LineCount >= lines;
 
-        Assert.True(await vm.GoToLine(lines));
+        // Bounded: a regression that never completes the go-to fails instead of hanging the run.
+        Assert.True(await vm.GoToLine(lines).WaitAsync(TimeSpan.FromSeconds(30), Ct));
 
         Assert.Equal(new TextPosition(lines - 1, 0), vm.SelectionCaret);
         Assert.True(indexedAtCall || sawWaiting, "the go-to waited for the index");
@@ -479,6 +481,60 @@ public sealed class NavigationTests
         Assert.Equal([a.Path, b.Path], main.Tabs.Select(t => t.Path).ToArray());
         window.Close();
         await Poll.UntilAsync(() => main.Tabs.Count == 0, "tabs closed");
+    });
+
+    [Fact]
+    public void DroppingAFolderAndAFile_OpensTheFile_AndIgnoresTheFolder() => HeadlessApp.RunAsync(async () =>
+    {
+        using var file = Log(10);
+        string dir = Directory.CreateTempSubdirectory("mlogpad-drop-").FullName;
+        try
+        {
+            var prompt = new FakePrompt();
+            var main = new MainWindowViewModel();
+            var window = new MainWindow { DataContext = main };
+            main.Prompt = prompt;
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var folder = await window.StorageProvider.TryGetFolderFromPathAsync(new Uri(dir));
+            var storageFile = await window.StorageProvider.TryGetFileFromPathAsync(new Uri(file.Path));
+            Assert.NotNull(folder);
+            Assert.NotNull(storageFile);
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.CreateFile(folder));   // first: its failure would be reported before the file opens
+            data.Add(DataTransferItem.CreateFile(storageFile));
+
+            window.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, window, new Point(100, 100), KeyModifiers.None)
+            {
+                DragEffects = DragDropEffects.Copy,
+            });
+            await Poll.UntilAsync(() => main.Tabs.Count == 1, "one tab");
+
+            Assert.Equal(file.Path, main.Tabs[0].Path);
+            Assert.Empty(prompt.Messages);
+            window.Close();
+            await Poll.UntilAsync(() => main.Tabs.Count == 0, "tabs closed");
+        }
+        finally
+        {
+            Directory.Delete(dir);
+        }
+    });
+
+    [Fact]
+    public void AFailingPickerOrFontDialog_IsReported_NotLost() => HeadlessApp.RunAsync(async () =>
+    {
+        var prompt = new FakePrompt();
+        var dialogs = new FakeDialogs { Failure = new InvalidOperationException("no portal") };
+        var main = new MainWindowViewModel { Dialogs = dialogs, Prompt = prompt };
+
+        await main.OpenCommand.ExecuteAsync(null);
+        await main.ChangeFontCommand.ExecuteAsync(null);
+
+        Assert.Equal(["Cannot show the file picker: no portal", "Cannot show the font dialog: no portal"],
+            prompt.Messages.Select(m => m.Message).ToArray());
+        Assert.Empty(main.Tabs);
+        Assert.Equal(13, main.Settings.FontSize);
     });
 
     // ---- Shortcuts ----
