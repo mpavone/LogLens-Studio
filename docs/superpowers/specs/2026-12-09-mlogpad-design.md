@@ -32,7 +32,9 @@ files are usually small; logs are usually large. Both go through the same engine
 1. Open files of any size (target: tens of GB) with the first screen visible almost immediately.
 2. Smooth, random-access navigation: scroll, go to line, go to time, jump to search hits.
 3. Fast search: literal and regular expressions, find next/previous, find all, filtered view.
-4. User-controlled file locking: detached (no handle held) / none / write lock / exclusive.
+4. MLogPad never locks files (product owner decision, 2026-12-10): other programs can always
+   write, rename and delete an opened file. Two read modes exist: `None` (default, handle
+   held without restricting others) and `Detached` (no handle held, advanced option).
 5. Editing in the GUI on files of any size (typing, selection, clipboard, undo/redo,
    find & replace, save / save as).
 6. Cross-platform: Windows, Linux, macOS (x64 and arm64).
@@ -121,14 +123,14 @@ Single component that owns the OS file handle. Used identically by GUI and CLI.
 other processes (a hidden lock), and on all OSes truncation of a mapped file can crash
 the process.
 
-**Lock modes** (switchable at runtime; switching closes and reopens the handle):
+**Read modes** (product owner decision, 2026-12-10: MLogPad never locks a file; the former
+`Write` and `Exclusive` lock modes are removed from Core, CLI and GUI. The enum keeps the
+name `LockMode`. Switching closes and reopens the handle):
 
 | Mode | .NET open | Effect on other processes |
 |---|---|---|
 | `Detached` | No handle kept: each read opens the file with `FileShare.ReadWrite \| FileShare.Delete`, reads, closes | Anything, including opening the file exclusively (`FileShare.None`) and deleting it; MLogPad never holds the file between reads |
 | `None` (default) | `FileShare.ReadWrite \| FileShare.Delete` | May read, write, rename, delete, but cannot open it exclusively while MLogPad holds it: on Windows through mandatory sharing; on Linux/macOS .NET also takes a shared `flock` on the handle, so other processes' exclusive opens (`FileShare.None`, i.e. `flock` `LOCK_EX`) fail too. `Detached` is the mode that avoids this (see `docs/locking.md`) |
-| `Write` | `FileShare.Read` | May only read |
-| `Exclusive` | `FileShare.None` | No access |
 
 - **Detached mode** (requested by the product owner: "open files without keeping a
   lock, so other processes can write to them"):
@@ -141,16 +143,11 @@ the process.
     gracefully and the status shows "file not available";
   - cost: one open per read (negligible compared with a 1 MB scan buffer); between two
     polls a read may hit a just-replaced file — accepted, corrected at the next poll.
-- **Windows:** mandatory. If reopening with a stricter mode fails (another process has
-  it open for writing), report the error, stay in the previous mode, and — where
-  possible — name the holding process (Restart Manager API).
-- **Linux/macOS:** .NET implements sharing with `flock`, which is **advisory**: only
-  respected by other processes that use `flock`. The UI labels lock modes "advisory"
-  on these OSes. The builder must verify exactly how .NET 10 maps each `FileShare` value
-  to `flock` on Unix and document the resulting behavior; `Write` mode may be
-  effectively identical to `Exclusive` or ineffective there.
-- The GUI warns once when the user locks a file that appears to be actively written
-  (it grew in the last seconds): the writing application may fail.
+- `Detached` is an advanced option (setting `DefaultLockMode`, CLI `--lock detached`); the GUI
+  offers no lock selector and shows the read mode only when it is `Detached`.
+- When another program modifies the opened file (growth, rewrite), the GUI shows a transient
+  status-bar indicator "Modified by another program"; the notifications of the table below
+  (rotated, truncated/replaced, deleted) are unchanged.
 
 **Change detection** (mode `None`): polling (default 500 ms **[call]**) of size and
 last-write time, plus `FileSystemWatcher` as a hint (unreliable on macOS and network
@@ -162,11 +159,9 @@ detects replacement.
 | File grew | Index the new tail incrementally; in follow mode scroll to end |
 | File shrank or fingerprint changed (rotation, rewrite) | Read-only doc: re-index from scratch, keep position if possible, notify. Edited doc: see §7.6 |
 | File deleted/renamed, **follow off** | Keep reading the open handle (Unix always; Windows thanks to `FileShare.Delete`); show "file deleted/moved" in status |
-| File renamed and a new file appears at the path, **follow on** (rotation) | Behave like `tail -F` **[call]**: finish reading the old handle, then switch the document to the new file at the path (new handle with the same lock mode, index/cache reset), notify "rotated — now showing new file". An edited (dirty) document never switches automatically. |
+| File renamed and a new file appears at the path, **follow on** (rotation) | Behave like `tail -F` **[call]**: finish reading the old handle, then switch the document to the new file at the path (new handle with the same read mode, index/cache reset), notify "rotated — now showing new file". An edited (dirty) document never switches automatically. |
 
-Change detection therefore watches both the open handle and the path. When the user
-sets `Write`/`Exclusive` while follow is on, warn that on Windows this will make the
-logger's rotation fail.
+Change detection therefore watches both the open handle and the path.
 
 ### 7.2 Encoding and line endings
 
@@ -246,10 +241,9 @@ logger's rotation fail.
   new file (user picks: overwrite with confirmation, or save as). It is not undoable
   inside the session, and the user is told so before it runs. Below the threshold it is
   a normal undoable edit.
-- **Lock while editing** **[call]**: when the document becomes dirty, the lock mode is
-  raised automatically to `Exclusive` (setting can disable this); it returns to the
-  user's mode after save/discard.
-- **External change while dirty** (only possible without lock or on Unix):
+- **No lock while editing** (product owner decision, 2026-12-10): a dirty document keeps
+  the file unlocked; external changes are handled as below.
+- **External change while dirty**:
   - append-only growth: harmless, pieces refer to old ranges; follow is paused while dirty.
   - shrink/rewrite/fingerprint change: original pieces may be invalid. Edits are
     frozen, the user is warned, and offered to reload (discarding edits). Save is
@@ -267,14 +261,14 @@ logger's rotation fail.
 1. Check free disk space in the target directory ≥ expected output size.
 2. Write the document (streaming over pieces) to a temp file **in the same directory**,
    preserving encoding, BOM and line-ending convention; flush to disk.
-3. Release the lock on the original, replace atomically:
+3. Release MLogPad's handle on the original, replace atomically:
    Windows `File.Replace` (keeps ACLs/attributes); Unix rename over the original after
    copying mode (`File.GetUnixFileMode`/`SetUnixFileMode`) and, if running with rights,
    owner/group (P/Invoke `chown`). If the owner cannot be preserved, warn.
 4. **Symlinks:** resolve to the final target and replace the target, never the link.
 5. **Hard links** (link count > 1, Unix): temp+rename would break the link; warn and ask
    **[call]** (builder may implement copy-back instead if simple).
-6. Reopen the new file with the user's lock mode, rebuild the index (or derive it from
+6. Reopen the new file with the document's read mode, rebuild the index (or derive it from
    the piece tree — builder's choice), reset the undo history base.
 7. On any failure the original file is untouched and the temp file removed.
 
@@ -350,8 +344,8 @@ and there are dedicated test corpora (multi-script samples) in `LogGen`.
 - Search bar (literal/regex, case, whole word), find all results panel, filtered view
   toggle, level filter.
 - Follow mode toggle.
-- Lock mode selector + always-visible indicator (with "advisory" label on Unix).
-- Status bar: encoding, line ending, size, line count / indexing progress, lock mode,
+- No lock selector; a "Modified by another program" indicator; read mode shown only when `Detached`.
+- Status bar: encoding, line ending, size, line count / indexing progress, read mode (when `Detached`),
   profile, follow state, edit/view mode, dirty.
 - Edit mode features per §7.6.
 - Export selection / filtered lines to file.
@@ -376,14 +370,14 @@ patterns** (e.g. `*.log`); output is prefixed with the file name, as `grep` does
 | `stats <file>` | Size, line count, encoding, line ending, detected profile, time range, count per level |
 | `profiles list` | Built-in + user profiles |
 
-Global options: `--lock detached|none|write|exclusive`, `--encoding`, `--profile`.
+Global options: `--lock detached|none`, `--encoding`, `--profile`.
 Exit codes grep-like: 0 found/ok, 1 no match, 2 error.
 `search` and `filter` also accept **stdin** (streaming, no index) **[call]**.
 
 ### 9.2 Terminal viewer (Terminal.Gui v2)
 
 - Same Core features as the GUI, read-only: scroll, go to line/time, search with
-  n/N, find all list, filtered view, level filter, follow, highlighting, lock mode.
+  n/N, find all list, filtered view, level filter, follow, highlighting, read mode.
 - Keys modeled on `less` where natural **[call]**: arrows, PgUp/PgDn, `g`/`G`, `/`, `?`,
   `n`/`N`, `:` go to line, `t` go to time, `F` follow, `&` filter, `q` quit; help screen
   on `h`.
@@ -424,7 +418,7 @@ disk full during save; lock refused; config file invalid.
 ## 13. Testing
 
 - Unit tests for Core (xUnit **[call]**): index, encodings, search (literal/regex,
-  chunk boundaries, matches across chunk edges), lock modes per OS, change detection.
+  chunk boundaries, matches across chunk edges), read modes per OS (no lock on others), change detection.
 - **Piece table property tests**: random edit sequences compared against a naive
   string model (content, line count, line↔offset mapping, undo/redo).
 - Save pipeline tests: encoding/BOM/line-ending preservation, permissions, symlink,
@@ -449,7 +443,7 @@ disk full during save; lock refused; config file invalid.
 
 ## 15. Delivery phases
 
-1. **Core read-only:** FileSource + lock modes, encoding, line index, block cache,
+1. **Core read-only:** FileSource + read modes, encoding, line index, block cache,
    search, change detection/follow. Tests + benchmarks + `LogGen`.
 2. **CLI commands** (`search`, `lines`, `head`, `tail`, `stats`) — first real consumer of Core.
 3. **GUI read-only:** tabs, custom text control with full Unicode rendering
@@ -467,5 +461,5 @@ Each phase ends with a usable, tested deliverable.
 Exact line-index layout; block size and cache policy; chunking and parallelism of
 search; piece-tree implementation details and undo representation; index rebuild vs.
 derivation after save; built-in profile regexes; go-to-time algorithm; Native AOT vs.
-JIT for the CLI; CI setup; the exact Unix `flock` semantics of each lock mode
+JIT for the CLI; CI setup; the exact Unix `flock` semantics of each read mode
 (must be verified and documented).
