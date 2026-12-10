@@ -9,11 +9,13 @@ namespace MLogPad.Cli.Commands;
 internal static class DocumentCommand
 {
     public static async Task<int> RunAsync(CliConsole console, CommonOptions common, ParseResult pr, string path,
-        bool monitorChanges, Func<LogDocument, LineWriter, CancellationToken, Task> body, CancellationToken ct)
+        bool monitorChanges, Func<LogDocument, LineWriter, CancellationToken, Task> body, CancellationToken ct,
+        TimeSpan? pollInterval = null)
     {
         try
         {
             var options = common.ToDocumentOptions(pr, monitorChanges);
+            if (pollInterval is { } interval) options = options with { PollInterval = interval };
             using var doc = LogDocument.Open(path, options);
             await using var writer = new LineWriter(console.Out);
             await body(doc, writer, ct).ConfigureAwait(false);

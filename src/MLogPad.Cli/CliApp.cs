@@ -17,6 +17,10 @@ public static class CliApp
             Output = console.Out,
             Error = console.Error,
             EnableDefaultExceptionHandler = false,
+            // Ctrl+C is handled once, by the host (Program.cs), which cancels `ct`. System.CommandLine's own
+            // handler would cancel a second time and, if the action outlives its timeout, return 130 by
+            // itself (also for `tail -f`, whose normal end is Ctrl+C with exit 0).
+            ProcessTerminationTimeout = null,
         };
 
         var parse = root.Parse(args);
