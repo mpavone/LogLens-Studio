@@ -36,6 +36,7 @@ public class ConsumerApiTests
         f.Truncate(2);
         await doc.CheckForChangesAsync();
         await doc.WaitForIndexAsync(Ct);
+        Assert.Equal(1, doc.LineCount);
 
         Assert.False(doc.TryGetLine(2, out _));
         Assert.True(doc.TryGetLine(0, out var t));
@@ -77,6 +78,24 @@ public class ConsumerApiTests
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "x.log");
         Assert.Throws<DirectoryNotFoundException>(() => LogDocument.Open(path, new LogDocumentOptions { LockMode = mode }));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void Open_AccessDenied_ThrowsUnauthorizedAccess()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix permissions only");
+        Assert.SkipWhen(Environment.UserName == "root" || Environment.GetEnvironmentVariable("USER") == "root", "root ignores permissions");
+        using var f = TempFile.WithText("a\n");
+        File.SetUnixFileMode(f.Path, UnixFileMode.None);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => LogDocument.Open(f.Path, Manual));
+        }
+        finally
+        {
+            File.SetUnixFileMode(f.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     [Fact]

@@ -33,12 +33,12 @@ public sealed class FileSource : IByteSource, IDisposable
             source.Apply(lockMode);
             if (lockMode == LockMode.Detached) source.ProbeExists();
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
         {
             source.Dispose();
             throw;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (IOException e)
         {
             throw new FileLockException(path, lockMode, e);
         }
