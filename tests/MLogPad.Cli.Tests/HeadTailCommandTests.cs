@@ -132,6 +132,33 @@ public class HeadTailCommandTests : IDisposable
         Assert.Contains("No such file", r.Err);
     }
 
+    [Theory]
+    [InlineData("head")]
+    [InlineData("tail")]
+    public void Utf8Bom_NotInOutput(string cmd)
+    {
+        var p = Path.Combine(_dir, "bom.log");
+        File.WriteAllText(p, "first\nsecond\n", new UTF8Encoding(true));
+        var r = CliRunner.Run(cmd, p, "-n", "2");
+        Assert.Equal("first\nsecond\n", r.Out);
+    }
+
+    [Theory]
+    [InlineData("head")]
+    [InlineData("tail")]
+    public void Crlf_OutputsLf(string cmd)
+    {
+        var r = CliRunner.Run(cmd, Make("a\r\nb\r\nc\r\n"), "-n", "2");
+        Assert.Equal(cmd == "head" ? "a\nb\n" : "b\nc\n", r.Out);
+    }
+
+    [Fact]
+    public void Head_EmptyLines_ArePrinted()
+    {
+        var r = CliRunner.Run("head", Make("a\n\n\nb\n"), "-n", "3");
+        Assert.Equal("a\n\n\n", r.Out);
+    }
+
     private sealed class FirstWriteWriter(Stopwatch sw) : StringWriter
     {
         public TimeSpan? First;

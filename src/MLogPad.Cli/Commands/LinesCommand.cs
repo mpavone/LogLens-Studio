@@ -78,33 +78,24 @@ internal static class LinesCommand
         return PrintAsync(console, common, pr, path, ranges, ct);
     }
 
-    private static async Task<int> PrintAsync(CliConsole console, CommonOptions common, ParseResult pr, string path,
+    private static Task<int> PrintAsync(CliConsole console, CommonOptions common, ParseResult pr, string path,
         List<LineRange> ranges, CancellationToken ct)
     {
-        try
+        return DocumentCommand.RunAsync(console, common, pr, path, monitorChanges: false, async (doc, writer, token) =>
         {
-            var options = common.ToDocumentOptions(pr, monitorChanges: false);
-            using var doc = LogDocument.Open(path, options);
-            await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
-
-            await using var writer = new LineWriter(console.Out);
+            await doc.WaitForIndexAsync(token).ConfigureAwait(false);
             long count = doc.LineCount;
             foreach (var range in ranges)
             {
                 long last = Math.Min(range.End ?? count, count);
                 for (long n = range.Start; n <= last; n++)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (writer.PipeClosed) return CliApp.ExitOk;
+                    token.ThrowIfCancellationRequested();
+                    if (writer.PipeClosed) return;
                     if (!doc.TryGetLine(n - 1, out var line, int.MaxValue)) break;
                     writer.WriteLine(line.Text);
                 }
             }
-            return CliApp.ExitOk;
-        }
-        catch (Exception ex)
-        {
-            return CliApp.Report(console, ex, path);
-        }
+        }, ct);
     }
 }
