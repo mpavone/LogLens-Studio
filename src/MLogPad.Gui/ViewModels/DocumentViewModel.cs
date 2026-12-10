@@ -63,6 +63,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         _documentRows = new DocumentRowSource(doc);
         Rows = _documentRows;
         Notification = looksBinary ? BinaryWarning : null;
+        Search = new SearchViewModel(doc, () => Rows, () => (SelectionAnchor, SelectionCaret), SelectMatch, Status);
         doc.Changed += OnDocumentChanged;
         UpdateStatus();   // after subscribing: what happened before is read here, what happens after arrives as events
         _lastRowCount = Rows.RowCount;
@@ -147,6 +148,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     public StatusBarViewModel Status { get; } = new();
 
+    /// <summary>The search bar (find next/previous, highlights) of this tab.</summary>
+    public SearchViewModel Search { get; }
+
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>Saved top row (may exceed the rows: the view clamps it).</summary>
@@ -157,6 +161,10 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public TextPosition SelectionAnchor { get; private set; }
 
     public TextPosition SelectionCaret { get; private set; }
+
+    /// <summary>Raised (UI thread) when the view should select <see cref="SelectionAnchor"/>..<see cref="SelectionCaret"/>
+    /// and reveal the caret (a search match).</summary>
+    public event EventHandler? SelectionRequested;
 
     /// <summary>Raised (UI thread) when the view should scroll to the last row (follow).</summary>
     public event EventHandler? ScrollToEndRequested;
@@ -181,6 +189,15 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = caret;
     }
 
+    /// <summary>A search selected a match: kept here (a tab not shown restores it when its view is created) and
+    /// handed to the view.</summary>
+    private void SelectMatch(TextPosition anchor, TextPosition caret)
+    {
+        SelectionAnchor = anchor;
+        SelectionCaret = caret;
+        SelectionRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>Copy refused by the clipboard limit (the export offer comes with Task 12).</summary>
     public void OnCopyTooLarge() => Notification = CopyTooLargeNotice;
 
@@ -190,6 +207,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Search.Cancel();
         Document.Changed -= OnDocumentChanged;
         _modifiedTimer.Dispose();
         _documentRows.Dispose();

@@ -45,6 +45,10 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string? _activity;
 
+    /// <summary>Search state of the tab: "Searching…", "Search wrapped", "Not found"…; null when none.</summary>
+    [ObservableProperty]
+    private string? _search;
+
     /// <summary>Reads the document's current state (cheap: no I/O).</summary>
     public void Update(LogDocument doc, bool follow)
     {

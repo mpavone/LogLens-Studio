@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using MLogPad.Core.Search;
 
 namespace MLogPad.Gui.TextView;
 
@@ -10,8 +11,12 @@ namespace MLogPad.Gui.TextView;
 internal sealed record ShapingSettings(Typeface Typeface, double FontSize, int TabWidth, double LineHeight, double CharWidth,
     IBrush Foreground, IBrush DimForeground, IBrush GutterForeground);
 
+/// <summary>One rectangle of a search match on a shaped row: the match (<see cref="Start"/>, <see cref="Length"/> in
+/// the display text) and the area it covers in layout coordinates.</summary>
+internal readonly record struct HighlightRect(int Start, int Length, Rect Bounds);
+
 /// <summary>One row shaped for drawing: the text layout (display text plus the dim truncation marker, if any)
-/// and the gutter's line-number layout.</summary>
+/// and the gutter's line-number layout, plus the search highlights computed for it (<see cref="SetHighlights"/>).</summary>
 internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber)
     : IDisposable
 {
@@ -35,6 +40,33 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 
     /// <summary>Advance width of the whole row (trailing whitespace included): the horizontal extent it needs.</summary>
     public double Width => Layout.WidthIncludingTrailingWhitespace;
+
+    /// <summary>The matcher <see cref="Highlights"/> were computed for (null: none).</summary>
+    public TextMatcher? HighlightMatcher { get; private set; }
+
+    /// <summary>Search highlights of the row: one entry per rectangle of a match (a match on a bidi line can have
+    /// several), in layout coordinates.</summary>
+    public IReadOnlyList<HighlightRect> Highlights { get; private set; } = [];
+
+    /// <summary>Computes <see cref="Highlights"/> for <paramref name="matcher"/> (null clears them); the view does this
+    /// when it draws the row with a new matcher, within its per-frame shaping budget.</summary>
+    public void SetHighlights(TextMatcher? matcher)
+    {
+        HighlightMatcher = matcher;
+        if (matcher is null)
+        {
+            Highlights = [];
+            return;
+        }
+        var spans = HighlightSpans.For(Source.Text, matcher);
+        var rects = new List<HighlightRect>(spans.Count);
+        foreach (var (start, length) in spans)
+        {
+            if (length <= 0) continue;
+            foreach (var r in Layout.HitTestTextRange(start, length)) rects.Add(new HighlightRect(start, length, r));
+        }
+        Highlights = rects;
+    }
 
     public void Dispose()
     {

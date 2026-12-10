@@ -34,6 +34,7 @@ public sealed partial class LogTextView
     private (TextPosition Position, double X)? _visualCaret;  // caret x chosen by visual movement on a bidi line
     private IBrush? _selectionBrush;
     private CancellationTokenSource? _copyCts;      // the copy text being built, if any
+    private bool _revealPending;                    // the caret x is revealed once its row's text arrives
 
     /// <summary>Caret and selection (UI thread). Reset when the rows are replaced or renumbered.</summary>
     public SelectionModel Selection { get; } = new();
@@ -303,8 +304,22 @@ public sealed partial class LogTextView
         return true;
     }
 
+    /// <summary>Selects from <paramref name="anchor"/> to <paramref name="caret"/> (a search match, a restored state);
+    /// with <paramref name="reveal"/>, scrolls the caret row into view with the least movement
+    /// (<see cref="ScrollAlign.MinimalReveal"/>) and the caret x into the text area — once the row's text arrives
+    /// when it is not fetched yet.</summary>
+    public void Select(TextPosition anchor, TextPosition caret, bool reveal)
+    {
+        _visualCaret = null;
+        _desiredX = null;
+        _revealPending = false;
+        Selection.Select(anchor, caret);
+        if (reveal) RevealCaret();
+    }
+
     private void MoveCaret(TextPosition p, bool extend, bool reveal, bool keepDesiredX = false, double? visualX = null)
     {
+        _revealPending = false;
         _visualCaret = visualX is { } x ? (p, x) : null;
         Selection.MoveTo(p, extend);
         if (!keepDesiredX) _desiredX = null;
@@ -314,9 +329,21 @@ public sealed partial class LogTextView
     /// <summary>Scrolls the caret row into view and the caret x into the text area (when the row is shaped).</summary>
     private void RevealCaret()
     {
+        Viewport.ScrollTo(Selection.Caret.Row, ScrollAlign.MinimalReveal);
+        RevealCaretHorizontally();
+    }
+
+    /// <summary>Scrolls the caret x into the text area; when its row is not fetched yet, again once lines arrive
+    /// (<see cref="RetryPendingReveal"/>).</summary>
+    private void RevealCaretHorizontally()
+    {
         var caret = Selection.Caret;
-        Viewport.ScrollTo(caret.Row, ScrollAlign.MinimalReveal);
-        if (!TryGetShaped(caret.Row, out var shaped, shapeIfMissing: true)) return;
+        _revealPending = false;
+        if (!TryGetShaped(caret.Row, out var shaped, shapeIfMissing: true))
+        {
+            _revealPending = true;
+            return;
+        }
         double x = CaretX(shaped, caret), w = _textRect.Width, margin = 2 * CharWidth;
         if (x < Viewport.HorizontalOffset) Viewport.SetHorizontal(Math.Max(0, x - margin));
         else if (x > Viewport.HorizontalOffset + w - 2) Viewport.SetHorizontal(x - w + margin);
@@ -516,9 +543,23 @@ public sealed partial class LogTextView
         InvalidateVisual();
     }
 
+    /// <summary>Lines arrived: reveals the caret x if that waited for its row, while the row is still in view.</summary>
+    private void RetryPendingReveal()
+    {
+        if (!_revealPending) return;
+        long row = Selection.Caret.Row, top = Viewport.TopRow;
+        if (row < top || row >= top + Viewport.RenderedRows)
+        {
+            _revealPending = false;   // scrolled away meanwhile
+            return;
+        }
+        RevealCaretHorizontally();
+    }
+
     /// <summary>Rows replaced or renumbered: positions of the old rows mean nothing now.</summary>
     private void ResetSelection()
     {
+        _revealPending = false;
         CancelCopy();
         _dragging = false;
         _desiredX = null;

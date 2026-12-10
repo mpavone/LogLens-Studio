@@ -7,6 +7,9 @@
         Title="MLogPad" Width="1100" Height="700">
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}" />
+    <KeyBinding Gesture="Ctrl+F" Command="{Binding SelectedTab.Search.OpenCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="F3" Command="{Binding SelectedTab.Search.FindNextCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Shift+F3" Command="{Binding SelectedTab.Search.FindPreviousCommand, FallbackValue={x:Null}}" />
   </Window.KeyBindings>
   <DockPanel>
     <Border DockPanel.Dock="Bottom" Padding="8,2">

@@ -1,0 +1,34 @@
+using MLogPad.Core.Search;
+
+namespace MLogPad.Gui.TextView;
+
+/// <summary>Search highlights of one displayed line (UI thread, while the view draws the line).</summary>
+public static class HighlightSpans
+{
+    /// <summary>Most spans kept for one line: each span is hit-tested and drawn, so a pattern matching nearly every
+    /// char of a line at the display cap stays cheap.</summary>
+    public const int MaxSpansPerLine = 4096;
+
+    /// <summary>The matches of <paramref name="matcher"/> in <paramref name="text"/> (the display text: at most the
+    /// display cap of 64 KiB, which bounds the work), left to right, at most <see cref="MaxSpansPerLine"/>. A regex
+    /// match that times out ends the line's spans (the ones found before are kept): highlighting never fails.</summary>
+    public static IReadOnlyList<(int Start, int Length)> For(string text, TextMatcher matcher)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(matcher);
+        var hits = new List<SearchHit>();
+        try
+        {
+            matcher.Matches(text, hits, 0);
+        }
+        catch (InvalidSearchPatternException)
+        {
+            // Timed out: keep what was found.
+        }
+        int count = Math.Min(hits.Count, MaxSpansPerLine);
+        if (count == 0) return [];
+        var spans = new (int, int)[count];
+        for (int i = 0; i < count; i++) spans[i] = (hits[i].MatchStart, hits[i].MatchLength);
+        return spans;
+    }
+}

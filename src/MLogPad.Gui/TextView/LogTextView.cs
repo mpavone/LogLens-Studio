@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using MLogPad.Core.Documents;
+using MLogPad.Core.Search;
 using MediaFontFamily = Avalonia.Media.FontFamily;
 
 namespace MLogPad.Gui.TextView;
@@ -45,6 +46,11 @@ public sealed partial class LogTextView : Control
 
     public static readonly StyledProperty<bool> ShowLineNumbersProperty =
         AvaloniaProperty.Register<LogTextView, bool>(nameof(ShowLineNumbers), true);
+
+    /// <summary>Search highlights: every match of this matcher in the drawn rows gets a background, the match equal to
+    /// the selection a stronger one; null = none.</summary>
+    public static readonly StyledProperty<TextMatcher?> HighlighterProperty =
+        AvaloniaProperty.Register<LogTextView, TextMatcher?>(nameof(Highlighter));
 
     /// <summary>Default font list (first installed wins), then the generic <c>monospace</c>.</summary>
     internal static readonly string[] DefaultFontNames = ["Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", "Menlo", "Consolas"];
@@ -130,6 +136,12 @@ public sealed partial class LogTextView : Control
         set => SetValue(ShowLineNumbersProperty, value);
     }
 
+    public TextMatcher? Highlighter
+    {
+        get => GetValue(HighlighterProperty);
+        set => SetValue(HighlighterProperty, value);
+    }
+
     /// <summary>Scroll state (UI thread only).</summary>
     public Viewport Viewport { get; } = new();
 
@@ -184,6 +196,10 @@ public sealed partial class LogTextView : Control
         else if (change.Property == ShowLineNumbersProperty)
         {
             InvalidateArrange();
+            InvalidateVisual();
+        }
+        else if (change.Property == HighlighterProperty)
+        {
             InvalidateVisual();
         }
     }
@@ -253,6 +269,7 @@ public sealed partial class LogTextView : Control
         int textRows = 0, shapedRows = 0;
         bool deferred = false;
         var shaping = new Stopwatch();
+        var highlighter = Highlighter;
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
         {
             for (int i = 0; i < rendered; i++)
@@ -270,12 +287,25 @@ public sealed partial class LogTextView : Control
                     shaping.Stop();
                     shapedRows++;
                 }
+                // Highlights are matched when a row is drawn with a new matcher, under the same budget (a row over
+                // budget is drawn without them and gets them in a later frame).
+                if (shaped.HighlightMatcher != highlighter)
+                {
+                    if (shaping.Elapsed >= ShapingBudget) deferred = true;
+                    else
+                    {
+                        shaping.Start();
+                        shaped.SetHighlights(highlighter);
+                        shaping.Stop();
+                    }
+                }
                 textRows++;
                 widest = Math.Max(widest, shaped.Width);
                 maxLine = Math.Max(maxLine, line.DocumentLine + 1);
                 double y = i * s.LineHeight;
                 using (context.PushClip(_textRect))
                 {
+                    if (shaped.HighlightMatcher == highlighter) DrawHighlights(context, row, shaped, y, s.LineHeight);
                     DrawSelection(context, row, shaped, y, s.LineHeight);
                     shaped.Layout.Draw(context, new Point(_textRect.X - Viewport.HorizontalOffset, y + shaped.TextOffsetY));
                 }
@@ -396,6 +426,7 @@ public sealed partial class LogTextView : Control
         Volatile.Write(ref _refreshPosted, 0);
         if (_lines is null) return;
         if (SyncRows()) Prefetch();
+        RetryPendingReveal();
         InvalidateVisual();
     }
 

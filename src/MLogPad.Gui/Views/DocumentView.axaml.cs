@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -39,6 +40,11 @@ public partial class DocumentView : UserControl
         // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Esc in the text view cancels a copy (the view handles it) or else a running search; Esc in the bar closes it.
+        TextView.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None) _vm?.Search.Cancel();
+        };
     }
 
     /// <summary>Font (null or blank = the default monospace list), size and tab width.</summary>
@@ -78,14 +84,19 @@ public partial class DocumentView : UserControl
             old.ScrollToEndRequested -= OnScrollToEndRequested;
             old.ScrollToRowRequested -= OnScrollToRowRequested;
             old.PropertyChanged -= OnViewModelPropertyChanged;
+            old.SelectionRequested -= OnSelectionRequested;
+            old.Search.PropertyChanged -= OnSearchPropertyChanged;
             old.Status.SetCopyProgress(null);
         }
         _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
         _pendingHorizontal = null;
         TextView.Document = vm?.Document;
         TextView.Rows = vm?.Rows;
+        TextView.Highlighter = vm?.Search.Highlighter;
         if (vm is null) return;
         Restore(vm);
+        vm.SelectionRequested += OnSelectionRequested;
+        vm.Search.PropertyChanged += OnSearchPropertyChanged;
         vm.ScrollToEndRequested += OnScrollToEndRequested;
         vm.ScrollToRowRequested += OnScrollToRowRequested;
         vm.PropertyChanged += OnViewModelPropertyChanged;
@@ -170,6 +181,26 @@ public partial class DocumentView : UserControl
     private void OnScrollToRowRequested(object? sender, long row) =>
         Dispatcher.UIThread.Post(() => { if (ReferenceEquals(sender, _vm)) TextView.ScrollToRow(row, ScrollAlign.Top); },
             DispatcherPriority.Background);
+
+    private void OnSelectionRequested(object? sender, EventArgs e)
+    {
+        if (sender is DocumentViewModel vm && ReferenceEquals(vm, _vm))
+            TextView.Select(vm.SelectionAnchor, vm.SelectionCaret, reveal: true);
+    }
+
+    private void OnSearchPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_vm is not { } vm || !ReferenceEquals(sender, vm.Search)) return;
+        if (e.PropertyName == nameof(SearchViewModel.Highlighter))
+        {
+            TextView.Highlighter = vm.Search.Highlighter;
+        }
+        else if (e.PropertyName == nameof(SearchViewModel.IsOpen) && !vm.Search.IsOpen
+                 && (SearchBar.IsKeyboardFocusWithin || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null))
+        {
+            TextView.Focus();   // closing the bar hands the keyboard back to the text
+        }
+    }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
