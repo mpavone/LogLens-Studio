@@ -10,14 +10,22 @@ namespace MLogPad.Gui.TextView;
 /// latest requested window waits behind it. Entries are keyed by row-source <see cref="IRowSource.Version"/>
 /// and document generation, so rows of a previous filter or content are never served. A batch reads one
 /// generation: the generation (and version) is captured before and re-checked after reading, and a batch
-/// whose generation changed is dropped and re-requested. Least recently used entries are evicted beyond
-/// the capacity. The last document line (which can still grow) is dropped on every
+/// whose generation changed is dropped and re-requested. A running batch stops early when the cache is
+/// disposed or invalidated or a newer window is requested (rows read so far are kept). Least recently used
+/// entries are evicted while either the row capacity or the char budget (UTF-16 chars of the stored texts,
+/// spec §11 memory) is exceeded; one line larger than the budget is still kept alone. The last document line (which can still grow) is dropped on every
 /// <see cref="IRowSource.Changed"/> and refetched on the next miss.
 /// </summary>
 public sealed class VisibleLineCache : IDisposable
 {
     /// <summary>Bytes of a line read for display (<see cref="LineText.DefaultMaxBytes"/>).</summary>
     public const int MaxDisplayBytes = 65536;
+
+    /// <summary>Default char budget: 8,388,608 UTF-16 chars = 16 MiB of line text.</summary>
+    public const int DefaultMaxChars = 8_388_608;
+
+    /// <summary>A waiting window is merged with a new miss only when they overlap or are at most this many rows apart.</summary>
+    private const int MergeGap = 64;
 
     private readonly record struct Key(long Version, long Generation, long Row);
 
@@ -33,30 +41,37 @@ public sealed class VisibleLineCache : IDisposable
     private readonly ITextDocument _doc;
     private readonly IRowSource _rows;
     private readonly int _capacity;
+    private readonly long _maxChars;
     private readonly Func<long> _generation;
     private readonly Lock _gate = new();
     private readonly Dictionary<Key, LinkedListNode<Entry>> _map = [];
     private readonly LinkedList<Entry> _lru = new(); // most recently used first
     private readonly HashSet<Key> _open = [];
     private long _version, _gen;   // key space of the stored entries
-    private long _changeStamp;      // incremented on every row-source change
+    private long _chars;            // UTF-16 chars of the stored texts
+    private long _changeStamp;      // incremented on every row-source change (drops growing lines)
+    private long _epoch;            // incremented by Invalidate/Dispose: batches read before are dropped
+    private long _requestStamp;     // incremented whenever a newer window starts waiting
     private Window? _pending, _inFlight;
-    private bool _running, _disposed;
+    private bool _running;
+    private volatile bool _disposed;
     private int _batches;
 
-    public VisibleLineCache(ITextDocument doc, IRowSource rows, int capacity = 4096)
-        : this(doc, rows, capacity, null) { }
+    public VisibleLineCache(ITextDocument doc, IRowSource rows, int capacity = 4096, int maxChars = DefaultMaxChars)
+        : this(doc, rows, capacity, maxChars, null) { }
 
     /// <summary>Test seam: <paramref name="generation"/> replaces the document generation (default:
     /// <see cref="LogDocument.Generation"/> for a <see cref="LogDocument"/>, else constant 0).</summary>
-    internal VisibleLineCache(ITextDocument doc, IRowSource rows, int capacity, Func<long>? generation)
+    internal VisibleLineCache(ITextDocument doc, IRowSource rows, int capacity, int maxChars, Func<long>? generation)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxChars, 1);
         _doc = doc;
         _rows = rows;
         _capacity = capacity;
+        _maxChars = maxChars;
         _generation = generation ?? (doc is LogDocument ld ? () => ld.Generation : static () => 0);
         _version = rows.Version;
         _gen = _generation();
@@ -68,6 +83,12 @@ public sealed class VisibleLineCache : IDisposable
 
     /// <summary>Batches read so far (diagnostics, tests).</summary>
     internal int BatchesFetched => Volatile.Read(ref _batches);
+
+    /// <summary>Stored rows and their UTF-16 chars (diagnostics, tests).</summary>
+    internal (int Rows, long Chars) Usage
+    {
+        get { lock (_gate) return (_map.Count, _chars); }
+    }
 
     /// <summary>Returns the cached line of <paramref name="row"/>; on a miss schedules its fetch and returns false.</summary>
     public bool TryGet(long row, out DisplayLine line)
@@ -99,7 +120,11 @@ public sealed class VisibleLineCache : IDisposable
     /// <summary>Drops every entry (e.g. after the view was reset); later misses refetch.</summary>
     public void Invalidate()
     {
-        lock (_gate) Clear();
+        lock (_gate)
+        {
+            _epoch++;
+            Clear();
+        }
     }
 
     public void Dispose()
@@ -108,6 +133,7 @@ public sealed class VisibleLineCache : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _epoch++;
             _pending = null;
             Clear();
         }
@@ -129,15 +155,17 @@ public sealed class VisibleLineCache : IDisposable
             SyncKeySpace(version, gen);
             if (AllCached(w)) return;
             if (_inFlight is { } f && f.Contains(w.First, version, gen) && f.Contains(w.End - 1, version, gen)) return;
-            if (merge && _pending is { } p && p.Version == version && p.Generation == gen)
+            if (merge && _pending is { } p && p.Version == version && p.Generation == gen
+                && w.First <= p.End + MergeGap && p.First <= w.End + MergeGap)
             {
                 long ms = Math.Min(p.First, w.First), me = Math.Max(p.End, w.End);
                 _pending = me - ms <= _capacity ? new Window(ms, (int)(me - ms), version, gen) : w;
             }
             else
             {
-                _pending = w;
+                _pending = w; // the newest window replaces a far-away waiting one
             }
+            Interlocked.Increment(ref _requestStamp);
             if (_running) return;
             _running = true;
         }
@@ -149,7 +177,7 @@ public sealed class VisibleLineCache : IDisposable
         while (true)
         {
             Window w;
-            long version = _rows.Version, gen = _generation(), stamp;
+            long version = _rows.Version, gen = _generation(), stamp, epoch, request;
             var missing = new List<long>();
             lock (_gate)
             {
@@ -163,6 +191,8 @@ public sealed class VisibleLineCache : IDisposable
                 w = new Window(p.First, p.Count, version, gen);
                 _inFlight = w;
                 stamp = _changeStamp;
+                epoch = _epoch;
+                request = Interlocked.Read(ref _requestStamp);
                 SyncKeySpace(version, gen);
                 for (long r = w.First; r < w.End; r++)
                     if (!_map.ContainsKey(new Key(version, gen, r))) missing.Add(r);
@@ -171,11 +201,12 @@ public sealed class VisibleLineCache : IDisposable
             var fetched = new List<Entry>(missing.Count);
             try
             {
-                Read(missing, version, gen, fetched);
+                Read(missing, version, gen, fetched, epoch, request);
             }
             catch (Exception ex)
             {
-                Trace.WriteLine($"VisibleLineCache: fetch failed: {ex}");
+                // After Dispose the owner may have disposed the document under a read in progress: expected, not traced.
+                if (!_disposed) Trace.WriteLine($"VisibleLineCache: fetch failed: {ex}");
                 fetched.Clear();
             }
             Interlocked.Increment(ref _batches);
@@ -185,6 +216,7 @@ public sealed class VisibleLineCache : IDisposable
             {
                 _inFlight = null;
                 if (_disposed) continue; // the next iteration stops
+                if (_epoch != epoch) continue; // invalidated while reading
                 if (_generation() != gen || _rows.Version != version)
                 {
                     // Possibly mixed content of two generations: drop it and re-request the window.
@@ -201,14 +233,19 @@ public sealed class VisibleLineCache : IDisposable
                     stored = true;
                 }
             }
-            if (stored) RaiseLinesArrived();
+            if (stored && !_disposed) RaiseLinesArrived();
         }
     }
 
-    private void Read(List<long> rows, long version, long gen, List<Entry> into)
+    private void Read(List<long> rows, long version, long gen, List<Entry> into, long epoch, long request)
     {
+        long chars = 0;
         foreach (long row in rows)
         {
+            // Stop early: disposed, invalidated, a newer window waits, or the batch alone fills the char budget.
+            if (into.Count > 0 && (_disposed || Interlocked.Read(ref _epoch) != epoch
+                || Interlocked.Read(ref _requestStamp) != request || chars >= _maxChars))
+                break;
             long docLine = _rows.DocumentLine(row);
             if (docLine < 0 || !_doc.TryGetLine(docLine, out var t, MaxDisplayBytes)) break;
             long full = t.ContentEndOffset >= 0
@@ -217,6 +254,7 @@ public sealed class VisibleLineCache : IDisposable
             bool open = t.NextLineStart < 0 || docLine >= _doc.LineCount - 1;
             var line = new DisplayLine(row, docLine, DisplayText.ForDisplay(t.Text), t.IsTruncated, full);
             into.Add(new Entry(new Key(version, gen, row), line, open));
+            chars += line.Text.Length;
         }
     }
 
@@ -240,7 +278,11 @@ public sealed class VisibleLineCache : IDisposable
             _changeStamp++;
             SyncKeySpace(version, gen);
             foreach (var key in _open)
-                if (_map.Remove(key, out var node)) _lru.Remove(node);
+                if (_map.Remove(key, out var node))
+                {
+                    _lru.Remove(node);
+                    _chars -= node.Value.Line.Text.Length;
+                }
             _open.Clear();
         }
     }
@@ -267,15 +309,19 @@ public sealed class VisibleLineCache : IDisposable
         {
             _lru.Remove(old);
             _open.Remove(e.Key);
+            _chars -= old.Value.Line.Text.Length;
         }
         _map[e.Key] = _lru.AddFirst(e);
+        _chars += e.Line.Text.Length;
         if (e.Open) _open.Add(e.Key);
-        while (_map.Count > _capacity)
+        // Evict LRU while a limit is exceeded; the most recent entry stays even when it alone exceeds the budget.
+        while (_map.Count > 1 && (_map.Count > _capacity || _chars > _maxChars))
         {
             var last = _lru.Last!;
             _lru.RemoveLast();
             _map.Remove(last.Value.Key);
             _open.Remove(last.Value.Key);
+            _chars -= last.Value.Line.Text.Length;
         }
     }
 
@@ -284,5 +330,6 @@ public sealed class VisibleLineCache : IDisposable
         _map.Clear();
         _lru.Clear();
         _open.Clear();
+        _chars = 0;
     }
 }

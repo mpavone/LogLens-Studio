@@ -26,6 +26,18 @@ public sealed class RowSourceTests
     }
 
     [Fact]
+    public async Task DocumentRowSource_EmptyDocument_HasNoRowOfLine()
+    {
+        using var f = new TempLog("");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        using var rows = new DocumentRowSource(doc);
+        Assert.Equal(0, rows.RowCount);
+        Assert.Equal(-1, rows.RowOfLine(0));
+        Assert.Equal(-1, rows.RowOfLine(-1));
+    }
+
+    [Fact]
     public async Task DocumentRowSource_GrowthRaisesChanged()
     {
         using var f = new TempLog("a\nb\n");

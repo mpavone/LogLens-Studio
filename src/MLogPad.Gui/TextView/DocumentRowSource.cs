@@ -23,7 +23,7 @@ public sealed class DocumentRowSource : IRowSource, IDisposable
     public long RowOfLine(long documentLine)
     {
         long count = _doc.LineCount;
-        if (documentLine >= count) return -1;
+        if (count == 0 || documentLine >= count) return -1;
         return Math.Max(0, documentLine);
     }
 

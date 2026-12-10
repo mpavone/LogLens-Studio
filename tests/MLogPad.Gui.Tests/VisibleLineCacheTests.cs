@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using MLogPad.Core.Documents;
 using MLogPad.Core.Text;
 using MLogPad.Gui.Tests.TestSupport;
@@ -130,7 +131,7 @@ public sealed class VisibleLineCacheTests
             inner.CheckForChangesAsync().GetAwaiter().GetResult();
             inner.WaitForIndexAsync().GetAwaiter().GetResult();
         };
-        using var cache = new VisibleLineCache(doc, rows, 4096, () => inner.Generation);
+        using var cache = new VisibleLineCache(doc, rows, 4096, VisibleLineCache.DefaultMaxChars, () => inner.Generation);
         var served = new List<string>();
         cache.LinesArrived += (_, _) =>
         {
@@ -210,6 +211,129 @@ public sealed class VisibleLineCacheTests
         cache.Dispose();
         Assert.False(cache.TryGet(0, out _));
         cache.Prefetch(0, 5);
+    }
+
+    [Fact]
+    public async Task CharBudget_BoundsMemory_KeepsLruOrder()
+    {
+        const int lineChars = 65536; // 64 KiB lines: 128 fit in the default 8,388,608-char budget
+        var doc = new FakeTextDocument(1000, lineChars: lineChars);
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(1000));
+        cache.Prefetch(0, 100);
+        await Poll.UntilAsync(() => cache.Usage.Rows == 100, "rows 0..99");
+        Assert.True(cache.TryGet(0, out _)); // touch 0: most recently used
+        cache.Prefetch(100, 100);
+        await Poll.UntilAsync(() => cache.TryGet(199, out _), "row 199");
+
+        var (rows, chars) = cache.Usage;
+        Assert.True(chars <= VisibleLineCache.DefaultMaxChars, $"{chars} chars cached");
+        Assert.Equal(VisibleLineCache.DefaultMaxChars / lineChars, rows);
+        Assert.True(cache.TryGet(0, out _));    // recently used: kept
+        Assert.True(cache.TryGet(150, out _));
+        Assert.False(cache.TryGet(1, out _));   // least recently used: evicted
+    }
+
+    [Fact]
+    public async Task LineLargerThanBudget_IsCachedAlone()
+    {
+        var doc = new FakeTextDocument(10, lineChars: 100);
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(10), capacity: 4096, maxChars: 50);
+        cache.Prefetch(0, 3);
+        await Poll.UntilAsync(() => cache.TryGet(0, out _), "row 0");
+        Assert.Equal((1, 100L), cache.Usage);
+        await Poll.UntilAsync(() => cache.TryGet(1, out _), "row 1");
+        Assert.Equal((1, 100L), cache.Usage);
+    }
+
+    [Fact]
+    public async Task FarMiss_ReplacesWaitingWindow()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(10_000, gate);
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(10_000));
+        cache.Prefetch(9_000, 1);                        // in flight, blocked
+        await Poll.UntilAsync(() => doc.Reads == 1, "batch in flight");
+        cache.Prefetch(0, 50);                           // waiting
+        Assert.False(cache.TryGet(4_000, out _));       // far away: replaces the waiting window
+        gate.Set();
+
+        await Poll.UntilAsync(() => cache.Usage.Rows == 2, "rows 9000 and 4000");
+        await Task.Delay(50, Ct);
+        Assert.Equal(2, doc.Reads);
+        Assert.Equal(2, cache.Usage.Rows);
+    }
+
+    [Fact]
+    public async Task NearMiss_MergesWithWaitingWindow()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(10_000, gate);
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(10_000));
+        cache.Prefetch(9_000, 1);
+        await Poll.UntilAsync(() => doc.Reads == 1, "batch in flight");
+        cache.Prefetch(0, 50);
+        Assert.False(cache.TryGet(50 + 64, out _));     // gap of 64 rows: merged
+        gate.Set();
+
+        await Poll.UntilAsync(() => cache.Usage.Rows == 1 + 115, "rows 0..114 and 9000");
+        await Task.Delay(50, Ct);
+        Assert.Equal(1 + 115, doc.Reads);
+    }
+
+    [Fact]
+    public async Task DisposeMidBatch_StopsReadingAndRaisesNothing()
+    {
+        var traced = new MarkerListener(FakeTextDocument.DisposedMessage);
+        Trace.Listeners.Add(traced);
+        try
+        {
+            using var gate = new ManualResetEventSlim(false);
+            var doc = new FakeTextDocument(1000, gate);
+            var cache = new VisibleLineCache(doc, new FakeRowSource(1000));
+            int arrived = 0;
+            cache.LinesArrived += (_, _) => Interlocked.Increment(ref arrived);
+            cache.Prefetch(0, 50);
+            await Poll.UntilAsync(() => doc.Reads == 1, "batch in flight");
+
+            cache.Dispose();
+            doc.Disposed = true; // the owner disposes the document right after the cache
+            gate.Set();
+            await Task.Delay(200, Ct);
+
+            Assert.Equal(1, doc.Reads);
+            Assert.Equal(0, Volatile.Read(ref arrived));
+            Assert.False(traced.Seen);
+        }
+        finally
+        {
+            Trace.Listeners.Remove(traced);
+        }
+    }
+
+    [Fact]
+    public async Task InvalidateMidBatch_DropsTheBatch()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(1000, gate);
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(1000));
+        cache.Prefetch(0, 5);
+        await Poll.UntilAsync(() => doc.Reads == 1, "batch in flight");
+
+        cache.Invalidate();
+        gate.Set();
+        await Poll.UntilAsync(() => cache.BatchesFetched == 1, "batch done");
+        await Task.Delay(50, Ct);
+
+        Assert.Equal(1, doc.Reads);          // stopped after the read in progress
+        Assert.Equal((0, 0L), cache.Usage);  // read before Invalidate: not stored
+    }
+
+    private sealed class MarkerListener(string marker) : TraceListener
+    {
+        private volatile bool _seen;
+        public bool Seen => _seen;
+        public override void Write(string? message) { if (message?.Contains(marker) == true) _seen = true; }
+        public override void WriteLine(string? message) => Write(message);
     }
 
     /// <summary>Delegates to a <see cref="LogDocument"/>; runs <see cref="AfterFirstRead"/> once after the first read.</summary>

@@ -6,9 +6,14 @@ using MLogPad.Gui.TextView;
 namespace MLogPad.Gui.Tests.TestSupport;
 
 /// <summary>In-memory <see cref="ITextDocument"/> of generated lines ("line {n}"), each terminated by LF.
-/// Counts <see cref="TryGetLine"/> calls; reads wait for <paramref name="readGate"/> when given.</summary>
-internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? readGate = null) : ITextDocument
+/// Counts <see cref="TryGetLine"/> calls; reads wait for <paramref name="readGate"/> when given. With
+/// <paramref name="lineChars"/> &gt; 0 every line is that many 'x' chars instead. After <see cref="Disposed"/> is set,
+/// reads throw <see cref="ObjectDisposedException"/>.</summary>
+internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? readGate = null, int lineChars = 0) : ITextDocument
 {
+    public const string DisposedMessage = "FakeTextDocument-disposed-marker";
+    public volatile bool Disposed;
+
     private long _reads;
 
     public long Reads => Interlocked.Read(ref _reads);
@@ -31,8 +36,9 @@ internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? rea
     {
         Interlocked.Increment(ref _reads);
         readGate?.Wait(TimeSpan.FromSeconds(30));
+        if (Disposed) throw new ObjectDisposedException(DisposedMessage);
         if (line < 0 || line >= lineCount) { text = default; return false; }
-        string s = TextOf(line);
+        string s = lineChars > 0 ? new string('x', lineChars) : TextOf(line);
         long start = line * 16;
         text = new LineText(line, start, start + s.Length, start + 16, s, false);
         return true;
