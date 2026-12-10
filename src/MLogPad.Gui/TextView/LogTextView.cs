@@ -1,0 +1,481 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Threading;
+using MLogPad.Core.Documents;
+using MediaFontFamily = Avalonia.Media.FontFamily;
+
+namespace MLogPad.Gui.TextView;
+
+/// <summary>What the last frame drew (diagnostics, tests): first and last row in the viewport, and how many of
+/// them had their text available (the others were drawn empty and are redrawn when their lines arrive).</summary>
+internal readonly record struct FrameInfo(long FirstRow, long LastRow, int TextRows);
+
+/// <summary>
+/// Custom-drawn log view: a gutter with 1-based document line numbers and the text area, with vertical and
+/// horizontal scrollbars. Draws visible rows only, shaped with <see cref="TextLayout"/> and cached in a
+/// <see cref="ShapedLineCache"/>. Line text comes from a <see cref="VisibleLineCache"/>, which reads on the
+/// thread pool: the UI thread never reads the document. Rows not fetched yet are drawn empty and redrawn when
+/// they arrive. Background notifications (<see cref="IRowSource.Changed"/>, lines arrived) are marshalled with
+/// <see cref="Dispatcher.UIThread"/> and coalesced into one refresh per posted job.
+/// </summary>
+public sealed class LogTextView : Control
+{
+    public static readonly StyledProperty<ITextDocument?> DocumentProperty =
+        AvaloniaProperty.Register<LogTextView, ITextDocument?>(nameof(Document));
+
+    public static readonly StyledProperty<IRowSource?> RowsProperty =
+        AvaloniaProperty.Register<LogTextView, IRowSource?>(nameof(Rows));
+
+    /// <summary>null = the default monospace font (see <see cref="ResolveDefaultFontName"/>).</summary>
+    public static readonly StyledProperty<MediaFontFamily?> FontFamilyProperty =
+        AvaloniaProperty.Register<LogTextView, MediaFontFamily?>(nameof(FontFamily));
+
+    public static readonly StyledProperty<double> FontSizeProperty =
+        AvaloniaProperty.Register<LogTextView, double>(nameof(FontSize), 13);
+
+    public static readonly StyledProperty<int> TabWidthProperty =
+        AvaloniaProperty.Register<LogTextView, int>(nameof(TabWidth), 4);
+
+    public static readonly StyledProperty<bool> ShowLineNumbersProperty =
+        AvaloniaProperty.Register<LogTextView, bool>(nameof(ShowLineNumbers), true);
+
+    /// <summary>Default font list (first installed wins), then the generic <c>monospace</c>.</summary>
+    internal static readonly string[] DefaultFontNames = ["Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", "Menlo", "Consolas"];
+
+    /// <summary>Rows scrolled by one mouse-wheel notch (and columns, ×average char width, with Shift).</summary>
+    private const int WheelRows = 3;
+
+    /// <summary>Sample used to measure the font's average advance.</summary>
+    private const string AdvanceSample = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+    private static MediaFontFamily? s_defaultFont;
+
+    private readonly ScrollBar _vbar;
+    private readonly ScrollBar _hbar;
+    private readonly ShapedLineCache _shaped = new();
+    private VisibleLineCache? _lines;
+    private IRowSource? _subscribedRows;
+    private ShapingSettings? _settings;
+    private Rect _textRect;
+    private long _rowsVersion;
+    private long _maxLineNumber;      // largest 1-based line number seen (gutter width); reset with the rows
+    private int _rowsEpoch;           // incremented whenever rows are replaced or renumbered
+    private int _refreshPosted;       // 1 while a background refresh is queued on the UI thread
+    private bool _syncingScrollBars;
+    private bool _attached;
+    private double _wheelRemainder;
+    private FrameInfo _lastFrame = new(-1, -1, 0);
+
+    public LogTextView()
+    {
+        Focusable = true;
+        ClipToBounds = true;
+        _vbar = new ScrollBar { Orientation = Orientation.Vertical, AllowAutoHide = false, Visibility = ScrollBarVisibility.Visible };
+        _hbar = new ScrollBar { Orientation = Orientation.Horizontal, AllowAutoHide = false, Visibility = ScrollBarVisibility.Visible };
+        _vbar.ValueChanged += (_, e) => { if (!_syncingScrollBars) Viewport.SetFromScrollBar(e.NewValue); };
+        _hbar.ValueChanged += (_, e) => { if (!_syncingScrollBars) Viewport.SetHorizontal(e.NewValue); };
+        VisualChildren.Add(_vbar);
+        VisualChildren.Add(_hbar);
+        LogicalChildren.Add(_vbar);
+        LogicalChildren.Add(_hbar);
+        Viewport.Changed += OnViewportChanged;
+        ActualThemeVariantChanged += (_, _) => InvalidateSettings();
+    }
+
+    public ITextDocument? Document
+    {
+        get => GetValue(DocumentProperty);
+        set => SetValue(DocumentProperty, value);
+    }
+
+    public IRowSource? Rows
+    {
+        get => GetValue(RowsProperty);
+        set => SetValue(RowsProperty, value);
+    }
+
+    public MediaFontFamily? FontFamily
+    {
+        get => GetValue(FontFamilyProperty);
+        set => SetValue(FontFamilyProperty, value);
+    }
+
+    public double FontSize
+    {
+        get => GetValue(FontSizeProperty);
+        set => SetValue(FontSizeProperty, value);
+    }
+
+    public int TabWidth
+    {
+        get => GetValue(TabWidthProperty);
+        set => SetValue(TabWidthProperty, value);
+    }
+
+    public bool ShowLineNumbers
+    {
+        get => GetValue(ShowLineNumbersProperty);
+        set => SetValue(ShowLineNumbersProperty, value);
+    }
+
+    /// <summary>Scroll state (UI thread only).</summary>
+    public Viewport Viewport { get; } = new();
+
+    /// <summary>Raised on the UI thread whenever <see cref="Viewport"/> changed.</summary>
+    public event EventHandler? ViewportChanged;
+
+    public void ScrollToRow(long row, ScrollAlign align) => Viewport.ScrollTo(row, align);
+
+    public void ScrollToEnd() => Viewport.ScrollToEnd();
+
+    internal FrameInfo LastFrame => _lastFrame;
+    internal ShapedLineCache ShapedLines => _shaped;
+    internal VisibleLineCache? LineCache => _lines;
+    internal ScrollBar VerticalScrollBar => _vbar;
+    internal ScrollBar HorizontalScrollBar => _hbar;
+    internal double CharWidth => _settings?.CharWidth ?? 0;
+    internal double LineHeight => _settings?.LineHeight ?? 0;
+    internal double TextAreaWidth => _textRect.Width;
+
+    /// <summary>Digits of the largest line number seen (at least 1).</summary>
+    internal int GutterDigits => Math.Max(1, (int)Math.Floor(Math.Log10(Math.Max(1, _maxLineNumber))) + 1);
+
+    /// <summary>Gutter width: the digits plus one average char of padding on each side; 0 when hidden.</summary>
+    internal double GutterWidth => ShowLineNumbers ? (GutterDigits + 2) * CharWidth : 0;
+
+    /// <summary>First of <see cref="DefaultFontNames"/> among <paramref name="installed"/> (case-insensitive),
+    /// else <c>monospace</c>.</summary>
+    internal static string ResolveDefaultFontName(IEnumerable<string> installed)
+    {
+        var set = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase);
+        return DefaultFontNames.FirstOrDefault(set.Contains) ?? "monospace";
+    }
+
+    /// <summary>The default font, resolved once from the installed families.</summary>
+    internal static MediaFontFamily DefaultFontFamily =>
+        s_defaultFont ??= new MediaFontFamily(ResolveDefaultFontName(FontManager.Current.SystemFonts.Select(f => f.Name)));
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == DocumentProperty || change.Property == RowsProperty)
+        {
+            ReplaceRows();
+        }
+        else if (change.Property == FontFamilyProperty || change.Property == FontSizeProperty || change.Property == TabWidthProperty)
+        {
+            InvalidateSettings();
+        }
+        else if (change.Property == ShowLineNumbersProperty)
+        {
+            InvalidateArrange();
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _attached = true;
+        Subscribe();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _attached = false;
+        Unsubscribe();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _vbar.Measure(availableSize);
+        _hbar.Measure(availableSize);
+        return new Size(double.IsFinite(availableSize.Width) ? availableSize.Width : 400,
+            double.IsFinite(availableSize.Height) ? availableSize.Height : 300);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var s = EnsureSettings();
+        double vw = _vbar.DesiredSize.Width, hh = _hbar.DesiredSize.Height;
+        double gutter = Math.Min(GutterWidth, Math.Max(0, finalSize.Width - vw));
+        double textW = Math.Max(0, finalSize.Width - vw - gutter);
+        double textH = Math.Max(0, finalSize.Height - hh);
+        _textRect = new Rect(gutter, 0, textW, textH);
+        _vbar.Arrange(new Rect(Math.Max(0, finalSize.Width - vw), 0, vw, textH));
+        _hbar.Arrange(new Rect(gutter, textH, textW, hh));
+        Viewport.SetSize(textW, textH, s.LineHeight);
+        UpdateScrollBars();   // the text width alone (without a Viewport change) moves the horizontal range
+        return finalSize;
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        var s = EnsureSettings();
+        context.FillRectangle(Brush("SystemControlBackgroundAltHighBrush", Brushes.White), new Rect(Bounds.Size));
+        double gutter = _textRect.X;
+        if (gutter > 0)
+            context.FillRectangle(Brush("SystemControlBackgroundChromeMediumLowBrush", Brushes.LightGray),
+                new Rect(0, 0, gutter, _textRect.Height));
+
+        var lines = _lines;
+        var rows = Rows;
+        if (lines is null || rows is null)
+        {
+            _lastFrame = new FrameInfo(-1, -1, 0);
+            return;
+        }
+
+        long version = rows.Version;
+        _shaped.BeginFrame();
+        long top = Viewport.TopRow, count = Viewport.RowCount;
+        int rendered = Viewport.RenderedRows;
+        double widest = 0;
+        long maxLine = 0, last = -1;
+        int textRows = 0;
+        using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
+        {
+            for (int i = 0; i < rendered; i++)
+            {
+                long row = top + i;
+                if (row >= count) break;
+                last = row;
+                if (!lines.TryGet(row, out var line)) continue;   // drawn empty; LinesArrived redraws
+                var shaped = _shaped.GetOrCreate(version, line);
+                textRows++;
+                widest = Math.Max(widest, shaped.Width);
+                maxLine = Math.Max(maxLine, line.DocumentLine + 1);
+                double y = i * s.LineHeight;
+                using (context.PushClip(_textRect))
+                    shaped.Layout.Draw(context, new Point(_textRect.X - Viewport.HorizontalOffset, y + shaped.TextOffsetY));
+                if (gutter > 0)
+                    shaped.LineNumber.Draw(context,
+                        new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
+            }
+        }
+        _lastFrame = new FrameInfo(top, last, textRows);
+
+        // Measurements feed the layout state; apply them after the frame, never while rendering.
+        if (widest > Viewport.WidestLine || maxLine > _maxLineNumber)
+        {
+            int epoch = _rowsEpoch;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (epoch != _rowsEpoch) return;
+                Viewport.ReportLineWidth(widest);
+                RaiseMaxLineNumber(maxLine);
+            });
+        }
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        Focus();
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        double dx = e.Delta.X, dy = e.Delta.Y;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && dx == 0) (dx, dy) = (dy, 0);
+        if (dy != 0)
+        {
+            _wheelRemainder -= dy * WheelRows;    // positive delta = towards the start
+            long rows = (long)Math.Truncate(_wheelRemainder);
+            _wheelRemainder -= rows;
+            if (rows != 0) Viewport.ScrollRows(rows);
+        }
+        if (dx != 0) Viewport.SetHorizontal(Viewport.HorizontalOffset - dx * WheelRows * CharWidth);
+        e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        switch (e.Key)
+        {
+            case Key.PageDown: Viewport.ScrollPages(1); break;
+            case Key.PageUp: Viewport.ScrollPages(-1); break;
+            case Key.Home when ctrl: Viewport.ScrollTo(0, ScrollAlign.Top); Viewport.SetHorizontal(0); break;
+            case Key.End when ctrl: Viewport.ScrollToEnd(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>Document or rows replaced: new line cache, fresh horizontal extent and gutter.</summary>
+    private void ReplaceRows()
+    {
+        Unsubscribe();
+        _rowsEpoch++;
+        _maxLineNumber = 0;
+        _shaped.Clear();
+        _rowsVersion = Rows?.Version ?? 0;
+        Viewport.ResetHorizontalExtent();
+        Viewport.SetRowCount(Rows?.RowCount ?? 0);
+        if (_attached) Subscribe();
+        InvalidateArrange();
+        InvalidateVisual();
+    }
+
+    private void Subscribe()
+    {
+        if (_lines is not null || Document is not { } doc || Rows is not { } rows) return;
+        _lines = new VisibleLineCache(doc, rows);
+        _lines.LinesArrived += OnBackgroundChange;
+        _subscribedRows = rows;
+        rows.Changed += OnBackgroundChange;
+        SyncRows();
+        Prefetch();
+    }
+
+    private void Unsubscribe()
+    {
+        if (_subscribedRows is not null) _subscribedRows.Changed -= OnBackgroundChange;
+        _subscribedRows = null;
+        if (_lines is not null)
+        {
+            _lines.LinesArrived -= OnBackgroundChange;
+            _lines.Dispose();
+            _lines = null;
+        }
+        _shaped.Clear();
+    }
+
+    /// <summary>Any thread: queue one refresh on the UI thread unless one is already queued.</summary>
+    private void OnBackgroundChange(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _refreshPosted, 1) == 0)
+            Dispatcher.UIThread.Post(Refresh);
+    }
+
+    private void Refresh()
+    {
+        Volatile.Write(ref _refreshPosted, 0);
+        if (_lines is null) return;
+        if (SyncRows()) Prefetch();
+        InvalidateVisual();
+    }
+
+    /// <summary>Takes the row count and version from the row source; true when the rows were renumbered.</summary>
+    private bool SyncRows()
+    {
+        if (Rows is not { } rows) return false;
+        long version = rows.Version;
+        bool renumbered = version != _rowsVersion;
+        if (renumbered)
+        {
+            _rowsVersion = version;
+            _rowsEpoch++;
+            _maxLineNumber = 0;
+            _shaped.Clear();
+            Viewport.ResetHorizontalExtent();
+        }
+        long count = rows.RowCount;
+        Viewport.SetRowCount(count);
+        if (count > 0) RaiseMaxLineNumber(rows.DocumentLine(count - 1) + 1);
+        return renumbered;
+    }
+
+    private void RaiseMaxLineNumber(long lineNumber)
+    {
+        if (lineNumber <= _maxLineNumber) return;
+        int digits = GutterDigits;
+        _maxLineNumber = lineNumber;
+        if (GutterDigits != digits && ShowLineNumbers)
+        {
+            InvalidateArrange();
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>Fetches the rendered rows plus up to one page above and below, so scrolling finds them ready.
+    /// The margin is limited so the whole window fits the line cache's char budget even with lines at the
+    /// display cap (otherwise the prefetch would evict the visible rows).</summary>
+    private void Prefetch()
+    {
+        if (_lines is null) return;
+        int page = Math.Max(1, Viewport.RenderedRows);
+        int budgetRows = VisibleLineCache.DefaultMaxChars / VisibleLineCache.MaxDisplayBytes;
+        int margin = Math.Clamp((budgetRows - page) / 2, 0, page);
+        _lines.Prefetch(Viewport.TopRow - margin, page + 2 * margin);
+    }
+
+    private void OnViewportChanged(object? sender, EventArgs e)
+    {
+        _shaped.Capacity = Math.Max(64, 2 * Viewport.RenderedRows);
+        UpdateScrollBars();
+        Prefetch();
+        InvalidateVisual();
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateScrollBars()
+    {
+        _syncingScrollBars = true;
+        try
+        {
+            double thumb = Viewport.ScrollBarViewportSize;
+            _vbar.Maximum = Viewport.ScrollBarMaximum;
+            _vbar.ViewportSize = thumb;
+            _vbar.LargeChange = Math.Max(1, thumb);
+            _vbar.SmallChange = Viewport.VisibleRows > 0 ? thumb / Viewport.VisibleRows : 1;
+            _vbar.Value = Viewport.ScrollBarValue;
+
+            double textW = _textRect.Width;
+            _hbar.Maximum = Math.Max(0, Viewport.WidestLine - textW);
+            _hbar.ViewportSize = textW;
+            _hbar.LargeChange = Math.Max(1, textW * 0.9);
+            _hbar.SmallChange = Math.Max(1, WheelRows * CharWidth);
+            _hbar.Value = Viewport.HorizontalOffset;
+        }
+        finally
+        {
+            _syncingScrollBars = false;
+        }
+    }
+
+    private void InvalidateSettings()
+    {
+        _settings = null;
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    /// <summary>Font metrics and brushes, measured once per font/theme change (UI thread).</summary>
+    private ShapingSettings EnsureSettings()
+    {
+        if (_settings is { } current) return current;
+        var typeface = new Typeface(FontFamily ?? DefaultFontFamily);
+        double size = FontSize is > 0 and < 1000 ? FontSize : 13;
+        int tab = Math.Clamp(TabWidth, 1, 64);
+        double charWidth, lineHeight;
+        using (var sample = new TextLayout(AdvanceSample, typeface, size, Brushes.Black))
+        {
+            charWidth = sample.WidthIncludingTrailingWhitespace / AdvanceSample.Length;
+            lineHeight = Math.Ceiling(sample.Height);
+        }
+        if (!(charWidth > 0)) charWidth = size * 0.6;
+        if (!(lineHeight > 0)) lineHeight = Math.Ceiling(size * 1.3);
+
+        var s = new ShapingSettings(typeface, size, tab, lineHeight, charWidth,
+            Brush("SystemControlForegroundBaseHighBrush", Brushes.Black),
+            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
+            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray));
+        _settings = s;
+        _shaped.Settings = s;
+        return s;
+    }
+
+    private IBrush Brush(string key, IBrush fallback) =>
+        this.TryFindResource(key, ActualThemeVariant, out object? value) && value is IBrush brush ? brush : fallback;
+}

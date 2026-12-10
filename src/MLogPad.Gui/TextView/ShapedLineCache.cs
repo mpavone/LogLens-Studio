@@ -1,0 +1,293 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+
+namespace MLogPad.Gui.TextView;
+
+/// <summary>Font and brush settings every shaped line depends on. A different instance (value equality) means
+/// every cached layout is stale. <see cref="CharWidth"/> is the font's average advance (tab grid and gutter).</summary>
+internal sealed record ShapingSettings(Typeface Typeface, double FontSize, int TabWidth, double LineHeight, double CharWidth,
+    IBrush Foreground, IBrush DimForeground, IBrush GutterForeground);
+
+/// <summary>One row shaped for drawing: the text layout (display text plus the dim truncation marker, if any)
+/// and the gutter's line-number layout.</summary>
+internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber)
+    : IDisposable
+{
+    /// <summary>The display line this was shaped from (identity of the cache entry).</summary>
+    public DisplayLine Source { get; } = source;
+
+    /// <summary>Shaped text: <see cref="DisplayLine.Text"/>, followed by the truncation marker when truncated.</summary>
+    public string Text { get; } = text;
+
+    /// <summary>Index in <see cref="Text"/> where the truncation marker starts; -1 when not truncated.</summary>
+    public int MarkerStart { get; } = markerStart;
+
+    public TextLayout Layout { get; } = layout;
+
+    /// <summary>1-based document line number, drawn right-aligned in the gutter.</summary>
+    public TextLayout LineNumber { get; } = lineNumber;
+
+    /// <summary>Vertical offset to draw <see cref="Layout"/> at, so its baseline is the primary font's baseline (the
+    /// line number's) even when fallback fonts with a larger ascent (CJK, emoji) moved it within the fixed line height.</summary>
+    public double TextOffsetY => LineNumber.Baseline - Layout.Baseline;
+
+    /// <summary>Advance width of the whole row (trailing whitespace included): the horizontal extent it needs.</summary>
+    public double Width => Layout.WidthIncludingTrailingWhitespace;
+
+    public void Dispose()
+    {
+        Layout.Dispose();
+        LineNumber.Dispose();
+    }
+}
+
+/// <summary>
+/// <see cref="TextLayout"/>s of recently drawn rows (UI thread only), so a frame only shapes rows it has not drawn
+/// before. Entries are keyed by (row-source version, row) and are valid only for the same display text (same
+/// <see cref="DisplayLine"/>: text compared by reference first, then by value — no hash collisions) and the
+/// current <see cref="Settings"/>; changing the settings drops every entry. Least recently used entries are
+/// evicted (and their layouts disposed) while the row <see cref="Capacity"/> (the view keeps it at about twice
+/// the rendered rows) or the char budget is exceeded — a layout costs tens of bytes per char, so long lines are
+/// bounded by chars, not rows. Rows used in the current frame (<see cref="BeginFrame"/>) are never evicted.
+/// </summary>
+internal sealed class ShapedLineCache : IDisposable
+{
+    /// <summary>Default char budget of the layouts kept beyond the current frame (about 32 lines at the display cap).</summary>
+    public const long DefaultMaxChars = 2_097_152;
+
+    private readonly record struct Key(long Version, long Row);
+
+    private sealed class Entry(Key key, ShapedLine line)
+    {
+        public Key Key { get; } = key;
+        public ShapedLine Line { get; } = line;
+        public long Frame;
+    }
+
+    private readonly Dictionary<Key, LinkedListNode<Entry>> _map = [];
+    private readonly LinkedList<Entry> _lru = new(); // most recently used first
+    private readonly long _maxChars;
+    private ShapingSettings? _settings;
+    private int _capacity;
+    private long _chars;
+    private long _frame;
+
+    public ShapedLineCache(int capacity = 128, long maxChars = DefaultMaxChars)
+    {
+        _capacity = Math.Max(1, capacity);
+        _maxChars = Math.Max(1, maxChars);
+    }
+
+    /// <summary>Settings used to shape new lines; assigning different settings clears the cache.</summary>
+    public ShapingSettings? Settings
+    {
+        get => _settings;
+        set
+        {
+            if (Equals(_settings, value)) return;
+            _settings = value;
+            Clear();
+        }
+    }
+
+    /// <summary>Maximum number of cached rows (at least 1).</summary>
+    public int Capacity
+    {
+        get => _capacity;
+        set
+        {
+            _capacity = Math.Max(1, value);
+            Trim();
+        }
+    }
+
+    public int Count => _map.Count;
+
+    /// <summary>Chars of the cached shaped texts.</summary>
+    public long Chars => _chars;
+
+    /// <summary>Starts a frame: rows returned by <see cref="GetOrCreate"/> from now on are kept until the next frame.</summary>
+    public void BeginFrame() => _frame++;
+
+    /// <summary>Cached shaped row, if any (diagnostics, tests; does not touch the LRU order).</summary>
+    public bool TryGet(long version, long row, out ShapedLine line)
+    {
+        if (_map.TryGetValue(new Key(version, row), out var node))
+        {
+            line = node.Value.Line;
+            return true;
+        }
+        line = null!;
+        return false;
+    }
+
+    /// <summary>Returns the shaped form of <paramref name="line"/>, shaping it with <see cref="Settings"/> on a miss.</summary>
+    public ShapedLine GetOrCreate(long version, DisplayLine line)
+    {
+        var settings = _settings ?? throw new InvalidOperationException("Settings not set.");
+        var key = new Key(version, line.Row);
+        if (_map.TryGetValue(key, out var node))
+        {
+            if (node.Value.Line.Source == line)
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                node.Value.Frame = _frame;
+                return node.Value.Line;
+            }
+            Remove(node);
+        }
+        var entry = new Entry(key, Shape(line, settings)) { Frame = _frame };
+        _map[key] = _lru.AddFirst(entry);
+        _chars += entry.Line.Text.Length;
+        Trim();
+        return entry.Line;
+    }
+
+    public void Clear()
+    {
+        foreach (var e in _lru) e.Line.Dispose();
+        _lru.Clear();
+        _map.Clear();
+        _chars = 0;
+    }
+
+    public void Dispose() => Clear();
+
+    private void Remove(LinkedListNode<Entry> node)
+    {
+        _lru.Remove(node);
+        _map.Remove(node.Value.Key);
+        _chars -= node.Value.Line.Text.Length;
+        node.Value.Line.Dispose();
+    }
+
+    private void Trim()
+    {
+        while ((_map.Count > _capacity || _chars > _maxChars) && _lru.Last is { } last && last.Value.Frame != _frame)
+            Remove(last);
+    }
+
+    private static ShapedLine Shape(DisplayLine line, ShapingSettings s)
+    {
+        string text = line.Text;
+        int markerStart = -1;
+        if (line.Truncated)
+        {
+            markerStart = text.Length;
+            text += string.Format(CultureInfo.InvariantCulture, DisplayText.TruncationFormat, line.FullByteLength);
+        }
+        var normal = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.Foreground);
+        var dim = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.DimForeground);
+        var paragraph = new LineParagraphProperties(normal, s.LineHeight, s.TabWidth * s.CharWidth);
+        var layout = Layout(text, markerStart, normal, dim, paragraph);
+
+        var gutter = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.GutterForeground);
+        string number = (line.DocumentLine + 1).ToString(CultureInfo.InvariantCulture);
+        var lineNumber = new TextLayout(new LineSource(number, -1, gutter, gutter, null),
+            new LineParagraphProperties(gutter, s.LineHeight, 0));
+        return new ShapedLine(line, text, markerStart, layout, lineNumber);
+    }
+
+    /// <summary>
+    /// Shapes the row. Tabs advance on a column grid of <see cref="TextParagraphProperties.DefaultIncrementalTab"/>
+    /// px — each tab reaches the next stop after the text before it — while Avalonia alone gives every tab the same
+    /// fixed advance. So each tab is a <see cref="TabRun"/>: the line is formatted once with zero-width tabs to
+    /// measure the text between them, the tab widths are set, and the line is formatted again reusing the shaped
+    /// runs through a shared <see cref="TextRunCache"/> (without the cache it is shaped twice, with the same result).
+    /// Positions are summed in visual order, which equals logical order for left-to-right text; tabs separate bidi
+    /// segments (UAX #9 rule L1), so right-to-left text between tabs does not move a tab.
+    /// </summary>
+    private static TextLayout Layout(string text, int markerStart, TextRunProperties normal, TextRunProperties dim,
+        LineParagraphProperties paragraph)
+    {
+        int end = markerStart >= 0 ? markerStart : text.Length;
+        List<TabRun>? tabs = null;
+        for (int i = text.IndexOf('\t', 0, end); i >= 0; i = i + 1 < end ? text.IndexOf('\t', i + 1, end - i - 1) : -1)
+            (tabs ??= []).Add(new TabRun(i, normal));
+        if (tabs is null) return new TextLayout(new LineSource(text, markerStart, normal, dim, null), paragraph);
+
+        TabRun[] runs = [.. tabs];
+        using var runCache = new TextRunCache();
+        using var probe = new TextLayout(new LineSource(text, markerStart, normal, dim, runs), paragraph, textRunCache: runCache);
+        double stop = paragraph.DefaultIncrementalTab, x = 0;
+        foreach (var line in probe.TextLines)
+        {
+            foreach (var run in line.TextRuns)
+            {
+                if (run is TabRun tab)
+                {
+                    double width = stop - x % stop;
+                    if (width < 0.5) width += stop;    // x just short of a stop (rounding): go to the next one
+                    tab.Width = width;
+                    x += width;
+                }
+                else if (run is DrawableTextRun drawable)
+                {
+                    x += drawable.Size.Width;
+                }
+            }
+        }
+        return new TextLayout(new LineSource(text, markerStart, normal, dim, runs), paragraph, textRunCache: runCache);
+    }
+
+    /// <summary>One paragraph: the text in the normal style, the marker (from <c>markerStart</c>) in the dim style,
+    /// each tab as its <see cref="TabRun"/> when <c>tabs</c> is given.</summary>
+    private sealed class LineSource(string text, int markerStart, TextRunProperties normal, TextRunProperties dim, TabRun[]? tabs)
+        : ITextSource
+    {
+        public TextRun? GetTextRun(int textSourceIndex)
+        {
+            if (textSourceIndex >= text.Length) return new TextEndOfParagraph();
+            int end = markerStart >= 0 && textSourceIndex < markerStart ? markerStart : text.Length;
+            if (tabs is not null && FirstTabAtOrAfter(textSourceIndex) is { } tab)
+            {
+                if (tab.Index == textSourceIndex) return tab;
+                if (tab.Index < end) end = tab.Index;
+            }
+            var props = markerStart >= 0 && textSourceIndex >= markerStart ? dim : normal;
+            return new TextCharacters(text.AsMemory(textSourceIndex, end - textSourceIndex), props);
+        }
+
+        private TabRun? FirstTabAtOrAfter(int index)
+        {
+            int lo = 0, hi = tabs!.Length;   // tabs are sorted by Index
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >>> 1;
+                if (tabs[mid].Index < index) lo = mid + 1; else hi = mid;
+            }
+            return lo < tabs.Length ? tabs[lo] : null;
+        }
+    }
+
+    /// <summary>A tab character drawn as empty space; <see cref="Width"/> is set once the text before it is measured.
+    /// Zero height, so it never changes the line's ascent or descent.</summary>
+    private sealed class TabRun(int index, TextRunProperties properties) : DrawableTextRun
+    {
+        public int Index { get; } = index;
+        public double Width { get; set; }
+        public override int Length => 1;
+        public override ReadOnlyMemory<char> Text => "\t".AsMemory();
+        public override TextRunProperties Properties => properties;
+        public override Size Size => new(Width, 0);
+        public override double Baseline => 0;
+        public override void Draw(DrawingContext drawingContext, Point origin) { }
+    }
+
+    /// <summary>Single-line, no-wrap paragraph with a fixed line height and a tab grid of <c>incrementalTab</c> px.</summary>
+    private sealed class LineParagraphProperties(TextRunProperties defaults, double lineHeight, double incrementalTab)
+        : TextParagraphProperties
+    {
+        public override FlowDirection FlowDirection => FlowDirection.LeftToRight;
+        public override TextAlignment TextAlignment => TextAlignment.Left;
+        public override double LineHeight => lineHeight;
+        public override bool FirstLineInParagraph => true;
+        public override TextRunProperties DefaultTextRunProperties => defaults;
+        public override TextWrapping TextWrapping => TextWrapping.NoWrap;
+        public override double Indent => 0;
+        public override double DefaultIncrementalTab => incrementalTab;
+    }
+}

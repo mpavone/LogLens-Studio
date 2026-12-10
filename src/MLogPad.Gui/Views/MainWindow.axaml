@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MLogPad.Gui.ViewModels"
+        xmlns:views="using:MLogPad.Gui.Views"
         x:Class="MLogPad.Gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="MLogPad" Width="1100" Height="700">
@@ -14,6 +15,11 @@
           <TextBlock Text="{Binding Title}" />
         </DataTemplate>
       </TabControl.ItemTemplate>
+      <TabControl.ContentTemplate>
+        <DataTemplate x:DataType="vm:DocumentViewModel">
+          <views:DocumentView />
+        </DataTemplate>
+      </TabControl.ContentTemplate>
     </TabControl>
   </DockPanel>
 </Window>
