@@ -68,7 +68,7 @@ public sealed class ExportServiceTests : IDisposable
             new TextPosition(3, 3), Target, null, Ct);
 
         Assert.Equal(3, written);
-        Assert.Equal("avo\ncharlie\ndel", File.ReadAllText(Target));   // a line cut short gets no line ending
+        Assert.Equal("avo\ncharlie\ndel\n", File.ReadAllText(Target));   // a non-empty file always ends with \n
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class ExportServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SelectionToTheEndOfTheLastLine_MatchesTheCopyText_ButSelectAllEndsWithALineEnding()
+    public async Task ExportFile_AlwaysEndsWithALineEnding()
     {
         using var log = new TempLog("alpha\nbravo\n");
         using var doc = await OpenAsync(log.Path);
@@ -94,7 +94,11 @@ public sealed class ExportServiceTests : IDisposable
 
         await ExportService.ExportAsync(doc, rows, rows.Version, new TextPosition(0, 0), new TextPosition(1, 5),
             Target, null, Ct);
-        Assert.Equal("alpha\nbravo", File.ReadAllText(Target));
+        Assert.Equal("alpha\nbravo\n", File.ReadAllText(Target));
+
+        await ExportService.ExportAsync(doc, rows, rows.Version, new TextPosition(1, 1), new TextPosition(1, 3),
+            Target, null, Ct);
+        Assert.Equal("ra\n", File.ReadAllText(Target));
 
         await ExportService.ExportAsync(doc, rows, rows.Version, new TextPosition(0, 0),
             new TextPosition(1, TextPosition.LineEnd), Target, null, Ct);
@@ -111,7 +115,7 @@ public sealed class ExportServiceTests : IDisposable
         await ExportService.ExportAsync(doc, rows, rows.Version, new TextPosition(1, 2), new TextPosition(0, 3),
             Target, null, Ct);
 
-        Assert.Equal("ha\nbr", File.ReadAllText(Target));
+        Assert.Equal("ha\nbr\n", File.ReadAllText(Target));
     }
 
     [Fact]
@@ -134,12 +138,11 @@ public sealed class ExportServiceTests : IDisposable
         var doc = new ScriptedDocument(2, 100_001);
         var rows = new SteppedRows(2);
 
-        // From char 10 of row 0 to the end of the displayed part of row 1 (= the end of the full line); like copy, a
-        // selection ending inside the last row's text adds no line ending.
+        // From char 10 of row 0 to the end of the displayed part of row 1 (= the end of the full line).
         await ExportService.ExportAsync(doc, rows, 0, new TextPosition(0, 10),
             new TextPosition(1, VisibleLineCache.MaxDisplayBytes), Target, null, Ct);
 
-        Assert.Equal(new string('x', 99_990) + "\n" + new string('x', 100_000), File.ReadAllText(Target));
+        Assert.Equal(new string('x', 99_990) + "\n" + new string('x', 100_000) + "\n", File.ReadAllText(Target));
     }
 
     [Fact]
@@ -209,6 +212,21 @@ public sealed class ExportServiceTests : IDisposable
             ExportService.ExportAsync(doc, new SteppedRows(10_000), 0, 9_999, Target, null, Ct));
 
         Assert.Equal("disk gone", ex.Message);
+        Assert.Equal("keep me", File.ReadAllText(Target));
+        Assert.Equal(["out.log"], FilesInDir());
+    }
+
+    [Fact]
+    public async Task WriteErrorMidExport_DeletesTheTemp_AndLeavesTheTargetUntouched()
+    {
+        File.WriteAllText(Target, "keep me");
+        var doc = new ScriptedDocument(100_000, 11);   // ~1.1 MB of text, the disk is "full" after 200 KB
+
+        var ex = await Assert.ThrowsAsync<IOException>(() => ExportService.ExportAsync(doc, new SteppedRows(100_000), 0,
+            new TextPosition(0, 0), new TextPosition(99_999, TextPosition.LineEnd), Target, null, Ct,
+            wrapStream: s => new FullDiskStream(s, 200_000)));
+
+        Assert.Equal(FullDiskStream.Message, ex.Message);
         Assert.Equal("keep me", File.ReadAllText(Target));
         Assert.Equal(["out.log"], FilesInDir());
     }

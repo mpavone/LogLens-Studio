@@ -16,20 +16,47 @@ public partial class MainWindowViewModel
     public const string CopyTooLargeQuestion = "Selection too large to copy — export it to a file instead?";
     public const string ExportCancelledMessage = "Export cancelled";
 
-    /// <summary>File › Export…: the selected tab's selection, else its filtered lines.</summary>
+    /// <summary>File › Export…: the selected tab's selection, else its filtered lines (a message when neither, as a
+    /// fallback: the command is disabled then).
+    /// Enabled when the selected tab has something to export (<see cref="DocumentViewModel.CanExport"/>).</summary>
     [RelayCommand(CanExecute = nameof(CanExport), AllowConcurrentExecutions = true)]
     private Task Export() => SelectedTab is { } tab ? ExportFromAsync(tab, tab.ExportRange()) : Task.CompletedTask;
 
-    private bool CanExport() => SelectedTab is not null;
+    private bool CanExport() => SelectedTab?.CanExport ?? false;
+
+    private bool _exportOfferOpen;   // the too-large-copy question is shown: refused copies meanwhile ask nothing more
+
+    partial void OnSelectedTabChanged(DocumentViewModel? oldValue, DocumentViewModel? newValue)
+    {
+        if (oldValue is not null) oldValue.PropertyChanged -= OnSelectedTabPropertyChanged;
+        if (newValue is not null) newValue.PropertyChanged += OnSelectedTabPropertyChanged;
+    }
+
+    private void OnSelectedTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DocumentViewModel.CanExport)) ExportCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>A copy of <paramref name="tab"/>'s selection was refused as too large: offers to export it instead;
-    /// declined, the tab shows <see cref="DocumentViewModel.CopyTooLargeNotice"/>. Never throws.</summary>
+    /// declined, the tab shows <see cref="DocumentViewModel.CopyTooLargeNotice"/>. While the question is open, further
+    /// refused copies ask nothing (one question at a time). Never throws.</summary>
     public async Task OfferExportSelectionAsync(DocumentViewModel tab)
     {
         ArgumentNullException.ThrowIfNull(tab);
+        if (_exportOfferOpen) return;
         try
         {
-            if (!await TabPrompt.ConfirmAsync("Copy", CopyTooLargeQuestion))
+            bool accepted;
+            _exportOfferOpen = true;
+            try
+            {
+                accepted = await TabPrompt.ConfirmAsync("Copy", CopyTooLargeQuestion);
+            }
+            finally
+            {
+                _exportOfferOpen = false;
+            }
+            if (!accepted)
             {
                 tab.OnCopyTooLarge();
                 return;
@@ -72,6 +99,10 @@ public partial class MainWindowViewModel
             long lines = await tab.ExportAsync(r.Start, r.End, r.Version, target);
             StatusMessage = $"Exported {lines.ToString("N0", CultureInfo.InvariantCulture)} {(lines == 1 ? "line" : "lines")} to {target}";
             return;
+        }
+        catch (Exception) when (tab.IsDisposed)
+        {
+            return;   // the tab was closed: the export was cancelled with it (temporary file deleted), nothing to tell
         }
         catch (OperationCanceledException)
         {

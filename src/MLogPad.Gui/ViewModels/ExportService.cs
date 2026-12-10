@@ -12,9 +12,9 @@ public sealed class ExportException(string message) : Exception(message);
 
 /// <summary>
 /// Writes rows of a view (a selection, the filtered lines) to a new file, on the thread pool. The text is the decoded
-/// line content (as copy takes it): UTF-8 without BOM, lines ended with <c>\n</c>. Every row but the last is ended;
-/// the last one only when the range runs to <see cref="TextPosition.LineEnd"/> (whole rows; a selection ending inside
-/// its last row matches the copy text exactly). Char indexes on the first and last row refer to the display text, as
+/// line content (as copy takes it): UTF-8 without BOM, every written line ended with <c>\n</c> — so a non-empty
+/// export always ends with <c>\n</c>, also when the selection ends inside its last row (the copy text plus a final
+/// <c>\n</c>); a selection ending at the start of its last row writes nothing for that row. Char indexes on the first and last row refer to the display text, as
 /// in <see cref="SelectionText"/>: a line truncated for display is written whole (re-read with no cap), and an index at
 /// or beyond its displayed end stands for the end of the full line.
 /// The text goes to a temporary file next to the target (so the final move is a rename on the same volume), moved
@@ -43,13 +43,14 @@ public static class ExportService
 
     /// <summary>Exports the text between <paramref name="start"/> and <paramref name="end"/> (in either order) of rows
     /// numbered by <paramref name="version"/>. Progress (rows done / rows, 0..1) is reported at most once per
-    /// <paramref name="progressInterval"/> (default 100 ms).</summary>
+    /// <paramref name="progressInterval"/> (default 100 ms). <paramref name="wrapStream"/> (test seam) wraps the
+    /// temporary file's stream.</summary>
     /// <returns>The number of lines written (a last row contributing nothing is not counted).</returns>
     /// <exception cref="ExportException">The target is the document; the rows changed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     public static Task<long> ExportAsync(ITextDocument doc, IRowSource rows, long version, TextPosition start,
         TextPosition end, string targetPath, IProgress<double>? progress, CancellationToken ct,
-        TimeSpan? progressInterval = null)
+        TimeSpan? progressInterval = null, Func<Stream, Stream>? wrapStream = null)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(rows);
@@ -59,11 +60,12 @@ public static class ExportService
         if (doc is LogDocument ld && RecentFileList.PathComparer.Equals(target, RecentFileList.FullPath(ld.Path)))
             return Task.FromException<long>(new ExportException(SameFileMessage));
         var interval = progressInterval ?? TimeSpan.FromMilliseconds(100);
-        return Task.Run(() => Export(doc, rows, version, start, end, target, progress, interval, ct), ct);
+        return Task.Run(() => Export(doc, rows, version, start, end, target, progress, interval, wrapStream, ct), ct);
     }
 
     private static long Export(ITextDocument doc, IRowSource rows, long version, TextPosition start, TextPosition end,
-        string target, IProgress<double>? progress, TimeSpan interval, CancellationToken ct)
+        string target, IProgress<double>? progress, TimeSpan interval, Func<Stream, Stream>? wrapStream,
+        CancellationToken ct)
     {
         Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
         long gen = generation();
@@ -75,7 +77,7 @@ public static class ExportService
             using (stream)
             {
                 // The writer is the only buffer (the stream has none), so a failed write leaves nothing to flush.
-                var writer = new StreamWriter(stream, Utf8NoBom, 1 << 16);
+                var writer = new StreamWriter(wrapStream?.Invoke(stream) ?? stream, Utf8NoBom, 1 << 16);
                 lines = WriteRows(doc, rows, version, start, end, writer, progress, interval, ct);
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
@@ -108,6 +110,7 @@ public static class ExportService
                 progress.Report((row - start.Row) / total);
                 nextReport = clock.Elapsed + interval;
             }
+            if (row == end.Row && row > start.Row && end.CharIndex == 0) break;   // the selection ends at its start
             long docLine = rows.DocumentLine(row);
             if (docLine < 0 || !doc.TryGetLine(docLine, out var shown, VisibleLineCache.MaxDisplayBytes))
                 throw new ExportException(ChangedMessage);
@@ -130,10 +133,8 @@ public static class ExportService
             }
             from = Math.Min(from, text.Length);
             int length = Math.Max(0, Math.Min(to, text.Length) - from);
-            bool ended = row < end.Row || end.CharIndex == TextPosition.LineEnd;
-            if (length == 0 && !ended) continue;   // a selection ending at the start of its last row
             writer.Write(text.AsSpan(from, length));
-            if (ended) writer.Write('\n');
+            writer.Write('\n');
             written++;
         }
         return written;

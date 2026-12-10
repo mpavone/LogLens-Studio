@@ -34,6 +34,7 @@ public partial class DocumentViewModel
             _filterEnabled = value;
             OnPropertyChanged();
             ShowRows(value ? FindAll.Results! : _documentRows);
+            UpdateCanExport();
         }
     }
 
@@ -134,6 +135,7 @@ public partial class DocumentViewModel
 
     private void OnFindAllPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        UpdateCanExport();   // filtered rows may have arrived
         switch (e.PropertyName)
         {
             case nameof(FindAllViewModel.Results) when _filterEnabled:

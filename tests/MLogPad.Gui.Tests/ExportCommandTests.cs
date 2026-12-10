@@ -43,11 +43,32 @@ public sealed class ExportCommandTests : IDisposable
     }
 
     [Fact]
-    public void Export_IsDisabledWithoutATab_AndEnabledWithOne() => HeadlessApp.RunAsync(async () =>
+    public void Export_IsEnabledOnlyWithSomethingToExport() => HeadlessApp.RunAsync(async () =>
     {
-        var s = await OpenAsync(WriteLog("one\n"));
+        var text = new StringBuilder();
+        for (int i = 1; i <= 50; i++) text.Append("line ").Append(i).Append(i % 10 == 0 ? " match\n" : "\n");
+        var s = await OpenAsync(WriteLog(text.ToString()));
         try
         {
+            var changes = 0;
+            s.Main.ExportCommand.CanExecuteChanged += (_, _) => changes++;
+            Assert.False(s.Main.ExportCommand.CanExecute(null));   // empty selection, no filter
+
+            s.Tab.ReportSelection(new TextPosition(0, 0), new TextPosition(0, 3));
+            Assert.True(s.Main.ExportCommand.CanExecute(null));
+            Assert.True(changes > 0);
+            s.Tab.ReportSelection(new TextPosition(0, 3), new TextPosition(0, 3));
+            Assert.False(s.Main.ExportCommand.CanExecute(null));
+
+            s.Tab.Search.Pattern = "match";
+            await s.Tab.RunFindAllCommand.ExecuteAsync(null);
+            s.Tab.FilterEnabled = true;
+            s.Tab.ReportSelection(new TextPosition(1, 0), new TextPosition(1, 0));
+            Assert.True(s.Main.ExportCommand.CanExecute(null));   // the filtered rows
+            s.Tab.FilterEnabled = false;
+            Assert.False(s.Main.ExportCommand.CanExecute(null));
+
+            s.Tab.ReportSelection(new TextPosition(0, 0), new TextPosition(1, 0));
             Assert.True(s.Main.ExportCommand.CanExecute(null));
             await s.Main.CloseAllAsync();
             Assert.False(s.Main.ExportCommand.CanExecute(null));
@@ -70,7 +91,7 @@ public sealed class ExportCommandTests : IDisposable
             await s.Main.ExportCommand.ExecuteAsync(null);
 
             Assert.Equal([("app-export.log", (string?)_dir.FullName)], s.Dialogs.ExportQuestions);
-            Assert.Equal("two\nth", File.ReadAllText(Target));
+            Assert.Equal("two\nth\n", File.ReadAllText(Target));
             Assert.Equal($"Exported 2 lines to {Target}", s.Main.StatusMessage);
             Assert.Empty(s.Prompt.Messages);
             Assert.False(s.Tab.IsExporting);
@@ -252,6 +273,109 @@ public sealed class ExportCommandTests : IDisposable
         {
             window.Close();
             await main.CloseAllAsync();
+        }
+    });
+
+    [Fact]
+    public void ClosingTheTabMidExport_StopsItSilently_BeforeTheDocumentIsDisposed() => HeadlessApp.RunAsync(async () =>
+    {
+        var text = new StringBuilder();
+        for (int i = 0; i < 10_000; i++) text.Append("line ").Append(i).Append('\n');
+        var s = await OpenAsync(WriteLog(text.ToString()));
+        try
+        {
+            File.WriteAllText(Target, "keep me");
+            s.Dialogs.ExportTarget = Target;
+            var tab = s.Tab;
+            var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task? closing = null;            // closing the tab, which ends with the document disposed
+            bool closedDuringRead = false;
+            var hooked = new HookedTextDocument(tab.Document, n =>
+            {
+                if (n != 100) return;
+                reached.TrySetResult();
+                // Stay in this read until the tab is closing, and a while longer: the close (and the document's
+                // dispose) must wait for the export to leave the read.
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                while (!tab.IsDisposed && DateTime.UtcNow < deadline) Thread.Sleep(1);
+                Thread.Sleep(500);
+                closedDuringRead = Volatile.Read(ref closing)?.IsCompleted == true;
+            });
+            tab.ExportSourceOverride = hooked;
+            tab.ReportSelection(new TextPosition(0, 0), new TextPosition(9_999, TextPosition.LineEnd));
+
+            var export = s.Main.ExportCommand.ExecuteAsync(null);
+            await reached.Task;
+            var close = s.Main.CloseTabCommand.ExecuteAsync(tab);
+            Volatile.Write(ref closing, close);
+            await close;
+            await export;
+
+            Assert.False(closedDuringRead, "the document was disposed while the export was reading it");
+            Assert.Null(hooked.ReadFailure);
+            Assert.Empty(s.Prompt.Messages);
+            Assert.Equal("keep me", File.ReadAllText(Target));
+            Assert.Equal(["app.log", "picked.log"], _dir.GetFiles().Select(f => f.Name).Order());
+        }
+        finally
+        {
+            await s.Main.CloseAllAsync();
+        }
+    });
+
+    [Fact]
+    public void WriteError_ShowsTheMessage_DeletesTheTemp_AndLeavesTheTargetUntouched() => HeadlessApp.RunAsync(async () =>
+    {
+        var text = new StringBuilder();
+        for (int i = 0; i < 10_000; i++) text.Append("line ").Append(i).Append('\n');
+        var s = await OpenAsync(WriteLog(text.ToString()));
+        try
+        {
+            File.WriteAllText(Target, "keep me");
+            s.Dialogs.ExportTarget = Target;
+            s.Tab.ExportStreamWrapper = stream => new FullDiskStream(stream, 1_000);
+            s.Tab.ReportSelection(new TextPosition(0, 0), new TextPosition(9_999, TextPosition.LineEnd));
+
+            await s.Main.ExportCommand.ExecuteAsync(null);
+
+            Assert.Equal([("Export failed", $"Cannot export to {Target}: {FullDiskStream.Message}")], s.Prompt.Messages);
+            Assert.Equal("keep me", File.ReadAllText(Target));
+            Assert.Equal(["app.log", "picked.log"], _dir.GetFiles().Select(f => f.Name).Order());
+        }
+        finally
+        {
+            await s.Main.CloseAllAsync();
+        }
+    });
+
+    [Fact]
+    public void RepeatedRefusedCopies_WhileTheOfferIsOpen_ShowOnlyOnePrompt() => HeadlessApp.RunAsync(async () =>
+    {
+        var s = await OpenAsync(WriteLog("one\ntwo\n"), confirm: false);
+        try
+        {
+            var gate = new TaskCompletionSource<bool>();
+            s.Prompt.ConfirmGate = gate;
+            s.Tab.ReportSelection(new TextPosition(0, 0), new TextPosition(1, 1));
+
+            var first = s.Main.OfferExportSelectionAsync(s.Tab);
+            var second = s.Main.OfferExportSelectionAsync(s.Tab);
+            var third = s.Main.OfferExportSelectionAsync(s.Tab);
+
+            Assert.True(second.IsCompleted && third.IsCompleted);
+            Assert.Single(s.Prompt.Confirms);
+            gate.SetResult(false);
+            await first;
+            Assert.Equal(DocumentViewModel.CopyTooLargeNotice, s.Tab.Notification);
+
+            // Once answered, a later refused copy asks again.
+            s.Prompt.ConfirmGate = null;
+            await s.Main.OfferExportSelectionAsync(s.Tab);
+            Assert.Equal(2, s.Prompt.Confirms.Count);
+        }
+        finally
+        {
+            await s.Main.CloseAllAsync();
         }
     });
 

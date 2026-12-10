@@ -15,10 +15,13 @@ internal sealed class FakePrompt(bool answer = true) : IUserPrompt
         return Task.CompletedTask;
     }
 
+    /// <summary>When set, confirmations stay open until it completes (its result is the answer).</summary>
+    public TaskCompletionSource<bool>? ConfirmGate { get; set; }
+
     public Task<bool> ConfirmAsync(string title, string message)
     {
         Confirms.Add((title, message));
-        return Task.FromResult(Answer);
+        return ConfirmGate?.Task ?? Task.FromResult(Answer);
     }
 }
 

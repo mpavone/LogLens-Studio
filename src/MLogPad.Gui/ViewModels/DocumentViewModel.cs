@@ -197,6 +197,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (Rows.Version != _rowsVersion) return;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
+        UpdateCanExport();
     }
 
     /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
@@ -215,6 +216,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionRevealAlign = align;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
+        UpdateCanExport();
         SelectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -234,6 +236,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         Document.Changed -= OnDocumentChanged;
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
+        await StopExportAsync();   // the export may be inside a read: the document stays open until it stopped
         await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
         GC.SuppressFinalize(this);
     }
@@ -337,6 +340,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         HorizontalOffset = 0;
         SelectionAnchor = default;
         SelectionCaret = default;
+        UpdateCanExport();
     }
 
     private void RequestScrollToEnd()
