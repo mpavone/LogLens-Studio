@@ -5,14 +5,30 @@
         x:Class="MLogPad.Gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="MLogPad" Width="1100" Height="700">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}" />
+  </Window.KeyBindings>
   <DockPanel>
     <Border DockPanel.Dock="Bottom" Padding="8,2">
-      <TextBlock Text="{Binding StatusMessage}" />
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                    IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <views:StatusBar DataContext="{Binding SelectedTab.Status, FallbackValue={x:Null}}" />
+          <ToggleButton Content="Follow" Padding="8,0" ToolTip.Tip="Follow the end of the file (tail)"
+                        IsChecked="{Binding SelectedTab.Follow, FallbackValue=False}" />
+        </StackPanel>
+        <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
     </Border>
-    <TabControl ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
+    <TabControl x:Name="Tabs" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
       <TabControl.ItemTemplate>
         <DataTemplate x:DataType="vm:DocumentViewModel">
-          <TextBlock Text="{Binding Title}" />
+          <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding Path}">
+            <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+            <Button Content="✕" Padding="4,0" VerticalAlignment="Center" ToolTip.Tip="Close (Ctrl+W)"
+                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseTabCommand, FallbackValue={x:Null}}"
+                    CommandParameter="{Binding}" />
+          </StackPanel>
         </DataTemplate>
       </TabControl.ItemTemplate>
       <TabControl.ContentTemplate>

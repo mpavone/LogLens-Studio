@@ -1,0 +1,10 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="MLogPad.Gui.Views.MessageDialog"
+        Title="MLogPad" Width="480" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="16">
+    <SelectableTextBlock x:Name="MessageText" TextWrapping="Wrap" />
+    <Button x:Name="OkButton" Content="OK" HorizontalAlignment="Right" IsDefault="True" IsCancel="True" MinWidth="80" />
+  </StackPanel>
+</Window>

@@ -23,8 +23,9 @@ public sealed class App : Application
             var (settings, warning) = Task.Run(store.Load).GetAwaiter().GetResult();
             Settings = settings;
             var vm = new MainWindowViewModel { Settings = settings, StatusMessage = warning };
-            vm.OpenFiles(desktop.Args ?? []);
             desktop.MainWindow = new MainWindow { DataContext = vm };
+            // Files open off the UI thread; failures are shown in a dialog once the window is visible.
+            _ = vm.OpenFilesAsync(desktop.Args ?? []);
         }
 
         base.OnFrameworkInitializationCompleted();

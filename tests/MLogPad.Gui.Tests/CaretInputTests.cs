@@ -93,6 +93,23 @@ public sealed class CaretInputTests
     });
 
     [Fact]
+    public void Copy_RaisesCopyEndedWhenDone() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("a\nb\nc\n");
+        int ended = 0;
+        f.View.CopyEnded += (_, _) => ended++;
+        f.Key(Key.A, RawInputModifiers.Control);
+
+        await f.View.CopyAsync();
+        Assert.Equal(1, ended);
+
+        var pending = f.View.GetSelectedTextAsync(CancellationToken.None);
+        f.View.CancelCopy();
+        Assert.Null(await pending);
+        Assert.Equal(2, ended);
+    });
+
+    [Fact]
     public void CtrlC_PutsSelectionOnClipboard() => HeadlessApp.RunAsync(async () =>
     {
         using var f = await OpenAsync("a\nb\nc\n");

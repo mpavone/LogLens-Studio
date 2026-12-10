@@ -1,18 +1,40 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using MLogPad.Gui.Settings;
+using MLogPad.Gui.TextView;
+using MLogPad.Gui.ViewModels;
 
 namespace MLogPad.Gui.Views;
 
-/// <summary>Content of one document tab: the log text view, configured from the application settings.
-/// The document and rows are bound by the document view model (Task 7).</summary>
+/// <summary>Content of one document tab: a notification bar and the log text view, bound to a
+/// <see cref="DocumentViewModel"/>. The view is recreated when tabs are switched, so the scroll position and the
+/// selection live in the view model: they are restored when a view model is bound and reported back as they change.</summary>
 public partial class DocumentView : UserControl
 {
+    /// <summary>How long a restored horizontal offset waits for the restored rows to be measured wide enough.</summary>
+    private static readonly TimeSpan HorizontalRestoreWindow = TimeSpan.FromSeconds(1);
+
+    private DocumentViewModel? _vm;
+    private double? _pendingHorizontal;      // horizontal offset to restore once the lines are measured
+    private DateTime _pendingUntil;
+    private long _restoredTop;
+    private bool _horizontalPosted;
+    private bool _attached;
+    private long _seenRows;                  // row count and end state at the previous viewport change
+    private bool _seenAtEnd;
+
     public DocumentView()
     {
         InitializeComponent();
         ApplySettings((Application.Current as App)?.Settings ?? new AppSettings());
+        TextView.ViewportChanged += OnViewportChanged;
+        TextView.Selection.Changed += OnSelectionChanged;
+        TextView.CopyProgress += OnCopyProgress;
+        TextView.CopyEnded += (_, _) => _vm?.Status.SetCopyProgress(null);
+        TextView.CopyTooLarge += (_, _) => _vm?.OnCopyTooLarge();
     }
 
     /// <summary>Font (null or blank = the default monospace list), size and tab width.</summary>
@@ -21,5 +43,131 @@ public partial class DocumentView : UserControl
         TextView.FontFamily = string.IsNullOrWhiteSpace(settings.FontFamily) ? null : new FontFamily(settings.FontFamily);
         TextView.FontSize = settings.FontSize;
         TextView.TabWidth = settings.TabWidth;
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_attached) Bind(DataContext as DocumentViewModel);
+    }
+
+    // Bound only while attached: a view left over from an earlier tab switch must not report into the view model.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _attached = true;
+        Bind(DataContext as DocumentViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _attached = false;
+        Bind(null);
+    }
+
+    private void Bind(DocumentViewModel? vm)
+    {
+        if (ReferenceEquals(vm, _vm)) return;
+        if (_vm is { } old)
+        {
+            old.ScrollToEndRequested -= OnScrollToEndRequested;
+            old.ScrollToRowRequested -= OnScrollToRowRequested;
+            old.PropertyChanged -= OnViewModelPropertyChanged;
+            old.Status.SetCopyProgress(null);
+        }
+        _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
+        _pendingHorizontal = null;
+        TextView.Document = vm?.Document;
+        TextView.Rows = vm?.Rows;
+        if (vm is null) return;
+        Restore(vm);
+        vm.ScrollToEndRequested += OnScrollToEndRequested;
+        vm.ScrollToRowRequested += OnScrollToRowRequested;
+        vm.PropertyChanged += OnViewModelPropertyChanged;
+        _seenRows = TextView.Viewport.RowCount;
+        _seenAtEnd = TextView.Viewport.IsAtEnd;
+        _vm = vm;
+    }
+
+    private void Restore(DocumentViewModel vm)
+    {
+        var viewport = TextView.Viewport;
+        if (vm.Follow) TextView.ScrollToEnd();
+        else TextView.ScrollToRow(vm.TopRow, ScrollAlign.Top);
+        long rows = viewport.RowCount;
+        if (vm.SelectionAnchor.Row < rows && vm.SelectionCaret.Row < rows)
+            TextView.Selection.Select(vm.SelectionAnchor, vm.SelectionCaret);
+        if (vm.HorizontalOffset > 0)
+        {
+            // The horizontal extent is re-measured as lines are drawn; apply the offset once it fits.
+            _pendingHorizontal = vm.HorizontalOffset;
+            _pendingUntil = DateTime.UtcNow + HorizontalRestoreWindow;
+            _restoredTop = viewport.TopRow;
+        }
+    }
+
+    /// <summary>Light: may run during layout or rendering. Only copies the state (and queues a pending restore).</summary>
+    private void OnViewportChanged(object? sender, EventArgs e)
+    {
+        if (_vm is not { } vm) return;
+        var viewport = TextView.Viewport;
+        // Follow: the view takes new rows on its own refresh, which may run after the scroll-to-end request was
+        // handled; rows that arrive while the view is at the end keep it there.
+        bool grew = viewport.RowCount > _seenRows;
+        if (vm.Follow && grew && _seenAtEnd && !viewport.IsAtEnd) PostScrollToEnd(vm);
+        _seenRows = viewport.RowCount;
+        _seenAtEnd = viewport.IsAtEnd;
+        if (_pendingHorizontal is { } h)
+        {
+            if (viewport.TopRow == _restoredTop && DateTime.UtcNow < _pendingUntil)
+            {
+                if (!_horizontalPosted && viewport.WidestLine > 0)
+                {
+                    _horizontalPosted = true;
+                    Dispatcher.UIThread.Post(ApplyPendingHorizontal);
+                }
+                vm.ReportViewport(viewport.TopRow, h);
+                return;
+            }
+            _pendingHorizontal = null;   // scrolled away or gave up
+        }
+        vm.ReportViewport(viewport.TopRow, viewport.HorizontalOffset);
+    }
+
+    private void ApplyPendingHorizontal()
+    {
+        _horizontalPosted = false;
+        if (_pendingHorizontal is not { } h) return;
+        TextView.Viewport.SetHorizontal(h);
+        if (TextView.Viewport.HorizontalOffset >= h - 0.5) _pendingHorizontal = null;
+    }
+
+    private void OnSelectionChanged(object? sender, EventArgs e) =>
+        _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret);
+
+    private void OnCopyProgress(object? sender, double fraction)
+    {
+        // Progress callbacks are posted; one may arrive after the copy ended.
+        if (TextView.IsCopying) _vm?.Status.SetCopyProgress(fraction);
+    }
+
+    // The row source's change for the same event is posted at normal priority: scroll after the view took the new rows.
+    private void OnScrollToEndRequested(object? sender, EventArgs e)
+    {
+        if (sender is DocumentViewModel vm) PostScrollToEnd(vm);
+    }
+
+    private void PostScrollToEnd(DocumentViewModel vm) =>
+        Dispatcher.UIThread.Post(() => { if (ReferenceEquals(vm, _vm)) TextView.ScrollToEnd(); }, DispatcherPriority.Background);
+
+    private void OnScrollToRowRequested(object? sender, long row) =>
+        Dispatcher.UIThread.Post(() => { if (ReferenceEquals(sender, _vm)) TextView.ScrollToRow(row, ScrollAlign.Top); },
+            DispatcherPriority.Background);
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DocumentViewModel.Rows) && sender is DocumentViewModel vm && ReferenceEquals(vm, _vm))
+            TextView.Rows = vm.Rows;
     }
 }

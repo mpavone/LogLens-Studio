@@ -46,6 +46,9 @@ public sealed partial class LogTextView
     /// at most every 250 ms.</summary>
     public event EventHandler<double>? CopyProgress;
 
+    /// <summary>Raised on the UI thread when no copy text is being built any more (finished, refused or cancelled).</summary>
+    public event EventHandler? CopyEnded;
+
     /// <summary>The caret rectangle in control coordinates when its row is drawn (shaped), else null.</summary>
     internal Rect? CaretBounds
     {
@@ -95,6 +98,7 @@ public sealed partial class LogTextView
     {
         if (_copyCts == cts) _copyCts = null;
         cts.Dispose();
+        if (_copyCts is null) CopyEnded?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Builds the selection text on the thread pool; throws <see cref="OperationCanceledException"/> when

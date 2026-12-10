@@ -7,16 +7,21 @@ namespace MLogPad.Gui.Tests;
 public sealed class AppShellTests
 {
     [Fact]
-    public void App_WithTwoArgs_OpensTwoTabs() => HeadlessApp.Run(() =>
+    public void App_WithTwoArgs_OpensTwoTabs() => HeadlessApp.RunAsync(async () =>
     {
+        using var one = new TempLog("1\n");
+        using var two = new TempLog("2\n");
         var vm = new MainWindowViewModel();
-        vm.OpenFiles(["/tmp/one.log", "/tmp/two.log"]);
+        await vm.OpenFilesAsync([one.Path, two.Path]);
         var window = new MainWindow { DataContext = vm };
         window.Show();
 
-        Assert.Equal(["one.log", "two.log"], vm.Tabs.Select(t => t.Title).ToArray());
+        Assert.Equal([Path.GetFileName(one.Path), Path.GetFileName(two.Path)], vm.Tabs.Select(t => t.Title).ToArray());
         Assert.Same(vm.Tabs[1], vm.SelectedTab);
         Assert.Equal("MLogPad", window.Title);
+        var tabs = vm.Tabs.ToList();
+        window.Close();
+        await Poll.UntilAsync(() => tabs.All(t => t.IsDisposed), "tabs disposed on window close");
     });
 
     [Fact]
