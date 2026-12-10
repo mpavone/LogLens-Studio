@@ -88,13 +88,14 @@ internal static class LinesCommand
             foreach (var range in ranges)
             {
                 long last = Math.Min(range.End ?? count, count);
-                for (long n = range.Start; n <= last; n++)
+                if (range.Start > last) continue;
+                // Bulk read: TryGetLine per line costs a cache lookup and a string each (7x slower on 1 GB).
+                LineStreamer.ReadLines(doc, range.Start - 1, last - range.Start + 1, (_, text) =>
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (writer.PipeClosed) return;
-                    if (!doc.TryGetLine(n - 1, out var line, int.MaxValue)) break;
-                    writer.WriteLine(line.Text);
-                }
+                    writer.WriteLine(text);
+                    return !writer.PipeClosed;
+                }, token);
+                if (writer.PipeClosed) return;
             }
         }, ct);
     }
