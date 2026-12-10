@@ -57,12 +57,10 @@ In the rest of this guide, `mlogpad` stands for either form.
 $ mlogpad --help
 Description:
   mlogpad - read-only command-line access to large log files.
+  mlogpad <file> is the same as mlogpad view <file>.
 
 Usage:
-  mlogpad [<file>] [command] [options]
-
-Arguments:
-  <file>  Log file to view (same as `mlogpad view <file>`).
+  mlogpad [command] [options]
 
 Options:
   --lock <detached|exclusive|none|write>  File lock mode: detached, none, write or exclusive. [default: none]
@@ -79,7 +77,14 @@ Commands:
   stats <file>             Print statistics (size, lines, encoding, line endings, longest line) of files.
 ```
 
-`mlogpad <command> --help` describes each command.
+`mlogpad <command> --help` describes each command. A mistake on the command line prints the problem
+and where to look (exit code 2):
+
+```
+$ mlogpad head
+Required argument missing for command: 'head'.
+Run 'mlogpad head --help' for usage.
+```
 
 ## Output
 
@@ -87,7 +92,12 @@ Commands:
   each ending with a single `\n`, whatever the file's line endings (CRLF files print as LF).
 - Line numbers are 1-based, as in editors and `grep -n`.
 - Errors go to standard error as `mlogpad: <file>: <message>`.
-- Output stops quietly when the reader goes away (`mlogpad ... | head`).
+- When the reader of the output goes away (`mlogpad ... | head -1`), `mlogpad` notices at its next
+  write and stops quietly with exit code 0, without reading further files. Output is written in
+  64 KiB blocks, so the next write comes soon when there is a lot of output; a `search` with only a few
+  matches still scans to the end before it writes. `tail -f` notices with the next appended line.
+  With a 1 GiB file: `mlogpad search Timeout big.log | head -1` ends in 0.38 s (most of it indexing),
+  `cat big.log | mlogpad search Timeout | head -1` in 0.1 s.
 
 ## Commands
 
@@ -127,9 +137,10 @@ mlogpad view <file>
 mlogpad <file>
 ```
 
-Both print the whole file, like `lines <file>`. (An interactive terminal viewer replaces this in a
-later phase.) A sub-command name wins over a file of the same name: use `mlogpad view lines` for a
-file called `lines`.
+Both print the whole file, like `lines <file>`; global options work in both forms
+(`mlogpad --lock detached app.log`). (An interactive terminal viewer replaces this in a later phase.)
+A sub-command name wins over a file of the same name: use `mlogpad view lines` for a file called
+`lines`.
 
 ```
 $ mlogpad app.log | wc -l
@@ -272,7 +283,14 @@ mlogpad: Invalid regular expression: Invalid pattern '(' at offset 1. Not enough
 Globs are expanded by `mlogpad` itself (on every OS, also Windows `cmd`), so quote them to keep the
 shell from expanding them first (unquoted works too on Unix shells). Only the file-name part may
 contain `*` or `?` (`logs/*.log`, not `*/app.log`); matches are sorted by name. A glob matching
-nothing is an error for that argument (the other files are still searched, exit code 2).
+nothing, or whose directory cannot be read, is an error for that argument (the other files are still
+searched, exit code 2):
+
+```
+$ mlogpad search -c Timeout 'noperm/*.log' app.log
+mlogpad: noperm/*.log: Permission denied
+app.log:1590
+```
 
 ```
 $ mlogpad search -c Timeout 'logs/*.log' app.log
@@ -303,8 +321,8 @@ $ cat app.log | mlogpad search -n -m 2 dead-letter -
 
 With no file and a terminal as standard input, `search` stops with
 `mlogpad: no file given and standard input is not redirected` (exit code 2) instead of waiting for
-typed input. Standard input is decoded with the console's input encoding (UTF-8 on Linux and macOS);
-`--encoding` applies to files only.
+typed input. Standard input is always decoded as UTF-8 (a UTF-8 or UTF-16 byte-order mark is honoured
+and skipped), whatever the console code page or locale; `--encoding` applies to files only.
 
 ### stats: file statistics
 
@@ -354,7 +372,8 @@ Longest line: 282 bytes (line 200)
 Indexing time: 1 ms
 ```
 
-Sizes use 1024-based units. The longest line's length is in bytes and includes its line break.
+Sizes use 1024-based units. The longest line's length is in bytes and includes its line break; an
+empty file shows `Longest line: none`.
 Line endings are `LF`, `CRLF`, `none` (no line break at all) or `mixed (N LF, M CRLF)`.
 
 ## Exit codes
@@ -363,14 +382,16 @@ Line endings are `LF`, `CRLF`, `none` (no line break at all) or `mixed (N LF, M 
 |---|---|
 | 0 | Success; for `search`, at least one line matched. |
 | 1 | `search` only: no line matched. |
-| 2 | Error (file not found, locked, invalid option, range or pattern, unsupported encoding). If any file failed, the exit code is 2 even if other files matched. |
-| 130 | Cancelled with Ctrl+C. Exception: `tail -f`, whose normal end is Ctrl+C, exits with 0. |
+| 2 | Error (file not found, a directory, permission denied, locked, invalid option, range or pattern, unsupported encoding). If any file failed, the exit code is 2 even if other files matched. |
+| 130 | Cancelled with Ctrl+C (also while waiting for standard input). Exception: `tail -f`, whose normal end is Ctrl+C, exits with 0. A second Ctrl+C ends the process at once. |
 
 ```
 $ mlogpad head missing.log
 mlogpad: missing.log: No such file or directory
 $ echo $?
 2
+$ mlogpad lines logs
+mlogpad: logs: Is a directory
 ```
 
 Set `MLOGPAD_DEBUG=1` to also print the technical details (stack trace) of unexpected errors.
@@ -405,6 +426,8 @@ $ mlogpad head -n 1 --lock exclusive app.log
 mlogpad: app.log: File is locked by another process (exclusive)
 $ mlogpad head -n 1 app.log
 mlogpad: app.log: File is locked by another process (none)
+$ mlogpad head -n 1 --lock detached app.log
+mlogpad: app.log: File is locked by another process (detached)
 ```
 
 ## Encodings (`--encoding`)
@@ -438,9 +461,10 @@ mlogpad: Unsupported encoding 'nosuch'
 
 Measured on a 1 GiB log (warm OS cache, output discarded; details in [perf/phase2.md](perf/phase2.md)):
 `lines` of the whole file 0.67 s (1.6 GB/s), a literal `search` printing a few hundred lines
-0.26 s (4.1 GB/s), a regex search 0.82 s (1.3 GB/s); `head` on a 5 GiB file prints within a
-millisecond. Files are never loaded whole: memory stays small (the line index takes a few bytes per
-line).
+0.26 s (4.1 GB/s), a regex search 0.82 s (1.3 GB/s). `head` does not wait for the index: a whole
+`mlogpad head` process on a 5 GiB file takes about 70–80 ms, nearly all of it .NET start-up (the command
+itself prints its first line in under a millisecond). Files are never loaded whole: memory stays small
+(the line index takes a few bytes per line).
 
 ## Known limitations
 
