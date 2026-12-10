@@ -171,7 +171,7 @@ internal static class SearchCommand
         }, o.LineNumbers, o.Context, display);
 
         long trailing = 0; // lines still to read after the -m'th match, for its trailing context
-        while (o.Max > 0 && await input.ReadLineAsync(ct).ConfigureAwait(false) is { } text)
+        while (o.Max > 0 && await ReadLineAsync(input, ct).ConfigureAwait(false) is { } text)
         {
             current++;
             ring[current % capacity] = text;
@@ -191,7 +191,17 @@ internal static class SearchCommand
             if (writer.PipeClosed) break;
         }
 
+        // Ctrl+C also ends the writer of a pipe: the end of input then is not a result.
+        ct.ThrowIfCancellationRequested();
         if (o.Count) WriteCount(writer, matches, display);
         return matches;
+    }
+
+    /// <summary>A console or pipe read does not observe the token (it blocks in the OS until data
+    /// arrives), so cancellation abandons the pending read instead of waiting for it.</summary>
+    private static ValueTask<string?> ReadLineAsync(TextReader input, CancellationToken ct)
+    {
+        var read = input.ReadLineAsync(ct);
+        return read.IsCompleted ? read : new ValueTask<string?>(read.AsTask().WaitAsync(ct));
     }
 }

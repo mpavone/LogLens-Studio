@@ -23,7 +23,9 @@ var console = new CliConsole(stdout, Console.Error, StandardStreams.CreateStdin(
     Console.IsOutputRedirected, Console.IsInputRedirected);
 
 using var cts = new CancellationTokenSource();
-Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+var interrupt = new InterruptHandler(cts);
+ConsoleCancelEventHandler onCancel = (_, e) => e.Cancel = interrupt.OnInterrupt();
+Console.CancelKeyPress += onCancel;
 
 int exit;
 try
@@ -32,6 +34,7 @@ try
 }
 finally
 {
+    Console.CancelKeyPress -= onCancel; // before cts is disposed
     try { stdout.Flush(); stdout.Dispose(); } catch (IOException) { /* broken pipe: stop quietly */ }
     if (previousOutputEncoding is not null)
     {
