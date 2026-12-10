@@ -29,11 +29,32 @@ public sealed class LineIndex
     private long _lastStart = -1;
     private long _writePos; // global position in the varint stream
     private long _checkpointCount;
+    private long _maxBytes;  // longest completed line so far (start to next start)
+    private long _maxLine;
+
+    // Published together (one reference) so readers never see a mismatched line/length pair.
+    private sealed record Longest(long Line, long Bytes);
+    private Longest _longest = new(0, 0);
 
     public long LineCount => Volatile.Read(ref _lineCount);
     public long ScannedBytes => Volatile.Read(ref _scannedBytes);
     public long LfCount => Volatile.Read(ref _lfCount);
     public long CrLfCount => Volatile.Read(ref _crLfCount);
+
+    /// <summary>
+    /// The longest line of the committed content as (0-based line number, length in bytes). The length is
+    /// measured from the line start to the next line start, so it includes the line terminator (and, for the
+    /// last line, runs to <see cref="ScannedBytes"/>). The first of equally long lines wins. (0, 0) when empty.
+    /// Tracked while indexing, never by re-reading the file.
+    /// </summary>
+    public (long Line, long Bytes) LongestLine
+    {
+        get
+        {
+            var l = Volatile.Read(ref _longest);
+            return (l.Line, l.Bytes);
+        }
+    }
 
     public LineEnding DominantLineEnding
     {
@@ -106,6 +127,9 @@ public sealed class LineIndex
         {
             WriteVarint((ulong)(lineStart - _lastStart));
         }
+        // Longest-line tracking: one compare per line; the previous line is now complete.
+        long length = lineStart - _lastStart;
+        if (_appended > 0 && length > _maxBytes) { _maxBytes = length; _maxLine = _appended - 1; }
         _lastStart = lineStart;
         _appended++;
     }
@@ -119,6 +143,10 @@ public sealed class LineIndex
     /// </remarks>
     public void Commit(long scannedBytes, long lfCount, long crLfCount)
     {
+        // The last line has no next start yet: it runs to the scanned end.
+        long tail = scannedBytes - _lastStart;
+        var longest = _appended > 0 && tail > _maxBytes ? new Longest(_appended - 1, tail) : new Longest(_maxLine, _maxBytes);
+        Volatile.Write(ref _longest, longest);
         Volatile.Write(ref _lfCount, lfCount);
         Volatile.Write(ref _crLfCount, crLfCount);
         Volatile.Write(ref _lineCount, _appended);     // release: storage writes above are visible
@@ -135,6 +163,9 @@ public sealed class LineIndex
         Volatile.Write(ref _segments, []);
         Volatile.Write(ref _firstStarts, []);
         Volatile.Write(ref _varintPositions, []);
+        Volatile.Write(ref _longest, new Longest(0, 0));
+        _maxBytes = 0;
+        _maxLine = 0;
         _appended = 0;
         _lastStart = -1;
         Volatile.Write(ref _writePos, 0);

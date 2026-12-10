@@ -142,6 +142,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
     public long LineCount => Current.Index.LineCount;
     public long IndexedBytes => Current.Index.ScannedBytes;
     public LineEnding DominantLineEnding => Current.Index.DominantLineEnding;
+    public long LfCount => Current.Index.LfCount;
+    public long CrLfCount => Current.Index.CrLfCount;
+    public (long Line, long Bytes) LongestLine => Current.Index.LongestLine;
 
     /// <summary>No indexing run is queued or running and the last one reached the length it observed.</summary>
     public bool IsIndexComplete

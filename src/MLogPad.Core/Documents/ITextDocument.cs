@@ -22,6 +22,19 @@ public interface ITextDocument
 
     LineEnding DominantLineEnding { get; }
 
+    /// <summary>Number of LF terminators scanned so far, including the LF of every CRLF
+    /// (pure LF lines = <see cref="LfCount"/> - <see cref="CrLfCount"/>).</summary>
+    long LfCount { get; }
+
+    /// <summary>Number of CRLF terminators scanned so far (each also counted in <see cref="LfCount"/>).</summary>
+    long CrLfCount { get; }
+
+    /// <summary>The longest line scanned so far as (0-based line number, length in bytes). The length runs from
+    /// the line start to the next line start (it includes the terminator; the last line runs to
+    /// <see cref="IndexedBytes"/>); the first of equally long lines wins; (0, 0) for an empty document. Maintained
+    /// by the indexer, so reading it costs nothing and never touches the file.</summary>
+    (long Line, long Bytes) LongestLine { get; }
+
     /// <summary>Reads indexed line <paramref name="line"/> (0 ≤ line &lt; LineCount). For the last
     /// indexed line, followed by a huge unindexed tail, <see cref="LineText.ContentEndOffset"/> and
     /// <see cref="LineText.NextLineStart"/> can be -1 (end not determinable yet; see <see cref="LineText"/>).</summary>

@@ -24,6 +24,9 @@ public sealed class RecordingDocument(ITextDocument inner) : ITextDocument
     public long IndexedBytes => inner.IndexedBytes;
     public bool IsIndexComplete => inner.IsIndexComplete;
     public LineEnding DominantLineEnding => inner.DominantLineEnding;
+    public long LfCount => inner.LfCount;
+    public long CrLfCount => inner.CrLfCount;
+    public (long Line, long Bytes) LongestLine => inner.LongestLine;
 
     public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes)
     {

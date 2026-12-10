@@ -278,4 +278,54 @@ public class LineScannerTests
         }
         return ([.. starts], lf, crlf);
     }
+
+    [Fact]
+    public void LongestLine_CompleteLinesIncludeTerminator_FirstWins()
+    {
+        var index = ScanAll(Ascii("a\nbbbb\ncc\ndddd\n"), Utf8);
+        Assert.Equal((1, 5), index.LongestLine);
+    }
+
+    [Fact]
+    public void LongestLine_PartialLastLineCounts()
+    {
+        var index = ScanAll(Ascii("a\nbb\nccccccc"), Utf8);
+        Assert.Equal((2, 7), index.LongestLine);
+    }
+
+    [Fact]
+    public void LongestLine_AcrossSmallBuffers_AndPreamble()
+    {
+        var data = Concat([0xEF, 0xBB, 0xBF], Ascii("ab\ncdefgh\ni\n"));
+        var index = ScanAll(data, Utf8Bom, bufferSize: 4);
+        Assert.Equal((1, 7), index.LongestLine);
+    }
+
+    [Fact]
+    public void LongestLine_EmptyAndAfterReset()
+    {
+        var index = new LineIndex();
+        Assert.Equal((0, 0), index.LongestLine);
+        var scanner = new LineScanner(index, Utf8);
+        var data = Ascii("abcdef\ng\n");
+        scanner.Scan(new ByteArraySource(data), data.Length, CancellationToken.None);
+        Assert.Equal((0, 7), index.LongestLine);
+        scanner.Reset();
+        Assert.Equal((0, 0), index.LongestLine);
+        var data2 = Ascii("x\nyy\n");
+        scanner.Scan(new ByteArraySource(data2), data2.Length, CancellationToken.None);
+        Assert.Equal((1, 3), index.LongestLine);
+    }
+
+    [Fact]
+    public void LongestLine_GrowsWithIncrementalScan()
+    {
+        var index = new LineIndex();
+        var scanner = new LineScanner(index, Utf8);
+        var data = Ascii("aa\nbbbbbb");
+        scanner.Scan(new ByteArraySource(data), 5, CancellationToken.None);
+        Assert.Equal((0, 3), index.LongestLine); // "aa\n" beats the partial "bb"
+        scanner.Scan(new ByteArraySource(data), data.Length, CancellationToken.None);
+        Assert.Equal((1, 6), index.LongestLine);
+    }
 }
