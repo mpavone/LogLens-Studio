@@ -1,11 +1,14 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MLogPad.Gui.Settings;
 
 namespace MLogPad.Gui.ViewModels;
 
 public partial class MainWindowViewModel : ObservableObject
 {
     public ObservableCollection<DocumentViewModel> Tabs { get; } = [];
+
+    public AppSettings Settings { get; init; } = new();
 
     [ObservableProperty]
     private DocumentViewModel? _selectedTab;

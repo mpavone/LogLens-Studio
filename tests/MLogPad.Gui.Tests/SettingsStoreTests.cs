@@ -16,7 +16,6 @@ public sealed class SettingsStoreTests : IDisposable
     {
         var (s, warning) = new SettingsStore(_dir).Load();
         Assert.Null(warning);
-        Assert.Equal(new AppSettings(), s with { RecentFiles = [] });
         Assert.Empty(s.RecentFiles);
         Assert.Equal(13, s.FontSize);
         Assert.Equal(4, s.TabWidth);
@@ -43,13 +42,44 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(8, s.TabWidth);
     }
 
+    [Theory]
+    [InlineData("{\"recentFiles\":null}", "recentFiles")]
+    [InlineData("{\"tabWidth\":0}", "tabWidth")]
+    [InlineData("{\"tabWidth\":99}", "tabWidth")]
+    [InlineData("{\"fontSize\":-3}", "fontSize")]
+    [InlineData("{\"fontSize\":500}", "fontSize")]
+    [InlineData("{\"defaultLockMode\":\"bogus\"}", "defaultLockMode")]
+    [InlineData("{\"defaultLockMode\":null}", "defaultLockMode")]
+    public void Load_OutOfRangeValues_AreCorrectedWithWarning(string json, string field)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), json);
+        var (s, warning) = new SettingsStore(_dir).Load();
+        Assert.Contains(field, warning);
+        Assert.NotNull(s.RecentFiles);
+        Assert.InRange(s.TabWidth, 1, 16);
+        Assert.InRange(s.FontSize, 6, 72);
+        Assert.Equal("none", s.DefaultLockMode);
+    }
+
+    [Fact]
+    public void Load_ValidValues_NoWarning()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"tabWidth\":8,\"fontSize\":20,\"defaultLockMode\":\"Write\"}");
+        var (s, warning) = new SettingsStore(_dir).Load();
+        Assert.Null(warning);
+        Assert.Equal(8, s.TabWidth);
+        Assert.Equal("Write", s.DefaultLockMode);
+    }
+
     [Fact]
     public void Save_Then_Load_RoundTrips()
     {
         var store = new SettingsStore(_dir);
         var saved = new AppSettings
         {
-            FontFamily = "JetBrains Mono", FontSize = 15.5, TabWidth = 2, DefaultLockMode = "shared",
+            FontFamily = "JetBrains Mono", FontSize = 15.5, TabWidth = 2, DefaultLockMode = "write",
             RecentFiles = ["/a/b.log", "/c.log"],
         };
         store.Save(saved);

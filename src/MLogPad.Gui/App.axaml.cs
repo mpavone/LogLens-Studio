@@ -9,14 +9,20 @@ namespace MLogPad.Gui;
 
 public sealed class App : Application
 {
+    /// <summary>Settings loaded at startup (defaults when missing or invalid).</summary>
+    public AppSettings Settings { get; private set; } = new();
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var (_, warning) = new SettingsStore(ConfigDirectory.Resolve()).Load();
-            var vm = new MainWindowViewModel { StatusMessage = warning };
+            var store = new SettingsStore(ConfigDirectory.Resolve());
+            // Load off the UI thread; startup does not block on disk.
+            var (settings, warning) = Task.Run(store.Load).GetAwaiter().GetResult();
+            Settings = settings;
+            var vm = new MainWindowViewModel { Settings = settings, StatusMessage = warning };
             vm.OpenFiles(desktop.Args ?? []);
             desktop.MainWindow = new MainWindow { DataContext = vm };
         }

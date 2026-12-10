@@ -21,12 +21,40 @@ public sealed class SettingsStore
             var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options);
             return s is null
                 ? (new AppSettings(), "Settings file is empty; using defaults.")
-                : (s, null);
+                : Sanitize(s);
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             return (new AppSettings(), $"Could not read settings ({e.Message}); using defaults.");
         }
+    }
+
+    private static readonly string[] LockModes = ["detached", "none", "write", "exclusive"];
+
+    private static (AppSettings Settings, string? Warning) Sanitize(AppSettings s)
+    {
+        var fixes = new List<string>();
+        if (s.RecentFiles is null)
+        {
+            s = s with { RecentFiles = [] };
+            fixes.Add("recentFiles");
+        }
+        if (s.TabWidth is < 1 or > 16)
+        {
+            s = s with { TabWidth = 4 };
+            fixes.Add("tabWidth");
+        }
+        if (double.IsNaN(s.FontSize) || s.FontSize is < 6 or > 72)
+        {
+            s = s with { FontSize = 13 };
+            fixes.Add("fontSize");
+        }
+        if (s.DefaultLockMode is null || !LockModes.Contains(s.DefaultLockMode.ToLowerInvariant()))
+        {
+            s = s with { DefaultLockMode = "none" };
+            fixes.Add("defaultLockMode");
+        }
+        return (s, fixes.Count == 0 ? null : "Invalid settings reset to defaults: " + string.Join(", ", fixes) + ".");
     }
 
     /// <summary>Atomic: writes a temp file in the same directory, then moves it over settings.json.</summary>
