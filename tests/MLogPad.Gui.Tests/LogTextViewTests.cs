@@ -264,6 +264,53 @@ public sealed class LogTextViewTests
     });
 
     [Fact]
+    public void ScrollByOneRow_DoesNotReshapeRowsThatStayVisible() => HeadlessApp.RunAsync(async () =>
+    {
+        var doc = new ListDocument(Enumerable.Range(0, 200).Select(i => new string((char)('a' + i % 26), 60_000)).ToArray());
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(200) };
+        var window = new Window { Width = 800, Height = 900, Content = view };
+        window.Show();
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows == view.Viewport.RenderedRows, "page shaped");
+        Assert.True(view.Viewport.RenderedRows >= 40);
+        Assert.True(view.ShapedLines.Chars > ShapedLineCache.DefaultMaxChars);   // the page alone exceeds the budget
+
+        // Down: the new row is drawn last. Up: the new row is drawn first, before the rows that stay visible.
+        foreach (var (delta, firstRow) in new[] { (1L, 1L), (1L, 2L), (-1L, 1L), (-1L, 0L) })
+        {
+            int shapes = view.ShapedLines.ShapeCount;
+            view.Viewport.ScrollRows(delta);
+            await RenderUntilAsync(window, () => view.LastFrame.FirstRow == firstRow && view.LastFrame.TextRows == view.Viewport.RenderedRows,
+                "scrolled page");
+            Assert.True(shapes + 1 == view.ShapedLines.ShapeCount, $"scroll {delta} to {firstRow}: {view.ShapedLines.ShapeCount - shapes} rows shaped");
+        }
+        window.Close();
+    });
+
+    [Fact]
+    [Trait("Category", "Timing")]
+    public void PageOfLongLines_ShapedOverSeveralFrames_WithinBudget() => HeadlessApp.RunAsync(async () =>
+    {
+        var doc = new ListDocument(Enumerable.Range(0, 100).Select(i => new string((char)('a' + i % 26), 65_536)).ToArray());
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(100) };
+        var frames = new List<FrameInfo>();
+        view.FrameRendered = frames.Add;
+        var window = Show(view);
+        int rendered = 0;
+        // The view schedules the next frames itself until the page is complete.
+        await RenderUntilAsync(window, () => (rendered = view.Viewport.RenderedRows) > 0 && view.LastFrame.TextRows == rendered,
+            "page completed");
+        Assert.True(rendered > 20);
+
+        var shapingFrames = frames.Where(f => f.ShapedRows > 0).ToList();
+        Assert.Equal(rendered, shapingFrames.Sum(f => f.ShapedRows));
+        Assert.True(shapingFrames.Count >= 3, $"page shaped in {shapingFrames.Count} frame(s)");
+        Assert.All(shapingFrames, f => Assert.True(f.ShapedRows < rendered / 2, $"{f.ShapedRows} rows shaped in one frame"));
+        // Budget 8 ms + one row (~30 ms warm at this length); generous for Debug/CI.
+        Assert.All(shapingFrames, f => Assert.True(f.ShapingMs < 300, $"frame spent {f.ShapingMs:F0} ms shaping"));
+        window.Close();
+    });
+
+    [Fact]
     public void DefaultFont_FirstInstalledOfList_ElseMonospace()
     {
         Assert.Equal("DejaVu Sans Mono", LogTextView.ResolveDefaultFontName(["Arial", "dejavu sans mono", "Consolas"]));
@@ -279,10 +326,16 @@ public sealed class LogTextViewTests
         await RenderUntilAsync(window, () => Shaped(view, 0, out _), "first frame");
         double small = view.LineHeight;
         var oldSettings = view.ShapedLines.Settings;
+        double oldWidest = view.Viewport.WidestLine;
+        Assert.True(oldWidest > 0);
+        view.Viewport.ReportLineWidth(5000);
+        view.Viewport.SetHorizontal(300);
 
         view.FontSize = 24;
+        Assert.Equal(0, view.Viewport.WidestLine);        // widths measured with the old font no longer apply
         await RenderUntilAsync(window, () => Shaped(view, 0, out _) && !ReferenceEquals(view.ShapedLines.Settings, oldSettings), "reshaped");
         Assert.True(view.LineHeight > small * 1.5);
+        Assert.Equal(0, view.Viewport.HorizontalOffset);
         Assert.Equal(24, view.ShapedLines.Settings!.FontSize);
         window.Close();
     });

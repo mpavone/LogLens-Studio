@@ -50,7 +50,8 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 /// current <see cref="Settings"/>; changing the settings drops every entry. Least recently used entries are
 /// evicted (and their layouts disposed) while the row <see cref="Capacity"/> (the view keeps it at about twice
 /// the rendered rows) or the char budget is exceeded — a layout costs tens of bytes per char, so long lines are
-/// bounded by chars, not rows. Rows used in the current frame (<see cref="BeginFrame"/>) are never evicted.
+/// bounded by chars, not rows. Rows of the current frame — its visible range and every row it used — are never
+/// evicted (see <see cref="BeginFrame"/>).
 /// </summary>
 internal sealed class ShapedLineCache : IDisposable
 {
@@ -73,6 +74,7 @@ internal sealed class ShapedLineCache : IDisposable
     private int _capacity;
     private long _chars;
     private long _frame;
+    private long _visibleVersion, _visibleFirst, _visibleEnd;
 
     public ShapedLineCache(int capacity = 128, long maxChars = DefaultMaxChars)
     {
@@ -109,7 +111,32 @@ internal sealed class ShapedLineCache : IDisposable
     public long Chars => _chars;
 
     /// <summary>Starts a frame: rows returned by <see cref="GetOrCreate"/> from now on are kept until the next frame.</summary>
-    public void BeginFrame() => _frame++;
+    /// <summary>Starts a frame that draws rows [<paramref name="firstRow"/>, +<paramref name="rowCount"/>) of
+    /// <paramref name="version"/>: those rows, and rows returned by <see cref="GetOrCreate"/> until the next frame,
+    /// are never evicted — so rows that stay visible are not evicted (and reshaped) before the frame reaches them.</summary>
+    public void BeginFrame(long version, long firstRow, int rowCount)
+    {
+        _frame++;
+        _visibleVersion = version;
+        _visibleFirst = firstRow;
+        _visibleEnd = firstRow + Math.Max(0, rowCount);
+    }
+
+    /// <summary>Rows shaped so far (diagnostics, tests).</summary>
+    internal int ShapeCount { get; private set; }
+
+    /// <summary>The cached shaped form of <paramref name="line"/> if it is still valid (no shaping; touches the LRU order).</summary>
+    public bool TryGetCurrent(long version, DisplayLine line, out ShapedLine shaped)
+    {
+        if (_map.TryGetValue(new Key(version, line.Row), out var node) && node.Value.Line.Source == line)
+        {
+            Touch(node);
+            shaped = node.Value.Line;
+            return true;
+        }
+        shaped = null!;
+        return false;
+    }
 
     /// <summary>Cached shaped row, if any (diagnostics, tests; does not touch the LRU order).</summary>
     public bool TryGet(long version, long row, out ShapedLine line)
@@ -132,14 +159,13 @@ internal sealed class ShapedLineCache : IDisposable
         {
             if (node.Value.Line.Source == line)
             {
-                _lru.Remove(node);
-                _lru.AddFirst(node);
-                node.Value.Frame = _frame;
+                Touch(node);
                 return node.Value.Line;
             }
             Remove(node);
         }
         var entry = new Entry(key, Shape(line, settings)) { Frame = _frame };
+        ShapeCount++;
         _map[key] = _lru.AddFirst(entry);
         _chars += entry.Line.Text.Length;
         Trim();
@@ -164,11 +190,27 @@ internal sealed class ShapedLineCache : IDisposable
         node.Value.Line.Dispose();
     }
 
+    private void Touch(LinkedListNode<Entry> node)
+    {
+        _lru.Remove(node);
+        _lru.AddFirst(node);
+        node.Value.Frame = _frame;
+    }
+
+    /// <summary>Evicts from the least recently used end while a limit is exceeded, skipping protected rows.</summary>
     private void Trim()
     {
-        while ((_map.Count > _capacity || _chars > _maxChars) && _lru.Last is { } last && last.Value.Frame != _frame)
-            Remove(last);
+        var node = _lru.Last;
+        while (node is not null && (_map.Count > _capacity || _chars > _maxChars))
+        {
+            var previous = node.Previous;
+            if (!IsProtected(node.Value)) Remove(node);
+            node = previous;
+        }
     }
+
+    private bool IsProtected(Entry e) =>
+        e.Frame == _frame || (e.Key.Version == _visibleVersion && e.Key.Row >= _visibleFirst && e.Key.Row < _visibleEnd);
 
     private static ShapedLine Shape(DisplayLine line, ShapingSettings s)
     {

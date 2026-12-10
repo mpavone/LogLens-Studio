@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -12,8 +13,9 @@ using MediaFontFamily = Avalonia.Media.FontFamily;
 namespace MLogPad.Gui.TextView;
 
 /// <summary>What the last frame drew (diagnostics, tests): first and last row in the viewport, and how many of
-/// them had their text available (the others were drawn empty and are redrawn when their lines arrive).</summary>
-internal readonly record struct FrameInfo(long FirstRow, long LastRow, int TextRows);
+/// them had their text available (the others were drawn empty and are redrawn when their lines arrive), how many
+/// rows this frame shaped and the time it spent shaping.</summary>
+internal readonly record struct FrameInfo(long FirstRow, long LastRow, int TextRows, int ShapedRows = 0, double ShapingMs = 0);
 
 /// <summary>
 /// Custom-drawn log view: a gutter with 1-based document line numbers and the text area, with vertical and
@@ -49,6 +51,10 @@ public sealed class LogTextView : Control
 
     /// <summary>Rows scrolled by one mouse-wheel notch (and columns, ×average char width, with Shift).</summary>
     private const int WheelRows = 3;
+
+    /// <summary>Shaping time per frame after which further unshaped rows are left for the next frames (the
+    /// first unshaped row is always shaped, so a frame can exceed this by one row's shaping).</summary>
+    private static readonly TimeSpan ShapingBudget = TimeSpan.FromMilliseconds(8);
 
     /// <summary>Sample used to measure the font's average advance.</summary>
     private const string AdvanceSample = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -134,6 +140,9 @@ public sealed class LogTextView : Control
     public void ScrollToEnd() => Viewport.ScrollToEnd();
 
     internal FrameInfo LastFrame => _lastFrame;
+
+    /// <summary>Test hook: called after every frame that drew rows.</summary>
+    internal Action<FrameInfo>? FrameRendered { get; set; }
     internal ShapedLineCache ShapedLines => _shaped;
     internal VisibleLineCache? LineCache => _lines;
     internal ScrollBar VerticalScrollBar => _vbar;
@@ -233,12 +242,14 @@ public sealed class LogTextView : Control
         }
 
         long version = rows.Version;
-        _shaped.BeginFrame();
+        _shaped.BeginFrame(version, Viewport.TopRow, Viewport.RenderedRows);
         long top = Viewport.TopRow, count = Viewport.RowCount;
         int rendered = Viewport.RenderedRows;
         double widest = 0;
         long maxLine = 0, last = -1;
-        int textRows = 0;
+        int textRows = 0, shapedRows = 0;
+        bool deferred = false;
+        var shaping = new Stopwatch();
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
         {
             for (int i = 0; i < rendered; i++)
@@ -247,7 +258,15 @@ public sealed class LogTextView : Control
                 if (row >= count) break;
                 last = row;
                 if (!lines.TryGet(row, out var line)) continue;   // drawn empty; LinesArrived redraws
-                var shaped = _shaped.GetOrCreate(version, line);
+                if (!_shaped.TryGetCurrent(version, line, out var shaped))
+                {
+                    // Shaping is synchronous: once this frame spent its budget, the rest waits for the next frames.
+                    if (shaping.Elapsed >= ShapingBudget) { deferred = true; continue; }
+                    shaping.Start();
+                    shaped = _shaped.GetOrCreate(version, line);
+                    shaping.Stop();
+                    shapedRows++;
+                }
                 textRows++;
                 widest = Math.Max(widest, shaped.Width);
                 maxLine = Math.Max(maxLine, line.DocumentLine + 1);
@@ -259,7 +278,9 @@ public sealed class LogTextView : Control
                         new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
             }
         }
-        _lastFrame = new FrameInfo(top, last, textRows);
+        _lastFrame = new FrameInfo(top, last, textRows, shapedRows, shaping.Elapsed.TotalMilliseconds);
+        FrameRendered?.Invoke(_lastFrame);
+        if (deferred) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
 
         // Measurements feed the layout state; apply them after the frame, never while rendering.
         if (widest > Viewport.WidestLine || maxLine > _maxLineNumber)
@@ -447,6 +468,8 @@ public sealed class LogTextView : Control
     private void InvalidateSettings()
     {
         _settings = null;
+        _rowsEpoch++;                       // width reports measured with the old font are stale
+        Viewport.ResetHorizontalExtent();
         InvalidateMeasure();
         InvalidateVisual();
     }
