@@ -31,6 +31,12 @@ public sealed class RecordingDocument(ITextDocument inner) : ITextDocument
         return inner.GetLine(line, maxBytes);
     }
 
+    public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes)
+    {
+        Record();
+        return inner.TryGetLine(line, out text, maxBytes);
+    }
+
     public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes)
     {
         Record();

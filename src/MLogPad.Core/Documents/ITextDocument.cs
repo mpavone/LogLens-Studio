@@ -27,6 +27,11 @@ public interface ITextDocument
     /// <see cref="LineText.NextLineStart"/> can be -1 (end not determinable yet; see <see cref="LineText"/>).</summary>
     LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes);
 
+    /// <summary>Like <see cref="GetLine"/> but returns false (and <c>default</c>) when
+    /// <paramref name="line"/> is outside the indexed lines of the current generation (for example
+    /// after a reload); never throws <see cref="ArgumentOutOfRangeException"/> for the line number.</summary>
+    bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes);
+
     /// <summary>Reads the line starting at <paramref name="startOffset"/>; needs no index. Never
     /// blocks on long unindexed lines: their end may come back as -1 (see <see cref="LineText"/>).</summary>
     LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes);

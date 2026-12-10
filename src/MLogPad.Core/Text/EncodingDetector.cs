@@ -27,6 +27,10 @@ public static class EncodingDetector
     {
         switch (encoding.CodePage)
         {
+            case 12000 or 12001:
+                throw new NotSupportedException("UTF-32 is not supported.");
+            case 65000:
+                throw new NotSupportedException("UTF-7 is not supported.");
             case 65001:
                 return sample.StartsWith(Utf8Bom)
                     ? Make(TextEncodingKind.Utf8Bom, 3, 1252)
@@ -36,6 +40,8 @@ public static class EncodingDetector
             case 1201:
                 return Make(TextEncodingKind.Utf16BE, sample.StartsWith(Utf16BeBom) ? 2 : 0, 1252);
             default:
+                if (!encoding.GetBytes("\n").AsSpan().SequenceEqual<byte>([0x0A]))
+                    throw new NotSupportedException($"Encoding '{encoding.WebName}' is not ASCII-compatible (LF is not 0x0A).");
                 return Make(TextEncodingKind.SingleByte, 0, encoding.CodePage);
         }
     }

@@ -111,6 +111,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     {
         ArgumentNullException.ThrowIfNull(path);
         options ??= new LogDocumentOptions();
+        options.Validate();
         var file = FileSource.Open(path, options.LockMode);
         try
         {
@@ -215,6 +216,21 @@ public sealed class LogDocument : ITextDocument, IDisposable
         long start = g.Index.GetLineStart(line);
         long next = line + 1 < count ? g.Index.GetLineStart(line + 1) : -1;
         return ReadLineCore(g, start, line, maxBytes, next);
+    }
+
+    public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes)
+    {
+        var g = Current; // one generation for the range check and the read
+        long count = g.Index.LineCount;
+        if (line < 0 || line >= count)
+        {
+            text = default;
+            return false;
+        }
+        long start = g.Index.GetLineStart(line);
+        long next = line + 1 < count ? g.Index.GetLineStart(line + 1) : -1;
+        text = ReadLineCore(g, start, line, maxBytes, next);
+        return true;
     }
 
     public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes)

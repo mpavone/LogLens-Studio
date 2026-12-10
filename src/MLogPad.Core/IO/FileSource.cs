@@ -31,12 +31,30 @@ public sealed class FileSource : IByteSource, IDisposable
         try
         {
             source.Apply(lockMode);
+            if (lockMode == LockMode.Detached) source.ProbeExists();
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            source.Dispose();
+            throw;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new FileLockException(path, lockMode, e);
         }
         return source;
+    }
+
+    /// <summary>Detached holds no handle, so a missing file would go unnoticed: check it here
+    /// (no open, so the injected opener is not involved).</summary>
+    private void ProbeExists()
+    {
+        if (File.Exists(Path)) return;
+        var dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path));
+        if (dir is not null && !Directory.Exists(dir))
+            throw new DirectoryNotFoundException($"Could not find a part of the path '{Path}'.");
+        if (!Directory.Exists(Path))
+            throw new FileNotFoundException($"Could not find file '{Path}'.", Path);
     }
 
     public long Length

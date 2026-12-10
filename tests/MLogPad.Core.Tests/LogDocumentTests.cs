@@ -91,10 +91,10 @@ public class LogDocumentTests
     [Fact]
     public async Task LineLongerThanBlock_ReadsCorrectly()
     {
-        using var f = TempFile.WithText(new string('x', 100) + "\nend");
-        using var doc = await OpenIndexed(f.Path, new LogDocumentOptions { BlockSize = 16 });
+        using var f = TempFile.WithText(new string('x', 10000) + "\nend");
+        using var doc = await OpenIndexed(f.Path, new LogDocumentOptions { BlockSize = 4096 });
 
-        Assert.Equal(new string('x', 100), doc.GetLine(0).Text);
+        Assert.Equal(new string('x', 10000), doc.GetLine(0).Text);
         Assert.Equal("end", doc.GetLine(1).Text);
     }
 
