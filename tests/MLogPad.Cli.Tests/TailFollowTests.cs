@@ -117,6 +117,64 @@ public class TailFollowTests : IDisposable
     }
 
     [Fact]
+    public async Task AppendThenRotate_InOneInterval_OldLinesPrintedOnceInOrder()
+    {
+        var path = Make("start\n");
+        await using var s = Follow(path);
+        await s.WaitForOutAsync("start\n");
+
+        var expected = new StringBuilder("start\n");
+        for (int gen = 1; gen <= 3; gen++)
+        {
+            // Back to back: the last lines of the old file and the rotation land in one poll.
+            Append(path, $"last-of-gen{gen}a\nlast-of-gen{gen}b\n");
+            File.Move(path, $"{path}.{gen}");
+            File.WriteAllText(path, $"first-of-gen{gen + 1}\n", Utf8);
+            expected.Append($"last-of-gen{gen}a\nlast-of-gen{gen}b\nfirst-of-gen{gen + 1}\n");
+            await s.WaitForOutAsync(o => o.Contains($"first-of-gen{gen + 1}\n"), $"first-of-gen{gen + 1}");
+        }
+
+        await Settle();
+        Assert.Equal(expected.ToString(), s.Out);
+        var notice = $"mlogpad: {path}: file rotated; following new file" + Environment.NewLine;
+        Assert.Equal(notice + notice + notice, s.Err);
+        Assert.Equal(0, await s.StopAsync());
+    }
+
+    [Fact]
+    public async Task DeletedThenRecreated_FollowsNewFile()
+    {
+        var path = Make("old\n");
+        await using var s = Follow(path);
+        await s.WaitForOutAsync("old\n");
+
+        File.Delete(path);
+        await Settle(); // the deletion is noticed first
+        File.WriteAllText(path, "new\n", Utf8);
+
+        await s.WaitForOutAsync("old\nnew\n");
+        Assert.Equal($"mlogpad: {path}: file rotated; following new file" + Environment.NewLine, s.Err);
+        Append(path, "more\n");
+        await s.WaitForOutAsync("old\nnew\nmore\n");
+        Assert.Equal(0, await s.StopAsync());
+    }
+
+    [Fact]
+    public async Task N0_PreexistingPartialLine_IsNotSkipped()
+    {
+        var path = Make("a\npar");
+        await using var s = Follow(path, "-n", "0");
+
+        // The partial line is part of what follows: printed once stale, its continuation is not.
+        await s.WaitForOutAsync("par\n");
+        Append(path, "tial\nnext\n");
+        await s.WaitForOutAsync("par\nnext\n");
+        await Settle();
+        Assert.Equal("par\nnext\n", s.Out);
+        Assert.Equal(0, await s.StopAsync());
+    }
+
+    [Fact]
     public async Task Truncation_NoticeOnStderr_ThenFollowsFromFirstLine()
     {
         var path = Make("a\nb\n");
