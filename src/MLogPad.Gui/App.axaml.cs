@@ -24,7 +24,8 @@ public sealed class App : Application
             Settings = settings;
             var vm = new MainWindowViewModel { Settings = settings, StatusMessage = warning };
             desktop.MainWindow = new MainWindow { DataContext = vm };
-            // Files open off the UI thread; failures are shown in a dialog once the window is visible.
+            // Files open off the UI thread; each failure (even an unexpected one) is reported per file in a dialog
+            // once the window is visible, and the remaining files still open.
             _ = vm.OpenFilesAsync(desktop.Args ?? []);
         }
 

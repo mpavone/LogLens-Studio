@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using MLogPad.Gui.Settings;
@@ -35,6 +36,9 @@ public partial class DocumentView : UserControl
         TextView.CopyProgress += OnCopyProgress;
         TextView.CopyEnded += (_, _) => _vm?.Status.SetCopyProgress(null);
         TextView.CopyTooLarge += (_, _) => _vm?.OnCopyTooLarge();
+        // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
+        foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
+            TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     /// <summary>Font (null or blank = the default monospace list), size and tab width.</summary>
@@ -142,6 +146,8 @@ public partial class DocumentView : UserControl
         TextView.Viewport.SetHorizontal(h);
         if (TextView.Viewport.HorizontalOffset >= h - 0.5) _pendingHorizontal = null;
     }
+
+    private void OnUserInput(object? sender, RoutedEventArgs e) => _vm?.OnUserScrolled();
 
     private void OnSelectionChanged(object? sender, EventArgs e) =>
         _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret);

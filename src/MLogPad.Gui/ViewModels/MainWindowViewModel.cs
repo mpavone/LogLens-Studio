@@ -12,9 +12,18 @@ public partial class MainWindowViewModel : ObservableObject
 
     public AppSettings Settings { get; init; } = new();
 
-    /// <summary>Shows a message to the user (title, text); set by the main window (a <c>MessageDialog</c>).
-    /// Without it, messages only go to <see cref="StatusMessage"/>.</summary>
-    public Func<string, string, Task>? ShowMessage { get; set; }
+    /// <summary>Asks and tells the user (dialogs); set by the main window. Tabs use it through <see cref="TabPrompt"/>,
+    /// so they reach the current one. Without it, messages only go to <see cref="StatusMessage"/> and
+    /// confirmations are declined.</summary>
+    public IUserPrompt? Prompt { get; set; }
+
+    /// <summary>Test seam: replaces <see cref="DocumentViewModel.OpenAsync(string, LockMode, AppSettings, CancellationToken, IUserPrompt?)"/>.</summary>
+    internal Func<string, LockMode, CancellationToken, Task<DocumentViewModel>>? OpenOverride { get; set; }
+
+    public MainWindowViewModel() => TabPrompt = new ForwardingPrompt(this);
+
+    /// <summary>The prompt given to tabs: forwards to <see cref="Prompt"/> at the time of the call.</summary>
+    internal IUserPrompt TabPrompt { get; }
 
     [ObservableProperty]
     private DocumentViewModel? _selectedTab;
@@ -27,25 +36,38 @@ public partial class MainWindowViewModel : ObservableObject
         Enum.TryParse<LockMode>(Settings.DefaultLockMode, ignoreCase: true, out var mode) && Enum.IsDefined(mode)
             ? mode : LockMode.None;
 
-    /// <summary>Opens <paramref name="path"/> in a new, selected tab. An open failure is reported (the CLI's message)
-    /// and adds no tab; returns null then.</summary>
+    /// <summary>Opens <paramref name="path"/> in a new, selected tab. An open failure is reported (the CLI's message;
+    /// any other exception as an unexpected error) and adds no tab; returns null then. Only cancellation throws.</summary>
     public async Task<DocumentViewModel?> OpenFileAsync(string path, LockMode? mode = null, CancellationToken ct = default)
     {
         DocumentViewModel tab;
         try
         {
-            tab = await DocumentViewModel.OpenAsync(path, mode ?? DefaultLockMode, Settings, ct);
+            var lockMode = mode ?? DefaultLockMode;
+            tab = await (OpenOverride is { } open
+                ? open(path, lockMode, ct)
+                : DocumentViewModel.OpenAsync(path, lockMode, Settings, ct, TabPrompt));
         }
         catch (Exception ex) when (OpenErrorMessage.IsOpenFailure(ex))
         {
-            string message = $"{path}: {OpenErrorMessage.Describe(ex)}";
-            StatusMessage = message;
-            if (ShowMessage is { } show) await show("Cannot open file", message);
+            await ReportOpenFailureAsync($"{path}: {OpenErrorMessage.Describe(ex)}");
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A bug, not a file problem: still reported per file, so the other files open.
+            await ReportOpenFailureAsync($"{path}: Unexpected error: {ex.Message}");
             return null;
         }
         Tabs.Add(tab);
         SelectedTab = tab;
         return tab;
+    }
+
+    private async Task ReportOpenFailureAsync(string message)
+    {
+        StatusMessage = message;
+        await TabPrompt.ShowMessageAsync("Cannot open file", message);
     }
 
     /// <summary>Opens each path in turn (tabs keep the order); the last opened is selected.</summary>
@@ -76,5 +98,18 @@ public partial class MainWindowViewModel : ObservableObject
         Tabs.Clear();
         SelectedTab = null;
         foreach (var tab in tabs) await tab.DisposeAsync();
+    }
+
+    private sealed class ForwardingPrompt(MainWindowViewModel owner) : IUserPrompt
+    {
+        public Task ShowMessageAsync(string title, string message)
+        {
+            if (owner.Prompt is { } prompt) return prompt.ShowMessageAsync(title, message);
+            owner.StatusMessage = message;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> ConfirmAsync(string title, string message) =>
+            owner.Prompt?.ConfirmAsync(title, message) ?? Task.FromResult(false);
     }
 }

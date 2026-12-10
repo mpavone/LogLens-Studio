@@ -41,10 +41,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     private long _lastStatusTimestamp;
     private long _lastRowCount;
 
-    private DocumentViewModel(LogDocument doc, bool looksBinary)
+    private DocumentViewModel(LogDocument doc, bool looksBinary, IUserPrompt? prompt)
     {
         _dispatcher = Dispatcher.UIThread;
         Document = doc;
+        Lock = new LockModeViewModel(doc, prompt, () => Follow);
+        Status.Lock = Lock;
         Path = doc.Path;
         Title = System.IO.Path.GetFileName(doc.Path);
         _documentRows = new DocumentRowSource(doc);
@@ -57,7 +59,13 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Opens <paramref name="path"/> on the thread pool (encoding detection, binary check) and returns the
     /// tab on the caller's (UI) thread. Throws the open exceptions of <see cref="LogDocument.Open(string, LogDocumentOptions?)"/>.</summary>
-    public static async Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct)
+    public static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct,
+        IUserPrompt? prompt = null) =>
+        OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary, prompt), ct);
+
+    /// <summary>Test seam: <paramref name="create"/> builds the tab from the opened document.</summary>
+    internal static async Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s,
+        Func<LogDocument, bool, DocumentViewModel> create, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(s);
         var (doc, binary) = await Task.Run(() =>
@@ -79,10 +87,27 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
             await Task.Run(doc.Dispose, CancellationToken.None);
             ct.ThrowIfCancellationRequested();
         }
-        return new DocumentViewModel(doc, binary);
+        try
+        {
+            return create(doc, binary);
+        }
+        catch
+        {
+            await Task.Run(doc.Dispose, CancellationToken.None);   // may wait for the indexer to stop
+            throw;
+        }
     }
 
     public LogDocument Document { get; }
+
+    /// <summary>The tab's lock mode selector; also the status bar's lock indicator.</summary>
+    public LockModeViewModel Lock { get; }
+
+    /// <summary>True while the top row saved before a reload is being restored.</summary>
+    internal bool IsRestoringTopRow => _restoreRow is not null;
+
+    /// <summary>The user scrolled the view (wheel, keys, scroll bar): stop restoring the pre-reload top row.</summary>
+    public void OnUserScrolled() => _restoreRow = null;
 
     /// <summary>The rows shown (all lines; a filtered view replaces them, Task 10).</summary>
     [ObservableProperty]
@@ -103,7 +128,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
             Document.Follow = value;
             OnPropertyChanged();
             Status.FollowState = value ? "Follow: on" : "Follow: off";
-            if (value) RequestScrollToEnd();
+            if (!value) return;
+            _restoreRow = null;   // the end wins over a position kept across a reload
+            RequestScrollToEnd();
         }
     }
 
@@ -184,7 +211,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         _dispatcher.Post(() => OnDocumentChangedOnUi(e));
     }
 
-    private void OnDocumentChangedOnUi(DocumentChangedEventArgs e)
+    internal void OnDocumentChangedOnUi(DocumentChangedEventArgs e)
     {
         if (IsDisposed) return;
         switch (e.Kind)
@@ -194,10 +221,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 break;
             case DocumentChangeKind.Reloaded:
                 _rowsVersion = Rows.Version;
-                _restoreRow = TopRow;
-                ResetViewState(TopRow);
+                // Follow keeps the view at the end: there is no position to restore.
+                _restoreRow = Follow ? null : TopRow;
+                ResetViewState(Follow ? long.MaxValue : TopRow);
                 Notification = ReloadedNotice;
                 UpdateStatus();
+                if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
                 _rowsVersion = Rows.Version;
@@ -267,5 +296,6 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     {
         _lastStatusTimestamp = Stopwatch.GetTimestamp();
         Status.Update(Document, Follow);
+        Lock.Refresh();
     }
 }

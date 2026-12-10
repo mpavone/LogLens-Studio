@@ -24,9 +24,9 @@ public partial class MainWindow : Window
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (_vm is not null) _vm.ShowMessage = null;
+        if (_vm is not null) _vm.Prompt = null;
         _vm = DataContext as MainWindowViewModel;
-        if (_vm is not null) _vm.ShowMessage = (title, message) => MessageDialog.ShowAsync(this, title, message);
+        if (_vm is not null) _vm.Prompt = new DialogPrompt(this);
     }
 
     private void OnTabsPointerReleased(object? sender, PointerReleasedEventArgs e)

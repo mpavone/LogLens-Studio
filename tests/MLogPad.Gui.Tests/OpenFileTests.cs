@@ -13,7 +13,18 @@ namespace MLogPad.Gui.Tests;
 public sealed class OpenFileTests
 {
     private static MainWindowViewModel NewMain(List<string> messages) =>
-        new() { ShowMessage = (_, message) => { messages.Add(message); return Task.CompletedTask; } };
+        new() { Prompt = new RecordingPrompt(messages) };
+
+    private sealed class RecordingPrompt(List<string> messages) : IUserPrompt
+    {
+        public Task ShowMessageAsync(string title, string message)
+        {
+            messages.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(false);
+    }
 
     [Fact]
     public void MissingFile_ShowsErrorMessage_NoTabAdded() => HeadlessApp.RunAsync(async () =>
@@ -147,5 +158,36 @@ public sealed class OpenFileTests
         await open;
         Assert.Empty(main.Tabs);
         window.Close();
+    });
+
+    [Fact]
+    public void UnexpectedOpenError_ShowsGenericError_AndOpensTheNextFile() => HeadlessApp.RunAsync(async () =>
+    {
+        using var good = new TempLog("ok\n");
+        var messages = new List<string>();
+        var main = NewMain(messages);
+        main.OpenOverride = (path, mode, ct) => path == "bad.log"
+            ? throw new InvalidOperationException("kaboom")
+            : DocumentViewModel.OpenAsync(path, mode, main.Settings, ct);
+
+        await main.OpenFilesAsync(["bad.log", good.Path]);
+
+        Assert.Equal(["bad.log: Unexpected error: kaboom"], messages);
+        var tab = Assert.Single(main.Tabs);
+        Assert.Equal(good.Path, tab.Path);
+        await main.CloseTabCommand.ExecuteAsync(tab);
+    });
+
+    [Fact]
+    public void UnexpectedOpenError_FaultedTask_IsReportedToo() => HeadlessApp.RunAsync(async () =>
+    {
+        var messages = new List<string>();
+        var main = NewMain(messages);
+        main.OpenOverride = async (_, _, _) => { await Task.Yield(); throw new NullReferenceException("null!"); };
+
+        Assert.Null(await main.OpenFileAsync("x.log"));
+
+        Assert.Equal(["x.log: Unexpected error: null!"], messages);
+        Assert.Equal("x.log: Unexpected error: null!", main.StatusMessage);
     });
 }

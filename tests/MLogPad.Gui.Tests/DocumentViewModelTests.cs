@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LogGen;
+using MLogPad.Core.Documents;
 using MLogPad.Core.IO;
 using MLogPad.Gui.Settings;
 using MLogPad.Gui.Tests.TestSupport;
@@ -109,7 +110,8 @@ public sealed class DocumentViewModelTests
         Assert.Equal("CRLF", vm.Status.LineEnding);
         Assert.Equal("9 B", vm.Status.Size);
         Assert.Equal("3 lines", vm.Status.Lines);
-        Assert.Equal(OperatingSystem.IsWindows() ? "Lock: none" : "Lock: none (advisory)", vm.Status.LockMode);
+        Assert.Equal(OperatingSystem.IsWindows() ? "Lock: none" : "Lock: none (advisory)", vm.Lock.Label);
+        Assert.Same(vm.Lock, vm.Status.Lock);
         Assert.Equal("View", vm.Status.Mode);
         Assert.Equal("", vm.Status.FileState);
         Assert.Equal("Follow: off", vm.Status.FollowState);
@@ -272,7 +274,7 @@ public sealed class DocumentViewModelTests
         using var log = new TempLog(Lines(0, 10));
         await using var vm = await OpenAsync(log.Path, LockMode.Detached);
         await WaitIndexedAsync(vm);
-        Assert.Equal("Lock: detached", vm.Status.LockMode);
+        Assert.Equal("Lock: detached", vm.Lock.Label);
 
         File.Delete(log.Path);
         await vm.Document.CheckForChangesAsync();
@@ -368,5 +370,84 @@ public sealed class DocumentViewModelTests
         await vm.Document.CheckForChangesAsync();
         await RenderUntilAsync(window, () => view.Viewport.RowCount == 300 && view.Viewport.IsAtEnd, "view at end of 300 rows");
         window.Close();
+    });
+
+    private static DocumentChangedEventArgs Event(DocumentChangeKind kind) => new(kind, 0, 0);
+
+    [Fact]
+    public void ReloadRestore_AbandonedWhenTheUserScrolls() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 1000));
+        await using var vm = await OpenAsync(log.Path);
+        await WaitIndexedAsync(vm);
+        vm.ReportViewport(500, 0);
+        var requested = new List<long>();
+        vm.ScrollToRowRequested += (_, row) => requested.Add(row);
+
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.Reloaded));   // 1000 rows: fewer than 500 + margin
+        Assert.Equal([500L], requested);
+        Assert.True(vm.IsRestoringTopRow);
+
+        vm.OnUserScrolled();
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.IndexProgress));
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.IndexCompleted));
+
+        Assert.Equal([500L], requested);
+        Assert.False(vm.IsRestoringTopRow);
+        vm.ReportViewport(20, 0);   // reports count again
+        Assert.Equal(20, vm.TopRow);
+    });
+
+    [Fact]
+    public void ReloadRestore_SkippedWithFollow_ScrollsToEnd() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 1000));
+        await using var vm = await OpenAsync(log.Path);
+        await WaitIndexedAsync(vm);
+        vm.ReportViewport(500, 0);
+        vm.Follow = true;
+        var requested = new List<long>();
+        int toEnd = 0;
+        vm.ScrollToRowRequested += (_, row) => requested.Add(row);
+        vm.ScrollToEndRequested += (_, _) => toEnd++;
+
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.Reloaded));
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.IndexProgress));
+
+        Assert.Empty(requested);
+        Assert.False(vm.IsRestoringTopRow);
+        Assert.True(toEnd > 0);
+        Assert.Equal(long.MaxValue, vm.TopRow);
+    });
+
+    [Fact]
+    public void ReloadRestore_WheelInTheView_AbandonsIt() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 1000));
+        await using var vm = await OpenAsync(log.Path);
+        await WaitIndexedAsync(vm);
+        var window = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = vm } };
+        window.Show();
+        var view = window.GetVisualDescendants().OfType<LogTextView>().Single();
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "first frame");
+        vm.ReportViewport(500, 0);
+
+        vm.OnDocumentChangedOnUi(Event(DocumentChangeKind.Reloaded));
+        Assert.True(vm.IsRestoringTopRow);
+        window.MouseWheel(new Avalonia.Point(200, 200), new Avalonia.Vector(0, -1));
+
+        Assert.False(vm.IsRestoringTopRow);
+        window.Close();
+    });
+
+    [Fact]
+    public void Open_DisposesTheDocument_WhenBuildingTheTabFails() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 3));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DocumentViewModel.OpenAsync(log.Path, LockMode.Exclusive,
+            new AppSettings(), (_, _) => throw new InvalidOperationException("boom"), CancellationToken.None));
+
+        // The document's handle is closed: an exclusive open succeeds (Windows: sharing; Unix: flock).
+        using (new FileStream(log.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
     });
 }

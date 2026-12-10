@@ -22,9 +22,9 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string _lines = "";
 
-    /// <summary>"Lock: none (advisory)" on Linux/macOS, "Lock: none" on Windows; "Lock: detached" everywhere.</summary>
+    /// <summary>The tab's lock mode (its <see cref="LockModeViewModel.Label"/> is the indicator).</summary>
     [ObservableProperty]
-    private string _lockMode = "";
+    private LockModeViewModel? _lock;
 
     [ObservableProperty]
     private string _followState = "Follow: off";
@@ -47,7 +47,6 @@ public partial class StatusBarViewModel : ObservableObject
         LineEnding = LineEndingName(doc.LfCount, doc.CrLfCount, doc.DominantLineEnding);
         Size = FormatSize(doc.ByteLength);
         Lines = FormatLines(doc.LineCount, doc.IsIndexComplete ? null : IndexingPercent(doc.IndexedBytes, doc.ByteLength));
-        LockMode = LockLabel(doc.LockMode);
         FollowState = follow ? "Follow: on" : "Follow: off";
         FileState = !doc.IsDeleted ? ""
             : doc.LockMode == CoreLockMode.Detached ? "File not available" : "File deleted or moved";
@@ -79,12 +78,6 @@ public partial class StatusBarViewModel : ObservableObject
 
     private static int IndexingPercent(long indexed, long length) =>
         length <= 0 ? 0 : (int)Math.Clamp(indexed * 100.0 / length, 0, 99);
-
-    internal static string LockLabel(CoreLockMode mode)
-    {
-        string name = mode.ToString().ToLowerInvariant();
-        return mode == CoreLockMode.Detached || OperatingSystem.IsWindows() ? $"Lock: {name}" : $"Lock: {name} (advisory)";
-    }
 
     private static string EncodingName(DetectedEncoding e) => e.Kind switch
     {

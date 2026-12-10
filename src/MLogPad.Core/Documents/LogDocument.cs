@@ -217,7 +217,12 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// <exception cref="InvalidOperationException">The document is <see cref="IsDeleted"/> or a
     /// rotation is pending: reopening by path would lose the only handle to the content or
     /// silently switch to the new file at the path.</exception>
-    /// <exception cref="FileLockException">The file cannot be opened with <paramref name="mode"/>.</exception>
+    /// <exception cref="FileNotFoundException">The path no longer names a file (not yet seen by a check).</exception>
+    /// <exception cref="PathIsDirectoryException">The path now names a directory.</exception>
+    /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
+    /// <exception cref="FileLockException">Another process's share mode or lock refuses <paramref name="mode"/>
+    /// (or the reopen and its rollback both failed: the document is then Detached).</exception>
+    /// <remarks>On any failure the previous mode and handle are kept, except for that double failure.</remarks>
     public void ChangeLockMode(LockMode mode)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
