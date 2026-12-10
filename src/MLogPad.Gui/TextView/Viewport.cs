@@ -43,14 +43,27 @@ public sealed class Viewport
 
     public double HorizontalOffset => _horizontal;
 
-    /// <summary>Widest line reported so far (monotonic; reset by creating a new Viewport per tab).</summary>
+    /// <summary>Widest line reported so far (monotonic until <see cref="ResetHorizontalExtent"/>).</summary>
     public double WidestLine => _widest;
 
-    /// <summary>Largest TopRow: the last row is fully visible there.</summary>
-    private long MaxTop => Math.Max(0, _rowCount - _visibleRows);
+    /// <summary>Largest TopRow: the last row is fully visible there. At least one row counts as visible, so a
+    /// transient 0-height layout keeps the last row as top (end-follow keeps working).</summary>
+    private long MaxTop => Math.Max(0, _rowCount - Math.Max(1, _visibleRows));
 
     /// <summary>True when the last row is visible (TopRow is at its maximum).</summary>
     public bool IsAtEnd => _topRow >= MaxTop;
+
+    /// <summary>Thumb size of the vertical scrollbar: <see cref="VisibleRows"/> in scrollbar units (scaled like
+    /// <see cref="ScrollBarValue"/> when the range exceeds <see cref="MaxScrollSteps"/>).</summary>
+    public double ScrollBarViewportSize
+    {
+        get
+        {
+            long max = MaxTop;
+            if (max <= MaxScrollSteps) return _visibleRows;
+            return (double)_visibleRows / max * MaxScrollSteps;
+        }
+    }
 
     public double ScrollBarMaximum => Math.Min(MaxTop, MaxScrollSteps);
 
@@ -144,6 +157,16 @@ public sealed class Viewport
     {
         if (!double.IsFinite(width) || width <= _widest) return;
         _widest = width;
+        OnChanged();
+    }
+
+    /// <summary>Forgets the widest line and scrolls back to column 0: call when rows were renumbered
+    /// (row-source <see cref="IRowSource.Version"/> changed), since widths of other rows no longer apply.</summary>
+    public void ResetHorizontalExtent()
+    {
+        if (_widest == 0 && _horizontal == 0) return;
+        _widest = 0;
+        _horizontal = 0;
         OnChanged();
     }
 

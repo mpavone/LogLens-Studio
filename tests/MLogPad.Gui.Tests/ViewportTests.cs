@@ -247,4 +247,52 @@ public sealed class ViewportTests
         Assert.Equal(0, v.VisibleRows);
         Assert.InRange(v.TopRow, 0, 10);
     }
+
+    [Fact]
+    public void ZeroVisibleRows_EndFollowKeepsLastRowAsTop()
+    {
+        var v = new Viewport();
+        v.SetSize(500, 0, 20);          // transient 0-height layout
+        v.SetRowCount(100);
+        v.ScrollToEnd();
+        Assert.Equal(99, v.TopRow);
+        Assert.True(v.IsAtEnd);
+        v.SetRowCount(103);            // rows grow while minimized
+        Assert.False(v.IsAtEnd);
+        v.ScrollToEnd();
+        Assert.Equal(102, v.TopRow);
+        Assert.Equal(102, v.ScrollBarMaximum);
+    }
+
+    [Fact]
+    public void ResetHorizontalExtent_ClearsWidestAndOffset()
+    {
+        var v = Make(10);
+        v.ReportLineWidth(2000);
+        v.SetHorizontal(700);
+        int n = 0;
+        v.Changed += (_, _) => n++;
+        v.ResetHorizontalExtent();
+        Assert.Equal(0, v.WidestLine);
+        Assert.Equal(0, v.HorizontalOffset);
+        Assert.Equal(1, n);
+        v.ResetHorizontalExtent();      // nothing to reset: no event
+        Assert.Equal(1, n);
+        v.ReportLineWidth(600);
+        Assert.Equal(600, v.WidestLine);
+    }
+
+    [Fact]
+    public void ScrollBarViewportSize_IsVisibleRowsInScrollBarUnits()
+    {
+        var v = Make(100);
+        Assert.Equal(10, v.ScrollBarViewportSize);
+
+        var huge = Make(5_000_000_000);
+        long maxTop = 5_000_000_000 - 10;
+        Assert.Equal(10.0 / maxTop * Viewport.MaxScrollSteps, huge.ScrollBarViewportSize, 6);
+
+        var empty = new Viewport();
+        Assert.Equal(0, empty.ScrollBarViewportSize);
+    }
 }
