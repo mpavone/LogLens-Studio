@@ -8,11 +8,14 @@
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MLogPad.Core\MLogPad.Core.csproj" />
     <ProjectReference Include="..\..\src\MLogPad.Cli\MLogPad.Cli.csproj" />
+    <ProjectReference Include="..\..\src\MLogPad.Gui\MLogPad.Gui.csproj" />
     <ProjectReference Include="..\..\tools\LogGen\LogGen.csproj" />
   </ItemGroup>
 

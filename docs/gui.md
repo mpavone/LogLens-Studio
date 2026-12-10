@@ -1,0 +1,258 @@
+# mlogpad-gui: desktop viewer guide
+
+`mlogpad-gui` is MLogPad's desktop window for reading log files of any size (tens of GB included). It
+shows the first lines of a file at once, indexes the rest in the background, and lets you jump, search,
+filter, bookmark, copy and export without loading the file into memory. It is **read-only**: it never
+writes to the files it shows (editing comes in a later phase), and it never locks them.
+
+Who it is for: developers reading logs on their own machine, and support staff who receive log files
+from customers and need to find the interesting part quickly. For servers and scripts, use the
+command-line tool instead ([docs/cli.md](cli.md)).
+
+![A 10 GiB log open in mlogpad-gui](perf/screenshots/phase3-10gib.png)
+
+## Install and run
+
+There is no package yet (installers and self-contained executables come with Phase 7). Run it from a
+clone of the repository with the .NET 10 SDK:
+
+```
+dotnet run -c Release --project src/MLogPad.Gui -- [file ...]
+```
+
+or build once and start the executable:
+
+```
+dotnet build -c Release src/MLogPad.Gui
+src/MLogPad.Gui/bin/Release/net10.0/mlogpad-gui app.log other.log
+```
+
+Each file named on the command line opens in its own tab. If .NET is installed in a private folder
+(for example `~/.dotnet`), set `export DOTNET_ROOT="$HOME/.dotnet"` first, as for the CLI.
+
+## Opening files
+
+- **File › Open…** (Ctrl+O): pick one or more files; each opens in a tab.
+- **File › Open Recent**: the last 20 files opened. A file that no longer exists is removed from the
+  list when you try to open it.
+- **Drag and drop** files from the file manager onto the window. Dropped folders are ignored.
+- Opening a file that is already open selects its tab instead of opening a second one. Paths are
+  compared in full; symbolic links are not resolved (see [Known limitations](#known-limitations)).
+- A file that cannot be opened (missing, a directory, access denied, unsupported encoding) is reported
+  in a dialog with the same message as the CLI; the other files still open.
+
+The first screen appears at once, from the lines read so far; the status bar shows
+`… lines (indexing …%)` until the whole file is indexed (about 1 s per 5 GB on a fast disk with the
+file in the OS cache). You can scroll, search and copy while it indexes.
+
+**Encodings.** UTF-8 (with or without BOM), UTF-16 LE/BE and single-byte code pages are detected
+automatically; the status bar shows the encoding and the line ending (LF, CRLF, mixed). Invalid byte
+sequences are shown as `�`. A file whose first 64 KiB contain a NUL byte shows the notice
+**"This looks like a binary file"** above the text (it still opens; UTF-16 files are not checked).
+
+**Tabs.** Close a tab with Ctrl+W, its ✕ button or a middle click on its header. Each tab keeps its own
+scroll position, selection, search, bookmarks and follow state.
+
+## Reading and navigating
+
+- Scroll with the mouse wheel (Shift+wheel scrolls sideways), the scroll bars, Page Up / Page Down and
+  the arrow keys. Ctrl+Home / Ctrl+End go to the first / last line.
+- The gutter shows 1-based line numbers; **View › Line Numbers** hides or shows it.
+- **Go › Go to Line…** (Ctrl+G) asks for a 1-based line number; the line is shown centred with the caret
+  at its start. A number past the end goes to the last line. If indexing has not reached the line yet,
+  the status bar says *"Waiting for indexing… (Esc to cancel)"* and the jump happens as soon as it does.
+- Very long lines are displayed up to **65,536 bytes**; the rest is replaced by a dim
+  `… [line truncated: <N> bytes]` marker. Copy and export always take the **whole** line.
+- Tabs are drawn on a grid of 4 columns (setting `tabWidth`). Control characters are drawn visibly
+  (C0 codes as their symbol, e.g. NUL as `␀`); emoji, CJK, right-to-left and combining text are shaped
+  with the system fonts.
+
+![The Unicode test corpus in mlogpad-gui](perf/screenshots/phase3-unicode-corpus.png)
+
+**Font.** **View › Font…** sets the font family and size for every tab (saved in the settings). The
+default is the first installed of Cascadia Mono, JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas,
+else the system monospace font.
+
+**Theme.** The window follows the operating system's light or dark theme.
+
+## Search
+
+**Search › Find…** (Ctrl+F) opens the search bar above the text.
+
+- Enter or F3 finds the next match; Shift+Enter or Shift+F3 the previous one. The search starts from the
+  current selection and wraps around the file once (the bar then says *"Search wrapped"*); *"Not found"*
+  when there is no match.
+- Options: **Aa** match case, **W** whole word, **.\*** regular expression (.NET syntax). An invalid
+  expression, or one too slow to run, is reported in red in the bar.
+- Every match on the visible lines is highlighted; the selected match more strongly.
+- A search through a large file runs in the background (*"Searching…"*); Esc in the text cancels it.
+  Esc in the bar closes the bar.
+- A match beyond the 65,536-byte display cap of a long line cannot be shown: the bar says *"Match is
+  beyond the displayed part of a long line"* and the end of the displayed part is selected.
+
+### Find all and the filtered view
+
+**Search › Find All** (Ctrl+Shift+A, Alt+Enter in the bar, or the bar's **Find all** button) lists every
+line that matches the bar's query in a panel below the text, with a preview around the first match. The
+panel shows the progress and the count while the search runs; the list fills in as results arrive.
+Double-click a result (or select it and press Enter) to show that line, centred, with the match selected. At most
+**1,000,000** matching lines are kept (*"Showing the first 1,000,000 matching lines"*).
+
+**View › Filtered View** (or the panel's **Filter** button) shows only the matching lines in the main
+view, with their original line numbers in the gutter. Toggling keeps the current line in view where it
+can. Go to Line in the filtered view goes to the nearest shown line and says so. The filter is a
+snapshot: lines appended later (follow) are not added; a reload or rotation turns it off.
+
+## Bookmarks
+
+- **Go › Toggle Bookmark** (Ctrl+F2) marks or unmarks the caret's line (a mark in the gutter).
+- **Go › Next Bookmark** (F2) / **Previous Bookmark** (Shift+F2) jump between them, wrapping around.
+- Bookmarks belong to the tab and live in memory only: they are lost when the tab is closed, and cleared
+  when the file is replaced or rotated (the notice says *"… — bookmarks cleared"*).
+
+## Follow (tail) and file changes
+
+**View › Follow** (Ctrl+Shift+F, or the **Follow** button in the status bar) keeps the view at the end of
+the file while it grows, like `tail -f`. When the log is rotated (the file is renamed and a new one
+created with the same name), MLogPad finishes the old file and moves to the new one (*"File rotated —
+now showing the new file"*). While follow is on, new lines bring the view back to the end: turn it off
+to read older lines while the file keeps growing.
+
+MLogPad watches the open file even without follow:
+
+- **"Modified by another program"** appears in the status bar for about 5 seconds whenever another
+  program writes to the file (each change restarts the 5 seconds). New lines are added to the view.
+- A file that was truncated or replaced is reloaded (*"File was truncated or replaced — reloaded"*); the
+  view keeps its position where it can.
+- A deleted or moved file is reported in the status bar (in red).
+
+### Read modes (no locking)
+
+MLogPad never locks a file: while it is open in MLogPad, other programs can always write to it, rename
+it and delete it. There is no lock selector. Two read modes exist:
+
+- **None** (default): MLogPad keeps one read handle open while the tab is open.
+- **Detached** (advanced): no handle is kept between reads. Use it when a program needs the file
+  exclusively (for example a logger that rotates by reopening without sharing). Set it with
+  `"defaultLockMode": "detached"` in the settings file; the status bar then shows `Detached`.
+
+What other programs can and cannot do on each operating system is described in
+[docs/locking.md](locking.md).
+
+## Copy
+
+Select text with the mouse (drag, Shift+click to extend, double-click a word, triple-click a line) or the
+keyboard (Shift with the arrow keys, Home/End, Ctrl+arrows by word); Ctrl+A selects everything. Copy with
+Ctrl+C or Ctrl+Insert.
+
+- Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
+  several code points counts as one).
+- Copying a large selection runs in the background with progress in the status bar; Esc cancels it.
+- **Limit: 64 MB.** Copying more than 64 MB of text (32 million characters) is refused. MLogPad offers
+  to export the selection to a file instead (*"Selection too large to copy — export it to a file
+  instead?"*); if you decline, the notice *"Selection too large to copy (> 64 MB) — use Export"* stays
+  above the text.
+
+## Export
+
+**File › Export…** writes to a new file, chosen in the save dialog (which asks before overwriting):
+
+- the **selection**, if there is one: the selected text as copy takes it, with lines truncated for display
+  written in full;
+- otherwise the **filtered view's lines** (all matching lines of the last find all).
+
+The command is disabled when there is neither. The export is UTF-8 without BOM, one line per line,
+each ended with `\n`. It runs in the background with progress in the status bar; Esc cancels it. It is
+written to a temporary file that replaces the target only when complete, so a cancelled or failed
+export leaves the target untouched. Exporting onto the open file itself is refused. If the file is
+reloaded or rotated during the export, nothing is written and you are told why.
+
+## Settings
+
+Settings are stored in `settings.json` in the per-user configuration folder:
+
+| OS | Folder |
+|---|---|
+| Windows | `%APPDATA%\MLogPad` |
+| Linux | `$XDG_CONFIG_HOME/mlogpad`, or `~/.config/mlogpad` |
+| macOS | `~/Library/Application Support/MLogPad` |
+
+```json
+{
+  "fontFamily": null,
+  "fontSize": 13,
+  "tabWidth": 4,
+  "defaultLockMode": "none",
+  "recentFiles": [
+    "/var/log/app/app.log"
+  ]
+}
+```
+
+| Key | Meaning | Default | Valid values |
+|---|---|---|---|
+| `fontFamily` | Font of the text; `null` = the default list above | `null` | any installed family |
+| `fontSize` | Font size in points | `13` | 6–72 |
+| `tabWidth` | Tab stop every N columns | `4` | 1–16 |
+| `defaultLockMode` | Read mode for opened files (see [Read modes](#read-modes-no-locking)) | `"none"` | `"none"`, `"detached"` |
+| `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
+
+The file is written by MLogPad when you change the font or open a file (recent files). A missing file
+means defaults. An unreadable or invalid file never prevents MLogPad from starting or opening files: the
+invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
+to defaults: …"*). Unknown keys are ignored.
+
+## Keyboard shortcuts
+
+On macOS, Cmd replaces Ctrl in every shortcut below.
+
+| Action | Shortcut |
+|---|---|
+| Open files | Ctrl+O |
+| Close tab | Ctrl+W (or middle click on the tab) |
+| Follow on/off | Ctrl+Shift+F |
+| Go to line | Ctrl+G |
+| Toggle bookmark | Ctrl+F2 |
+| Next / previous bookmark | F2 / Shift+F2 |
+| Find (open the search bar) | Ctrl+F |
+| Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
+| Find all | Ctrl+Shift+A (Alt+Enter) |
+| Close the search bar | Esc (in the bar) |
+| Cancel search, copy, export, go-to wait | Esc (in the text) |
+| Open a find-all result | Enter or double-click (in the panel) |
+| Select all | Ctrl+A |
+| Copy | Ctrl+C, Ctrl+Insert |
+| Move caret | arrows; Ctrl+Left/Right by word; Home/End line start/end |
+| First / last line | Ctrl+Home / Ctrl+End |
+| Extend selection | Shift + any caret movement |
+| Scroll a page | Page Up / Page Down |
+| Scroll sideways | Shift+mouse wheel |
+
+## Known limitations
+
+Features planned for later phases:
+
+- **Phase 5 (format profiles):** go to a time, next/previous error, filter by level, highlighting rules.
+- **Phase 6 (editing):** edit mode, saving, IME composition.
+- **Phase 7:** installers, a macOS `.app` bundle, self-contained executables.
+
+Current limitations:
+
+- C1 control characters (U+0080–U+009F) are not drawn visibly (C0 characters are).
+- The filtered view is a snapshot: in follow mode, newly appended matching lines are not added to it.
+- Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
+  open file through a link is not detected as "the open document itself".
+- Find next / previous shows *"Searching…"* but no percentage (find all shows its progress).
+- The View › Line Numbers choice is not saved; every start shows line numbers.
+- Bookmarks are not saved.
+
+## Manual checks
+
+These parts depend on the desktop and cannot be covered by the automated (headless) tests; check them
+by hand on each platform before a release:
+
+- The native **open** dialog (Ctrl+O, multiple selection) and **save** dialog (File › Export…).
+- The **overwrite prompt** of the save dialog on Linux (it comes from the desktop's file chooser portal).
+- **Drag and drop** from the file manager (files open, folders are ignored).
+- **macOS:** Cmd shortcuts (Cmd+O, Cmd+F, Cmd+C, Cmd+Home/End…) and the menu gesture labels.
+- Real-window rendering of the Unicode corpus (fonts, emoji, right-to-left) and the light/dark theme.

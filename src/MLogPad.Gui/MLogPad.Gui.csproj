@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="MLogPad.Gui.Tests" />
+    <InternalsVisibleTo Include="MLogPad.Benchmarks" />
   </ItemGroup>
 
   <ItemGroup>
