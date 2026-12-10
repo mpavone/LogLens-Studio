@@ -1,9 +1,26 @@
 using System.Text;
 using MLogPad.Cli;
 
-Console.OutputEncoding = new UTF8Encoding(false);
-var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
-var console = new CliConsole(stdout, Console.Error, Console.In, Console.IsOutputRedirected, Console.IsInputRedirected);
+// Our own writer emits UTF-8 bytes; a Windows console window must render them as UTF-8. The code page
+// belongs to the console (shared with the parent shell), so it is restored at exit and left alone
+// when output is redirected. Without a console the setter can throw: then there is nothing to render.
+Encoding? previousOutputEncoding = null;
+if (OperatingSystem.IsWindows() && !Console.IsOutputRedirected)
+{
+    try
+    {
+        previousOutputEncoding = Console.OutputEncoding;
+        Console.OutputEncoding = new UTF8Encoding(false);
+    }
+    catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentException)
+    {
+        previousOutputEncoding = null;
+    }
+}
+
+var stdout = StandardStreams.CreateStdout(Console.IsOutputRedirected);
+var console = new CliConsole(stdout, Console.Error, StandardStreams.CreateStdin(),
+    Console.IsOutputRedirected, Console.IsInputRedirected);
 
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
@@ -16,5 +33,10 @@ try
 finally
 {
     try { stdout.Flush(); stdout.Dispose(); } catch (IOException) { /* broken pipe: stop quietly */ }
+    if (previousOutputEncoding is not null)
+    {
+        try { Console.OutputEncoding = previousOutputEncoding; }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentException) { }
+    }
 }
 return exit;

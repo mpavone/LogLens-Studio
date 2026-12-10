@@ -76,6 +76,7 @@ internal static class SearchCommand
         foreach (var input in inputs)
         {
             ct.ThrowIfCancellationRequested();
+            if (console.LineOut.PipeClosed) break; // nobody reads the output any more
             string? display = prefixed ? (input.IsStdin ? "(standard input)" : input.Display) : null;
             if (input.Error is not null)
             {
@@ -90,8 +91,14 @@ internal static class SearchCommand
             {
                 try
                 {
-                    await using var writer = new LineWriter(console.Out);
-                    matches = await SearchStdinAsync(console.In, matcher, writer, o, display, ct).ConfigureAwait(false);
+                    try
+                    {
+                        matches = await SearchStdinAsync(console.In, matcher, console.LineOut, o, display, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await console.LineOut.FlushAsync().ConfigureAwait(false);
+                    }
                     exit = CliApp.ExitOk;
                 }
                 catch (Exception ex) { exit = CliApp.Report(console, ex, input.Display); }

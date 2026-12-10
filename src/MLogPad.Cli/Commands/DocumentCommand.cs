@@ -17,8 +17,15 @@ internal static class DocumentCommand
             var options = common.ToDocumentOptions(pr, monitorChanges);
             if (pollInterval is { } interval) options = options with { PollInterval = interval };
             using var doc = LogDocument.Open(path, options);
-            await using var writer = new LineWriter(console.Out);
-            await body(doc, writer, ct).ConfigureAwait(false);
+            var writer = console.LineOut;
+            try
+            {
+                await body(doc, writer, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                await writer.FlushAsync().ConfigureAwait(false);
+            }
             return CliApp.ExitOk;
         }
         catch (Exception ex)
