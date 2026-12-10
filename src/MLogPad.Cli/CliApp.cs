@@ -40,46 +40,43 @@ public static class CliApp
 
     private static RootCommand BuildRoot(CliConsole console)
     {
+        var common = new CommonOptions();
         var root = new RootCommand("mlogpad - read-only command-line access to large log files.");
-        root.Subcommands.Add(BuildLines(console));
-        // TODO(Task 4-8): replace the stubs below with the real commands.
+
+        // Bare `mlogpad <file>` = view. Subcommand names win over a file named like a command.
+        var file = new Argument<string?>("file")
+        {
+            Description = "Log file to view (same as `mlogpad view <file>`).",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
+        root.Arguments.Add(file);
+        common.AddTo(root);
+        root.SetAction(async (pr, ct) =>
+        {
+            var path = pr.GetValue(file);
+            if (path is null)
+            {
+                console.Error.WriteLine("mlogpad: missing command or file");
+                await root.Parse(["--help"]).InvokeAsync(new InvocationConfiguration { Output = console.Error, Error = console.Error }, ct);
+                return ExitError;
+            }
+            return await Commands.LinesCommand.RunAsync(console, common, pr, path, [], ct).ConfigureAwait(false);
+        });
+
+        root.Subcommands.Add(Commands.LinesCommand.Build(console, common));
+        root.Subcommands.Add(Commands.LinesCommand.BuildView(console, common));
+        // TODO(Task 5-8): replace the stubs below with the real commands.
         foreach (var name in new[] { "head", "tail", "search", "stats" })
-            root.Subcommands.Add(BuildStub(console, name));
+            root.Subcommands.Add(BuildStub(console, name, common));
         return root;
     }
 
-    // TODO(Task 4): `lines` prints the requested ranges; for now it only opens the file.
-    private static Command BuildLines(CliConsole console)
-    {
-        var file = new Argument<string>("file") { Description = "The log file." };
-        var ranges = new Argument<string[]>("ranges") { Description = "Line numbers or ranges (1-based).", Arity = ArgumentArity.ZeroOrMore };
-        var cmd = new Command("lines", "Print selected lines of a file.");
-        cmd.Arguments.Add(file);
-        cmd.Arguments.Add(ranges);
-        CommonOptions.AddTo(cmd);
-        cmd.SetAction(pr =>
-        {
-            var path = pr.GetValue(file)!;
-            try
-            {
-                var options = CommonOptions.ToDocumentOptions(pr, monitorChanges: false);
-                using var doc = LogDocument.Open(path, options);
-                return ExitOk;
-            }
-            catch (Exception ex)
-            {
-                return Report(console, ex, path);
-            }
-        });
-        return cmd;
-    }
-
     // TODO(Tasks 5-8): stub, to be replaced by the real command.
-    private static Command BuildStub(CliConsole console, string name)
+    private static Command BuildStub(CliConsole console, string name, CommonOptions common)
     {
         var cmd = new Command(name, $"{name} (not implemented yet).");
         cmd.Arguments.Add(new Argument<string[]>("args") { Arity = ArgumentArity.ZeroOrMore });
-        CommonOptions.AddTo(cmd);
+        common.AddTo(cmd);
         cmd.SetAction(_ =>
         {
             console.Error.WriteLine($"mlogpad: {name}: not implemented yet");

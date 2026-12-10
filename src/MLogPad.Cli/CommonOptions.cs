@@ -10,10 +10,11 @@ namespace MLogPad.Cli;
 internal sealed class UnsupportedEncodingException(string name)
     : Exception($"Unsupported encoding '{name}'");
 
-internal static class CommonOptions
+/// <summary>The global file-reading options. One instance per command tree (options keep parent lists).</summary>
+internal sealed class CommonOptions
 {
-    public static readonly Option<string> Lock = CreateLock();
-    public static readonly Option<string?> Encoding = new("--encoding")
+    public readonly Option<string> Lock = CreateLock();
+    public readonly Option<string?> Encoding = new("--encoding")
     {
         Description = "Force the text encoding (Encoding.GetEncoding name or code page); UTF-32, UTF-7 and non-ASCII-compatible encodings are rejected.",
     };
@@ -30,14 +31,14 @@ internal static class CommonOptions
     }
 
     /// <summary>Adds the global file-reading options to a command.</summary>
-    public static void AddTo(Command command)
+    public void AddTo(Command command)
     {
         command.Options.Add(Lock);
         command.Options.Add(Encoding);
     }
 
     /// <exception cref="UnsupportedEncodingException">--encoding is not usable.</exception>
-    public static LogDocumentOptions ToDocumentOptions(ParseResult r, bool monitorChanges)
+    public LogDocumentOptions ToDocumentOptions(ParseResult r, bool monitorChanges)
     {
         var lockMode = r.GetValue(Lock)!.ToLowerInvariant() switch
         {
