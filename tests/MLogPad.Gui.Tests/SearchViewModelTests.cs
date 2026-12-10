@@ -252,6 +252,27 @@ public sealed class SearchViewModelTests
     });
 
     [Fact]
+    public void CancelledSearch_SwallowsAnyWorkerException() => HeadlessApp.RunAsync(async () =>
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(100, gate);
+        await using var f = new Fixture(doc, new FakeRowSource(100));
+        f.Search.Pattern = "line 7";
+        f.Anchor = f.Caret = new TextPosition(7, 0);
+
+        var search = f.Search.FindNextAsync();
+        f.Search.Cancel();   // e.g. the tab is closed or reloaded mid-search
+        doc.FailWith = () => new FormatException("unexpected failure of a cancelled search");
+        gate.Set();
+        await search;        // does not throw: nothing of a cancelled search reaches the app
+
+        Assert.Equal(0, f.Selections);
+        Assert.Null(f.Search.Error);
+        Assert.Null(f.Search.Message);
+        Assert.False(f.Search.IsSearching);
+    });
+
+    [Fact]
     public void SlowSearch_ShowsSearchingInTheStatusBar() => HeadlessApp.RunAsync(async () =>
     {
         using var gate = new ManualResetEventSlim(false);

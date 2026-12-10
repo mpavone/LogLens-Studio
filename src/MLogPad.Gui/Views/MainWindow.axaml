@@ -10,6 +10,7 @@
     <KeyBinding Gesture="Ctrl+F" Command="{Binding SelectedTab.Search.OpenCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="F3" Command="{Binding SelectedTab.Search.FindNextCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Shift+F3" Command="{Binding SelectedTab.Search.FindPreviousCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedTab.RunFindAllCommand, FallbackValue={x:Null}}" />
   </Window.KeyBindings>
   <DockPanel>
     <Border DockPanel.Dock="Bottom" Padding="8,2">

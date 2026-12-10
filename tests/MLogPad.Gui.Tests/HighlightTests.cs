@@ -28,6 +28,24 @@ public sealed class HighlightTests
     public void Spans_AreCapped() =>
         Assert.Equal(HighlightSpans.MaxSpansPerLine, HighlightSpans.For(new string('e', 3 * HighlightSpans.MaxSpansPerLine), Matcher("e")).Count);
 
+    [Fact]
+    public void Spans_AfterARegexTimeout_TheMatcherIsNoLongerUsed()
+    {
+        var matcher = TextMatcher.Create(new SearchQuery(@"^(a+)+$", SearchMode.Regex) { RegexTimeout = TimeSpan.FromMilliseconds(20) });
+        Assert.Equal([(0, 2)], HighlightSpans.For("aa", matcher));
+        string pathological = new string('a', 64) + "b";
+
+        Assert.Empty(HighlightSpans.For(pathological, matcher));   // times out
+        // Disabled from now on: even a line it would match cheaply gets no spans (no frame stalls again).
+        Assert.Empty(HighlightSpans.For("aa", matcher));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Empty(HighlightSpans.For(pathological, matcher));
+        Assert.True(sw.ElapsedMilliseconds < 15, $"took {sw.ElapsedMilliseconds} ms");
+        // Another matcher of the same query is not affected.
+        var fresh = TextMatcher.Create(new SearchQuery(@"^(a+)+$", SearchMode.Regex) { RegexTimeout = TimeSpan.FromMilliseconds(20) });
+        Assert.Equal([(0, 2)], HighlightSpans.For("aa", fresh));
+    }
+
     private static async Task RenderUntilAsync(Window window, Func<bool> condition, string what)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);

@@ -14,6 +14,9 @@ internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? rea
     public const string DisposedMessage = "FakeTextDocument-disposed-marker";
     public volatile bool Disposed;
 
+    /// <summary>When set, reads (after the gate) throw the exception it returns.</summary>
+    public volatile Func<Exception>? FailWith;
+
     private long _reads;
 
     public long Reads => Interlocked.Read(ref _reads);
@@ -37,6 +40,7 @@ internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? rea
         Interlocked.Increment(ref _reads);
         readGate?.Wait(TimeSpan.FromSeconds(30));
         if (Disposed) throw new ObjectDisposedException(DisposedMessage);
+        if (FailWith is { } fail) throw fail();
         if (line < 0 || line >= lineCount) { text = default; return false; }
         string s = lineChars > 0 ? new string('x', lineChars) : TextOf(line);
         long start = line * 16;

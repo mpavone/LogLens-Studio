@@ -46,6 +46,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     private int _disposed;
     private long _rowsVersion;           // Rows.Version the saved view state belongs to
     private long? _restoreRow;           // top row to restore after a reload, while the new index grows
+    private int _visibleRows;            // page height reported by the view (0 = unknown)
     private bool _statusQueued;
     private long _lastStatusTimestamp;
     private long _lastRowCount;
@@ -64,6 +65,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         Rows = _documentRows;
         Notification = looksBinary ? BinaryWarning : null;
         Search = new SearchViewModel(doc, () => Rows, () => (SelectionAnchor, SelectionCaret), SelectMatch, Status);
+        FindAll = new FindAllViewModel(doc, () => Rows, SelectCentered);
+        Search.PropertyChanged += OnSearchPropertyChanged;
+        FindAll.PropertyChanged += OnFindAllPropertyChanged;
         doc.Changed += OnDocumentChanged;
         UpdateStatus();   // after subscribing: what happened before is read here, what happens after arrives as events
         _lastRowCount = Rows.RowCount;
@@ -117,7 +121,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The user scrolled the view (wheel, keys, scroll bar): stop restoring the pre-reload top row.</summary>
     public void OnUserScrolled() => _restoreRow = null;
 
-    /// <summary>The rows shown (all lines; a filtered view replaces them, Task 10).</summary>
+    /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
     [ObservableProperty]
     private IRowSource _rows = null!;
 
@@ -172,12 +176,14 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Raised (UI thread) when the view should show this row at the top (position kept across a reload).</summary>
     public event EventHandler<long>? ScrollToRowRequested;
 
-    /// <summary>The view's scroll position (cheap; called from the view's viewport handler, possibly during layout).
-    /// Ignored while a reload is being restored or when the view still shows rows of an older version.</summary>
-    public void ReportViewport(long topRow, double horizontalOffset)
+    /// <summary>The view's scroll position and page height in rows (cheap; called from the view's viewport handler,
+    /// possibly during layout). Ignored while a reload is being restored or when the view still shows rows of an older
+    /// version.</summary>
+    public void ReportViewport(long topRow, double horizontalOffset, int visibleRows = 0)
     {
         if (_restoreRow is not null || Rows.Version != _rowsVersion) return;
         TopRow = topRow;
+        _visibleRows = visibleRows;
         HorizontalOffset = horizontalOffset;
     }
 
@@ -189,10 +195,20 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = caret;
     }
 
+    /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
+    /// (<see cref="ScrollAlign.MinimalReveal"/>, a search match) or <see cref="ScrollAlign.Center"/> (a find-all result,
+    /// a filter toggle).</summary>
+    public ScrollAlign SelectionRevealAlign { get; private set; } = ScrollAlign.MinimalReveal;
+
     /// <summary>A search selected a match: kept here (a tab not shown restores it when its view is created) and
     /// handed to the view.</summary>
-    private void SelectMatch(TextPosition anchor, TextPosition caret)
+    private void SelectMatch(TextPosition anchor, TextPosition caret) => Select(anchor, caret, ScrollAlign.MinimalReveal);
+
+    private void SelectCentered(TextPosition anchor, TextPosition caret) => Select(anchor, caret, ScrollAlign.Center);
+
+    private void Select(TextPosition anchor, TextPosition caret, ScrollAlign align)
     {
+        SelectionRevealAlign = align;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
         SelectionRequested?.Invoke(this, EventArgs.Empty);
@@ -208,6 +224,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Search.Cancel();
+        FindAll.Cancel();
         Document.Changed -= OnDocumentChanged;
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
@@ -251,6 +268,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 break;
             case DocumentChangeKind.Reloaded:
                 ShowModified();
+                DropFindAllResults();
                 _rowsVersion = Rows.Version;
                 // Follow keeps the view at the end: there is no position to restore.
                 _restoreRow = Follow ? null : TopRow;
@@ -260,6 +278,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
+                DropFindAllResults();
                 _rowsVersion = Rows.Version;
                 _restoreRow = null;
                 ResetViewState(Follow ? long.MaxValue : 0);

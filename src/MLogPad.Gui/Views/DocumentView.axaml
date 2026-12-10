@@ -15,6 +15,7 @@
       </DockPanel>
     </Border>
     <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
+    <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
     <tv:LogTextView x:Name="TextView" />
   </DockPanel>
 </UserControl>

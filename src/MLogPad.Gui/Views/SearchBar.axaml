@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MLogPad.Gui.ViewModels"
+             xmlns:views="using:MLogPad.Gui.Views"
              x:Class="MLogPad.Gui.Views.SearchBar"
              x:DataType="vm:SearchViewModel"
              IsVisible="{Binding IsOpen}">
@@ -13,6 +14,8 @@
         <Button Content="↑" Padding="6,0" Command="{Binding FindPreviousCommand}"
                 ToolTip.Tip="Previous match (Shift+Enter, Shift+F3)" />
         <Button Content="↓" Padding="6,0" Command="{Binding FindNextCommand}" ToolTip.Tip="Next match (Enter, F3)" />
+        <Button Content="Find all" Padding="6,0" ToolTip.Tip="List every matching line (Alt+Enter)"
+                Command="{Binding $parent[views:DocumentView].((vm:DocumentViewModel)DataContext).RunFindAllCommand, FallbackValue={x:Null}}" />
         <Button Content="✕" Padding="6,0" Command="{Binding CloseCommand}" ToolTip.Tip="Close (Esc)" />
       </StackPanel>
       <TextBlock DockPanel.Dock="Right" Margin="8,0" VerticalAlignment="Center" Foreground="OrangeRed"

@@ -158,7 +158,7 @@ public partial class SearchViewModel : ObservableObject
             Open();   // F3 with nothing to find: ask for a pattern
             return;
         }
-        var query = new SearchQuery(Pattern, Regex ? SearchMode.Regex : SearchMode.Literal, MatchCase, WholeWord);
+        var query = CurrentQuery()!;
         var rows = _rows();
         long version = rows.Version;
         var (fromLine, fromChar) = StartPosition(rows, version, backward);
@@ -184,9 +184,12 @@ public partial class SearchViewModel : ObservableObject
         catch (OperationCanceledException)
         {
         }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // Cancelled (tab closed or reloaded, newer search): whatever the abandoned work threw is of no interest.
+        }
         catch (InvalidSearchPatternException ex)
         {
-            if (ct.IsCancellationRequested) return;
             Error = ex.Message;
             Highlighter = null;
         }
@@ -194,7 +197,7 @@ public partial class SearchViewModel : ObservableObject
                                        or InvalidOperationException or ArgumentOutOfRangeException)
         {
             // The file went away or changed under the search (a reload can shorten it).
-            if (!ct.IsCancellationRequested) Message = "Search failed: " + ex.Message;
+            Message = "Search failed: " + ex.Message;
         }
         finally
         {
@@ -207,6 +210,11 @@ public partial class SearchViewModel : ObservableObject
             cts.Dispose();
         }
     }
+
+    /// <summary>The query of the bar (pattern and options); null when the pattern is empty.</summary>
+    internal SearchQuery? CurrentQuery() => string.IsNullOrEmpty(Pattern)
+        ? null
+        : new SearchQuery(Pattern, Regex ? SearchMode.Regex : SearchMode.Literal, MatchCase, WholeWord);
 
     /// <summary>Document position to search from: after (before, <paramref name="backward"/>) the remembered match when
     /// the selection is still the one it produced, else the selection's end (start).</summary>

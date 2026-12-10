@@ -142,12 +142,12 @@ public partial class DocumentView : UserControl
                     _horizontalPosted = true;
                     Dispatcher.UIThread.Post(ApplyPendingHorizontal);
                 }
-                vm.ReportViewport(viewport.TopRow, h);
+                vm.ReportViewport(viewport.TopRow, h, viewport.VisibleRows);
                 return;
             }
             _pendingHorizontal = null;   // scrolled away or gave up
         }
-        vm.ReportViewport(viewport.TopRow, viewport.HorizontalOffset);
+        vm.ReportViewport(viewport.TopRow, viewport.HorizontalOffset, viewport.VisibleRows);
     }
 
     private void ApplyPendingHorizontal()
@@ -184,8 +184,11 @@ public partial class DocumentView : UserControl
 
     private void OnSelectionRequested(object? sender, EventArgs e)
     {
-        if (sender is DocumentViewModel vm && ReferenceEquals(vm, _vm))
-            TextView.Select(vm.SelectionAnchor, vm.SelectionCaret, reveal: true);
+        if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
+        // Centered (a find-all result, a filter toggle): the row goes to the middle first, so the reveal below only
+        // scrolls horizontally.
+        if (vm.SelectionRevealAlign == ScrollAlign.Center) TextView.ScrollToRow(vm.SelectionCaret.Row, ScrollAlign.Center);
+        TextView.Select(vm.SelectionAnchor, vm.SelectionCaret, reveal: true);
     }
 
     private void OnSearchPropertyChanged(object? sender, PropertyChangedEventArgs e)
