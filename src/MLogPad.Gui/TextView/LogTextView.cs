@@ -200,6 +200,7 @@ public sealed partial class LogTextView : Control
         base.OnDetachedFromVisualTree(e);
         _attached = false;
         _blinkTimer?.Stop();
+        CancelCopy();
         Unsubscribe();
     }
 
@@ -415,6 +416,7 @@ public sealed partial class LogTextView : Control
         }
         long count = rows.RowCount;
         Viewport.SetRowCount(count);
+        ClampSelection(count);
         if (count > 0) RaiseMaxLineNumber(rows.DocumentLine(count - 1) + 1);
         return renumbered;
     }

@@ -33,6 +33,7 @@ public sealed partial class LogTextView
     private double? _desiredX;                 // Up/Down keep this x (layout coordinates)
     private (TextPosition Position, double X)? _visualCaret;  // caret x chosen by visual movement on a bidi line
     private IBrush? _selectionBrush;
+    private CancellationTokenSource? _copyCts;      // the copy text being built, if any
 
     /// <summary>Caret and selection (UI thread). Reset when the rows are replaced or renumbered.</summary>
     public SelectionModel Selection { get; } = new();
@@ -40,6 +41,10 @@ public sealed partial class LogTextView
     /// <summary>Raised on the UI thread when a copy was refused because the text exceeds the clipboard limit
     /// (<see cref="SelectionText.MaxClipboardChars"/> chars = 64 MB of UTF-16).</summary>
     public event EventHandler? CopyTooLarge;
+
+    /// <summary>Raised on the UI thread while a long copy text is built: the fraction of the selected rows done (0..1),
+    /// at most every 250 ms.</summary>
+    public event EventHandler<double>? CopyProgress;
 
     /// <summary>The caret rectangle in control coordinates when its row is drawn (shaped), else null.</summary>
     internal Rect? CaretBounds
@@ -57,18 +62,51 @@ public sealed partial class LogTextView
     }
 
     /// <summary>Text of the selection, built on the thread pool from full lines (see <see cref="SelectionText"/>).
-    /// "" when the selection is empty; null when a line could not be read, the rows changed meanwhile, or the text
-    /// exceeds the clipboard limit (then <see cref="CopyTooLarge"/> is raised).</summary>
+    /// "" when the selection is empty; null when a line could not be read, the rows changed meanwhile, the text
+    /// exceeds the clipboard limit (then <see cref="CopyTooLarge"/> is raised) or the build was cancelled — by
+    /// <paramref name="ct"/>, a newer copy, a selection change, Escape, new rows or detaching the view.</summary>
     public async Task<string?> GetSelectedTextAsync(CancellationToken ct)
     {
+        CancelCopy();
         if (Document is not { } doc || Rows is not { } rows) return null;
         var (start, end) = Selection.Ordered;
         if (start == end) return string.Empty;
         long version = rows.Version;
-        var result = await Task.Run(
-            () => SelectionText.Build(doc, rows, version, start, end, SelectionText.MaxClipboardChars, ct), ct);
-        if (result.TooLarge) CopyTooLarge?.Invoke(this, EventArgs.Empty);
-        return result.Text;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _copyCts = cts;
+        var token = cts.Token;
+        var progress = new Progress<double>(p =>
+        {
+            if (_copyCts == cts) CopyProgress?.Invoke(this, p);
+        });
+        try
+        {
+            var result = await Task.Run(
+                () => SelectionText.Build(doc, rows, version, start, end, SelectionText.MaxClipboardChars, progress, token),
+                token);
+            if (result.TooLarge) CopyTooLarge?.Invoke(this, EventArgs.Empty);
+            return result.Text;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (_copyCts == cts) _copyCts = null;
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>True while a copy text is being built.</summary>
+    internal bool IsCopying => _copyCts is not null;
+
+    /// <summary>Cancels the copy text being built, if any (its <see cref="GetSelectedTextAsync"/> returns null).</summary>
+    public void CancelCopy()
+    {
+        var cts = _copyCts;
+        _copyCts = null;
+        cts?.Cancel();
     }
 
     /// <summary>Copies the selection to the clipboard (nothing for an empty selection or a refused copy).</summary>
@@ -171,6 +209,11 @@ public sealed partial class LogTextView
         {
             Selection.SelectAll(Viewport.RowCount);
             _desiredX = null;
+            return true;
+        }
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && IsCopying)
+        {
+            CancelCopy();
             return true;
         }
         if ((hotkeys?.Copy.Any(g => g.Matches(e)) ?? (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control))
@@ -410,6 +453,7 @@ public sealed partial class LogTextView
 
     private void OnSelectionChanged(object? sender, EventArgs e)
     {
+        CancelCopy();
         RestartBlink();
         InvalidateVisual();
     }
@@ -435,10 +479,30 @@ public sealed partial class LogTextView
     /// <summary>Rows replaced or renumbered: positions of the old rows mean nothing now.</summary>
     private void ResetSelection()
     {
+        CancelCopy();
         _dragging = false;
         _desiredX = null;
         _visualCaret = null;
         Selection.MoveTo(new TextPosition(0, 0), extend: false);
+    }
+
+    /// <summary>Keeps caret and anchor within rows [0, <paramref name="rowCount"/>) when the rows shrank without being
+    /// renumbered (a row source may do so; the document row source renumbers on reload and rotation): a position
+    /// beyond the last row moves to that row's end.</summary>
+    private void ClampSelection(long rowCount)
+    {
+        var (anchor, caret) = (Selection.Anchor, Selection.Caret);
+        if (anchor.Row < rowCount && caret.Row < rowCount) return;
+        if (rowCount <= 0)
+        {
+            ResetSelection();
+            return;
+        }
+        static TextPosition Clamp(TextPosition p, long count) =>
+            p.Row < count ? p : new TextPosition(count - 1, TextPosition.LineEnd);
+        _visualCaret = null;
+        _desiredX = null;
+        Selection.Select(Clamp(anchor, rowCount), Clamp(caret, rowCount));
     }
 
     /// <summary>True when <paramref name="text"/> has a strong right-to-left char (Hebrew, Arabic, Syriac, Thaana,

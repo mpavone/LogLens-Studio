@@ -25,7 +25,8 @@ public sealed class SelectionModel
     public void MoveTo(TextPosition p, bool extend) => Set(extend ? Anchor : p, p);
 
     /// <summary>Selects rows [0, <paramref name="rowCount"/>) whole: from the first row's start to the last row's
-    /// <see cref="TextPosition.LineEnd"/>, caret at the end. No rows: an empty selection at the start.</summary>
+    /// <see cref="TextPosition.LineEnd"/>, caret at the end. No rows: an empty selection at the start. The row count
+    /// is taken now: rows appended later (indexing, follow) are not selected until select-all is repeated.</summary>
     public void SelectAll(long rowCount)
     {
         var start = new TextPosition(0, 0);

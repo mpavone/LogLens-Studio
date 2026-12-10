@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using MLogPad.Core.Documents;
 
@@ -12,7 +13,12 @@ namespace MLogPad.Gui.TextView;
 /// selection of a truncated line covers its displayed part only — except that an end at or beyond the end of the
 /// displayed part (or <see cref="TextPosition.LineEnd"/>) stands for the end of the full line. The result is null
 /// when a line cannot be read or the rows/document generation changed meanwhile; <see cref="Result.TooLarge"/> when
-/// it would exceed the char limit (checked before reading a long line: a line of N bytes has at least N/4 chars).
+/// it would exceed the char limit. Bytes give a cheap lower bound — N bytes of UTF-8 or UTF-16 (line terminators and
+/// replaced invalid bytes included) decode to at least N/4 chars — checked before reading: once for the whole
+/// selection when its rows show contiguous document lines (rows map to lines in increasing order, so the line span
+/// equals the row span only without gaps; a filtered view with gaps skips this check), and before re-reading each
+/// truncated line in full. Cancellation (<paramref name="ct"/>) throws <see cref="OperationCanceledException"/>;
+/// progress (rows done / rows selected, 0..1) is reported at most once per <c>progressInterval</c> (default 250 ms).
 /// </summary>
 internal static class SelectionText
 {
@@ -22,17 +28,27 @@ internal static class SelectionText
     public readonly record struct Result(string? Text, bool TooLarge);
 
     public static Result Build(ITextDocument doc, IRowSource rows, long version, TextPosition start, TextPosition end,
-        long maxChars, CancellationToken ct)
+        long maxChars, IProgress<double>? progress, CancellationToken ct, TimeSpan? progressInterval = null)
     {
         if (start > end) (start, end) = (end, start);
         if (start == end) return new Result(string.Empty, false);
         Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
         long gen = generation();
+        if (SpanTooLarge(doc, rows, start.Row, end.Row, maxChars)) return new Result(null, true);
+        var interval = progressInterval ?? TimeSpan.FromMilliseconds(250);
+        var clock = Stopwatch.StartNew();
+        var nextReport = interval;
+        double total = end.Row - start.Row + 1;
         var sb = new StringBuilder();
         for (long row = start.Row; row <= end.Row; row++)
         {
             ct.ThrowIfCancellationRequested();
             if (rows.Version != version || row >= rows.RowCount) return default;
+            if (progress is not null && ((row - start.Row) & 255) == 0 && row > start.Row && clock.Elapsed >= nextReport)
+            {
+                progress.Report((row - start.Row) / total);
+                nextReport = clock.Elapsed + interval;
+            }
             long docLine = rows.DocumentLine(row);
             if (docLine < 0 || !doc.TryGetLine(docLine, out var shown, VisibleLineCache.MaxDisplayBytes)) return default;
 
@@ -62,5 +78,17 @@ internal static class SelectionText
         }
         if (rows.Version != version || generation() != gen) return default;
         return new Result(sb.ToString(), false);
+    }
+
+    /// <summary>True when rows [<paramref name="first"/>, <paramref name="last"/>] show contiguous document lines and
+    /// the full lines strictly between the two ends alone have more than 4 × <paramref name="maxChars"/> bytes (two
+    /// line reads of 0 bytes: only their offsets are needed).</summary>
+    private static bool SpanTooLarge(ITextDocument doc, IRowSource rows, long first, long last, long maxChars)
+    {
+        if (last - first < 2) return false;
+        long a = rows.DocumentLine(first + 1), b = rows.DocumentLine(last);
+        if (a < 0 || b - a != last - first - 1) return false;   // gaps (filtered rows): no sound bound
+        if (!doc.TryGetLine(a, out var from, 0) || !doc.TryGetLine(b, out var to, 0)) return false;
+        return (to.StartOffset - from.StartOffset) / 4 > maxChars;
     }
 }

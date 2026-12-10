@@ -239,4 +239,56 @@ public sealed class CaretInputTests
         Assert.Contains(indexes.Zip(indexes.Skip(1)), p => p.Second < p.First);
         Assert.True(indexes.Distinct().Count() >= text.Length - 1, string.Join(",", indexes));
     });
+
+    [Fact]
+    public void SelectionChange_CancelsInFlightCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(1_000, gate);
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(1_000) };
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        try
+        {
+            view.Selection.SelectAll(1_000);
+            long before = doc.Reads;
+            var copy = view.GetSelectedTextAsync(CancellationToken.None);
+            await Poll.UntilAsync(() => doc.Reads > before, "the copy to start reading");
+            view.Selection.MoveTo(new TextPosition(0, 1), extend: false);
+            gate.Set();
+            Assert.Null(await copy);
+        }
+        finally
+        {
+            gate.Set();
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Escape_CancelsInFlightCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var doc = new FakeTextDocument(1_000, gate);
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(1_000) };
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        view.Focus();
+        try
+        {
+            view.Selection.SelectAll(1_000);
+            long before = doc.Reads;
+            var copy = view.GetSelectedTextAsync(CancellationToken.None);
+            await Poll.UntilAsync(() => doc.Reads > before, "the copy to start reading");
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            gate.Set();
+            Assert.Null(await copy);
+            Assert.False(view.Selection.IsEmpty);   // Escape cancels the copy, it keeps the selection
+        }
+        finally
+        {
+            gate.Set();
+            window.Close();
+        }
+    });
 }
