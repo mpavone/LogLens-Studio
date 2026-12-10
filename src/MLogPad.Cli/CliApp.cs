@@ -71,8 +71,9 @@ public static class CliApp
         root.Subcommands.Add(Commands.LinesCommand.BuildView(console, common));
         root.Subcommands.Add(Commands.HeadTailCommand.Build(console, common, tail: false));
         root.Subcommands.Add(Commands.HeadTailCommand.Build(console, common, tail: true));
-        // TODO(Task 6-8): replace the stubs below with the real commands.
-        foreach (var name in new[] { "search", "stats" })
+        root.Subcommands.Add(Commands.SearchCommand.Build(console, common));
+        // TODO(Task 8-9): replace the stubs below with the real commands.
+        foreach (var name in new[] { "stats" })
             root.Subcommands.Add(BuildStub(console, name, common));
         return root;
     }
