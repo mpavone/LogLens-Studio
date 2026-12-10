@@ -34,14 +34,24 @@ public static class CliApp
             return ExitError;
         }
 
+        int exit;
         try
         {
-            return await parse.InvokeAsync(config, ct).ConfigureAwait(false);
+            exit = await parse.InvokeAsync(config, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            return Report(console, ex, null);
+            exit = Report(console, ex, null);
         }
+        return ReportWriteError(console) ?? exit;
+    }
+
+    /// <summary>Output that could not be written (other than to a closed pipe) is an error: exit 2.</summary>
+    internal static int? ReportWriteError(CliConsole console)
+    {
+        if (console.LineOut.WriteError is not { } e) return null;
+        console.Error.WriteLine($"mlogpad: write error: {e.Message}");
+        return ExitError;
     }
 
     /// <summary>

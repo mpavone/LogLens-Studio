@@ -175,4 +175,33 @@ public class CliAppTests
         }
         finally { Directory.Delete(dir); }
     }
+
+    [Fact]
+    public void WriteError_NotBrokenPipe_Exit2_WithMessage()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "a\nb\n");
+            var r = CliRunner.RunWithOut(new ClosedPipeWriter(IoErrors.DiskFull), null, "lines", path);
+            Assert.Equal(2, r.Exit);
+            Assert.Equal("mlogpad: write error: No space left on device" + Environment.NewLine, r.Err);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void WriteError_Search_StopsFurtherFiles_Exit2()
+    {
+        var a = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(a, "error\n");
+            var missing = a + ".missing";
+            var r = CliRunner.RunWithOut(new ClosedPipeWriter(IoErrors.DiskFull), null, "search", "error", a, missing);
+            Assert.Equal(2, r.Exit);
+            Assert.Equal("mlogpad: write error: No space left on device" + Environment.NewLine, r.Err);
+        }
+        finally { File.Delete(a); }
+    }
 }

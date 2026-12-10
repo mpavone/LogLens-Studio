@@ -28,6 +28,7 @@ ConsoleCancelEventHandler onCancel = (_, e) => e.Cancel = interrupt.OnInterrupt(
 Console.CancelKeyPress += onCancel;
 
 int exit;
+bool writeFailed = false;
 try
 {
     exit = await CliApp.RunAsync(args, console, cts.Token);
@@ -35,11 +36,19 @@ try
 finally
 {
     Console.CancelKeyPress -= onCancel; // before cts is disposed
-    try { stdout.Flush(); stdout.Dispose(); } catch (IOException) { /* broken pipe: stop quietly */ }
+    try { stdout.Flush(); stdout.Dispose(); }
+    catch (IOException e) when (MLogPad.Cli.Output.LineWriter.IsBrokenPipe(e)) { /* reader gone: stop quietly */ }
+    catch (IOException e) when (console.LineOut.WriteError is null)
+    {
+        // Output written outside the line writer (help, usage) could not be written either.
+        Console.Error.WriteLine($"mlogpad: write error: {e.Message}");
+        writeFailed = true;
+    }
+    catch (IOException) { /* already reported */ }
     if (previousOutputEncoding is not null)
     {
         try { Console.OutputEncoding = previousOutputEncoding; }
         catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentException) { }
     }
 }
-return exit;
+return writeFailed ? CliApp.ExitError : exit;

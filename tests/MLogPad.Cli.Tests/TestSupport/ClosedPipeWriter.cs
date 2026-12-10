@@ -2,8 +2,9 @@ using System.Text;
 
 namespace MLogPad.Cli.Tests.TestSupport;
 
-/// <summary>Standard output whose reader went away: every write and flush fails like EPIPE.</summary>
-internal sealed class ClosedPipeWriter : TextWriter
+/// <summary>Standard output that fails every write and flush with <paramref name="error"/>
+/// (default: a broken pipe, i.e. the reader went away).</summary>
+internal sealed class ClosedPipeWriter(Func<IOException>? error = null) : TextWriter
 {
     public int Writes { get; private set; }
 
@@ -18,6 +19,6 @@ internal sealed class ClosedPipeWriter : TextWriter
     private void Fail()
     {
         Writes++;
-        throw new IOException("Broken pipe");
+        throw (error ?? IoErrors.BrokenPipe)();
     }
 }

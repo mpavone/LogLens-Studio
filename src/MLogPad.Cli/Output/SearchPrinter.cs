@@ -61,7 +61,7 @@ internal sealed class SearchPrinter(LineWriter writer, LineSource source, bool l
 
     private bool Print(long line, char separator)
     {
-        if (writer.PipeClosed || !source(line, out var text)) return false;
+        if (writer.IsStopped || !source(line, out var text)) return false;
         if (display is not null)
         {
             writer.Write(display);

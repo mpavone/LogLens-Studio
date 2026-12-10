@@ -34,7 +34,7 @@ internal static class StatsCommand
         foreach (var input in inputs)
         {
             ct.ThrowIfCancellationRequested();
-            if (console.LineOut.PipeClosed) break; // nobody reads the output any more
+            if (console.LineOut.IsStopped) break; // nobody reads the output any more
             if (input.Error is not null || input.IsStdin)
             {
                 console.Error.WriteLine($"mlogpad: {input.Display}: {input.Error ?? "standard input is not supported by stats"}");

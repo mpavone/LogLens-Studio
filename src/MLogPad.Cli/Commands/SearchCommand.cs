@@ -76,7 +76,7 @@ internal static class SearchCommand
         foreach (var input in inputs)
         {
             ct.ThrowIfCancellationRequested();
-            if (console.LineOut.PipeClosed) break; // nobody reads the output any more
+            if (console.LineOut.IsStopped) break; // nobody reads the output any more
             string? display = prefixed ? (input.IsStdin ? "(standard input)" : input.Display) : null;
             if (input.Error is not null)
             {
@@ -141,7 +141,7 @@ internal static class SearchCommand
                     lastLine = hit.Line;
                     matches++;
                     if (!o.Count) printer.Match(hit.Line);
-                    if (matches >= o.Max || writer.PipeClosed) { stop.Cancel(); break; }
+                    if (matches >= o.Max || writer.IsStopped) { stop.Cancel(); break; }
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && stop.IsCancellationRequested)
@@ -191,7 +191,7 @@ internal static class SearchCommand
                 if (matches >= o.Max && (o.Count || trailing == 0)) break;
             }
             else if (!o.Count) printer.NonMatch(current);
-            if (writer.PipeClosed) break;
+            if (writer.IsStopped) break;
         }
 
         // Ctrl+C also ends the writer of a pipe: the end of input then is not a result.

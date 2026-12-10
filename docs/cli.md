@@ -382,7 +382,7 @@ Line endings are `LF`, `CRLF`, `none` (no line break at all) or `mixed (N LF, M 
 |---|---|
 | 0 | Success; for `search`, at least one line matched. |
 | 1 | `search` only: no line matched. |
-| 2 | Error (file not found, a directory, permission denied, locked, invalid option, range or pattern, unsupported encoding). If any file failed, the exit code is 2 even if other files matched. |
+| 2 | Error (file not found, a directory, permission denied, locked, invalid option, range or pattern, unsupported encoding, output that cannot be written such as a full disk: `mlogpad: write error: No space left on device`). If any file failed, the exit code is 2 even if other files matched. |
 | 130 | Cancelled with Ctrl+C (also while waiting for standard input). Exception: `tail -f`, whose normal end is Ctrl+C, exits with 0. A second Ctrl+C ends the process at once. |
 
 ```

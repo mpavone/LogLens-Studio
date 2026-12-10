@@ -92,7 +92,7 @@ internal static class HeadTailCommand
         for (long printed = 0; printed < n && offset >= 0 && offset < doc.ByteLength; printed++)
         {
             ct.ThrowIfCancellationRequested();
-            if (writer.PipeClosed) return;
+            if (writer.IsStopped) return;
             var line = doc.ReadLineAt(offset, int.MaxValue);
             writer.WriteLine(line.Text);
             long next = line.NextLineStart;
@@ -113,7 +113,7 @@ internal static class HeadTailCommand
         for (long i = Math.Max(0, count - n); i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            if (writer.PipeClosed) return;
+            if (writer.IsStopped) return;
             if (!doc.TryGetLine(i, out var line, int.MaxValue)) break;
             writer.WriteLine(line.Text);
         }

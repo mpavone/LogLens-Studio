@@ -48,7 +48,7 @@ internal static class FollowRunner
             doc.Follow = true;
             await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
             var cursor = StartCursor(doc, lastLines, pollInterval * StalePartialIntervals);
-            while (!writer.PipeClosed)
+            while (!writer.IsStopped)
             {
                 await HandleSignalsAsync(signals.Reader, doc, writer, error, path, cursor, ct).ConfigureAwait(false);
                 PrintAvailable(doc, writer, cursor, final: false, ct);
@@ -119,7 +119,7 @@ internal static class FollowRunner
     /// printed when <paramref name="final"/> or stale.</summary>
     private static void PrintAvailable(LogDocument doc, LineWriter writer, Cursor cursor, bool final, CancellationToken ct)
     {
-        while (!writer.PipeClosed)
+        while (!writer.IsStopped)
         {
             ct.ThrowIfCancellationRequested();
             long generation = doc.Generation;

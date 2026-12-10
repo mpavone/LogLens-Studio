@@ -93,9 +93,9 @@ internal static class LinesCommand
                 LineStreamer.ReadLines(doc, range.Start - 1, last - range.Start + 1, (_, text) =>
                 {
                     writer.WriteLine(text);
-                    return !writer.PipeClosed;
+                    return !writer.IsStopped;
                 }, token);
-                if (writer.PipeClosed) return;
+                if (writer.IsStopped) return;
             }
         }, ct);
     }
