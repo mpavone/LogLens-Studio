@@ -291,4 +291,75 @@ public sealed class CaretInputTests
             window.Close();
         }
     });
+
+    /// <summary>Blocks the UI thread until <paramref name="reads"/> reports at least <paramref name="count"/>, then a
+    /// little longer, so the background build has completed but its UI continuation has not run yet.</summary>
+    private static void WaitForBuildBlockingUi(Func<long> reads, long count)
+    {
+        Assert.True(SpinWait.SpinUntil(() => reads() >= count, TimeSpan.FromSeconds(10)), "build did not read");
+        Thread.Sleep(100);
+    }
+
+    [Fact]
+    public void CancelAfterBuildCompleted_BeforeContinuation_ReturnsNull_NoCopyTooLarge() => HeadlessApp.RunAsync(async () =>
+    {
+        // 100 lines of 4 MB: refused by the pre-check after two 0-byte reads (view not attached: no line cache reads).
+        var doc = new ScriptedDocument(100, 4_000_000);
+        var view = new LogTextView { Document = doc, Rows = new SteppedRows(100) };
+        int tooLarge = 0;
+        view.CopyTooLarge += (_, _) => tooLarge++;
+        view.Selection.SelectAll(100);
+
+        var copy = view.GetSelectedTextAsync(CancellationToken.None);
+        WaitForBuildBlockingUi(() => Volatile.Read(ref doc.Reads), 2);
+        view.CancelCopy();
+        Assert.Null(await copy);
+        Assert.Equal(0, tooLarge);
+    });
+
+    [Fact]
+    public void CopyCancelledAfterBuildCompleted_LeavesClipboardUntouched() => HeadlessApp.RunAsync(async () =>
+    {
+        var doc = new FakeTextDocument(3);
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(3) };
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        try
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (!Enumerable.Range(0, 3).All(r => view.ShapedLines.TryGet(0, r, out _)))
+            {
+                HeadlessApp.Capture(window);
+                if (DateTime.UtcNow > deadline) Assert.Fail("rows not shaped");
+                await Task.Delay(5);
+            }
+            var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+            await clipboard.SetTextAsync("before");
+            view.Selection.SelectAll(3);
+
+            long baseline = doc.Reads;   // the line cache has all rows: from now on only the copy reads
+            var copy = view.CopyAsync();
+            WaitForBuildBlockingUi(() => doc.Reads, baseline + 3);
+            view.CancelCopy();
+            await copy;
+            Assert.Equal("before", await clipboard.TryGetTextAsync());
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void CancelAfterBuildCompleted_BeforeContinuation_SelectedTextIsNull() => HeadlessApp.RunAsync(async () =>
+    {
+        var doc = new FakeTextDocument(3);
+        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(3) };   // not attached: only the copy reads
+        view.Selection.SelectAll(3);
+
+        var copy = view.GetSelectedTextAsync(CancellationToken.None);
+        WaitForBuildBlockingUi(() => doc.Reads, 3);
+        view.CancelCopy();
+        Assert.Null(await copy);
+    });
 }

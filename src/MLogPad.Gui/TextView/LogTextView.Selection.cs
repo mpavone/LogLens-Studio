@@ -67,25 +67,10 @@ public sealed partial class LogTextView
     /// <paramref name="ct"/>, a newer copy, a selection change, Escape, new rows or detaching the view.</summary>
     public async Task<string?> GetSelectedTextAsync(CancellationToken ct)
     {
-        CancelCopy();
-        if (Document is not { } doc || Rows is not { } rows) return null;
-        var (start, end) = Selection.Ordered;
-        if (start == end) return string.Empty;
-        long version = rows.Version;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _copyCts = cts;
-        var token = cts.Token;
-        var progress = new Progress<double>(p =>
-        {
-            if (_copyCts == cts) CopyProgress?.Invoke(this, p);
-        });
+        var cts = BeginCopy(ct);
         try
         {
-            var result = await Task.Run(
-                () => SelectionText.Build(doc, rows, version, start, end, SelectionText.MaxClipboardChars, progress, token),
-                token);
-            if (result.TooLarge) CopyTooLarge?.Invoke(this, EventArgs.Empty);
-            return result.Text;
+            return await BuildSelectedTextAsync(cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -93,9 +78,44 @@ public sealed partial class LogTextView
         }
         finally
         {
-            if (_copyCts == cts) _copyCts = null;
-            cts.Dispose();
+            EndCopy(cts);
         }
+    }
+
+    /// <summary>Starts a copy: cancels the previous one and registers a new token source (linked to <paramref name="ct"/>).</summary>
+    private CancellationTokenSource BeginCopy(CancellationToken ct)
+    {
+        CancelCopy();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _copyCts = cts;
+        return cts;
+    }
+
+    private void EndCopy(CancellationTokenSource cts)
+    {
+        if (_copyCts == cts) _copyCts = null;
+        cts.Dispose();
+    }
+
+    /// <summary>Builds the selection text on the thread pool; throws <see cref="OperationCanceledException"/> when
+    /// <paramref name="token"/> is cancelled — also after the build completed but before this continuation ran on the
+    /// UI thread, so a cancelled copy never returns text nor raises <see cref="CopyTooLarge"/>.</summary>
+    private async Task<string?> BuildSelectedTextAsync(CancellationToken token)
+    {
+        if (Document is not { } doc || Rows is not { } rows) return null;
+        var (start, end) = Selection.Ordered;
+        if (start == end) return string.Empty;
+        long version = rows.Version;
+        var progress = new Progress<double>(p =>
+        {
+            if (!token.IsCancellationRequested) CopyProgress?.Invoke(this, p);
+        });
+        var result = await Task.Run(
+            () => SelectionText.Build(doc, rows, version, start, end, SelectionText.MaxClipboardChars, progress, token),
+            token);
+        token.ThrowIfCancellationRequested();
+        if (result.TooLarge) CopyTooLarge?.Invoke(this, EventArgs.Empty);
+        return result.Text;
     }
 
     /// <summary>True while a copy text is being built.</summary>
@@ -110,11 +130,27 @@ public sealed partial class LogTextView
     }
 
     /// <summary>Copies the selection to the clipboard (nothing for an empty selection or a refused copy).</summary>
+    /// <remarks>The copy stays cancellable until the clipboard write starts: cancellation is checked on the UI
+    /// thread right before it (cancellers run on the UI thread too, so none can land in between); a cancel during the
+    /// write cannot undo it, so the check after it only ends the copy.</remarks>
     public async Task CopyAsync()
     {
-        string? text = await GetSelectedTextAsync(CancellationToken.None);
-        if (string.IsNullOrEmpty(text)) return;
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
+        var cts = BeginCopy(CancellationToken.None);
+        try
+        {
+            string? text = await BuildSelectedTextAsync(cts.Token);
+            if (string.IsNullOrEmpty(text) || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            cts.Token.ThrowIfCancellationRequested();
+            await clipboard.SetTextAsync(text);
+            cts.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            EndCopy(cts);
+        }
     }
 
     /// <summary>Ctrl+C: copies without blocking the key handler; failures are traced, not thrown.</summary>
