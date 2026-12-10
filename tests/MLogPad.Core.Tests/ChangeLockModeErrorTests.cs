@@ -5,7 +5,7 @@ using MLogPad.Core.Tests.TestSupport;
 namespace MLogPad.Core.Tests;
 
 /// <summary><see cref="LogDocument.ChangeLockMode"/> reports why a change failed (missing path, directory,
-/// access denied, lock refused) and keeps the previous mode and the content readable.</summary>
+/// access denied, file held exclusively by another process) and keeps the previous mode and the content readable.</summary>
 public class ChangeLockModeErrorTests
 {
     private static readonly LogDocumentOptions Manual = new() { MonitorChanges = false };
@@ -18,8 +18,6 @@ public class ChangeLockModeErrorTests
     }
 
     [Theory]
-    [InlineData(LockMode.None, LockMode.Write)]
-    [InlineData(LockMode.None, LockMode.Exclusive)]
     [InlineData(LockMode.None, LockMode.Detached)]
     [InlineData(LockMode.Detached, LockMode.None)]
     public async Task VanishedPath_ThrowsFileNotFound_ModeUnchanged(LockMode from, LockMode to)
@@ -38,12 +36,10 @@ public class ChangeLockModeErrorTests
             Assert.Equal("two", doc.GetLine(1).Text);   // still read through the kept handle
     }
 
-    [Theory]
-    [InlineData(LockMode.None)]
-    [InlineData(LockMode.Write)]
-    [InlineData(LockMode.Exclusive)]
-    public async Task HeldExclusivelyByAnother_ThrowsFileLockException_ModeUnchanged(LockMode to)
+    [Fact]
+    public async Task HeldExclusivelyByAnother_ThrowsFileLockException_ModeUnchanged()
     {
+        const LockMode to = LockMode.None;
         using var f = TempFile.WithText("one\ntwo\n");
         using var doc = await OpenIndexed(f.Path, LockMode.Detached);
 
@@ -76,13 +72,11 @@ public class ChangeLockModeErrorTests
         }
     }
 
-    [Theory]
-    [InlineData(LockMode.Detached, LockMode.None)]
-    [InlineData(LockMode.None, LockMode.Write)]
-    [InlineData(LockMode.Write, LockMode.Exclusive)]
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task AccessDenied_ThrowsUnauthorizedAccess_ModeAndHandleUnchanged(LockMode from, LockMode to)
+    public async Task AccessDenied_ThrowsUnauthorizedAccess_ModeUnchanged()
     {
+        const LockMode from = LockMode.Detached, to = LockMode.None;
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses Unix file permissions");
         Assert.SkipWhen(Environment.UserName == "root", "root ignores file permissions");
         using var f = TempFile.WithText("one\ntwo\n");
@@ -92,7 +86,7 @@ public class ChangeLockModeErrorTests
         try
         {
             Assert.Throws<UnauthorizedAccessException>(() => doc.ChangeLockMode(to));
-            Assert.Equal(from, doc.LockMode);   // not the Detached fallback of a failed rollback
+            Assert.Equal(from, doc.LockMode);
         }
         finally
         {
@@ -107,7 +101,7 @@ public class ChangeLockModeErrorTests
         var guarded = new GuardedFileSource(FileSource.Open(f.Path, LockMode.None));
         guarded.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => guarded.ChangeLockMode(LockMode.Exclusive));
+        Assert.Throws<ObjectDisposedException>(() => guarded.ChangeLockMode(LockMode.Detached));
 
         using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }   // no handle left
     }
@@ -119,7 +113,7 @@ public class ChangeLockModeErrorTests
         var guarded = new GuardedFileSource(FileSource.Open(f.Path, LockMode.None));
         guarded.Dispose();
 
-        Assert.False(guarded.Swap(FileSource.Open(f.Path, LockMode.Exclusive)));
+        Assert.False(guarded.Swap(FileSource.Open(f.Path, LockMode.None)));
 
         using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
     }
@@ -128,13 +122,14 @@ public class ChangeLockModeErrorTests
     public async Task DisposeBetweenTheCheckAndTheReopen_ThrowsAndLeaksNoHandle()
     {
         using var f = TempFile.WithText("one\ntwo\n");
-        var doc = await OpenIndexed(f.Path, LockMode.None);
+        var doc = await OpenIndexed(f.Path, LockMode.Detached);
         // Deterministic interleaving: Dispose runs after ChangeLockMode passed its disposed check, before the reopen.
         doc.BeforeSourceLockChange = doc.Dispose;
 
-        Assert.Throws<ObjectDisposedException>(() => doc.ChangeLockMode(LockMode.Exclusive));
+        Assert.Throws<ObjectDisposedException>(() => doc.ChangeLockMode(LockMode.None));
 
-        using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }   // no Exclusive handle leaked
+        // No handle leaked: a None handle would block an exclusive open (Windows: sharing; Unix: flock).
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
     }
 
     [Fact]

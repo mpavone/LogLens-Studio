@@ -63,10 +63,10 @@ Usage:
   mlogpad [command] [options]
 
 Options:
-  --lock <detached|exclusive|none|write>  File lock mode: detached, none, write or exclusive. [default: none]
-  --encoding <encoding>                   Force the text encoding (Encoding.GetEncoding name or code page); UTF-32, UTF-7 and non-ASCII-compatible encodings are rejected.
-  -?, -h, --help                          Show help and usage information
-  --version                               Show version information
+  --lock <detached|none>  Read mode: none (keep the file open) or detached (open it for each read). Neither locks the file. [default: none]
+  --encoding <encoding>   Force the text encoding (Encoding.GetEncoding name or code page); UTF-32, UTF-7 and non-ASCII-compatible encodings are rejected.
+  -?, -h, --help          Show help and usage information
+  --version               Show version information
 
 Commands:
   lines <file> <ranges>    Print selected lines of a file.
@@ -396,34 +396,33 @@ mlogpad: logs: Is a directory
 
 Set `MLOGPAD_DEBUG=1` to also print the technical details (stack trace) of unexpected errors.
 
-## Lock modes (`--lock`)
+## Read modes (`--lock`)
 
-Every command that reads files accepts `--lock`, which decides what `mlogpad` lets other programs
-do with the file while it reads it:
+`mlogpad` never locks a file: while it reads, other programs can always write, rename and delete it.
+Every command that reads files accepts `--lock` (the option keeps its name), which only chooses how the
+file is read:
 
 | Mode | Meaning |
 |---|---|
-| `none` (default) | Keeps the file open; others may read, write, rename and delete it. |
-| `detached` | Keeps no file open between reads (each read opens and closes it), so it never stands in the way of the program writing the log, e.g. on Windows. |
-| `write` | Keeps the file open and asks others not to write to it. |
-| `exclusive` | Keeps the file open and asks others not to open it at all. |
+| `none` (default) | Keeps the file open while reading; others may read, write, rename and delete it. |
+| `detached` | Keeps no file open between reads (each read opens and closes it), so not even a program that wants the file exclusively (e.g. a Windows logger rotating its file) is ever refused because of `mlogpad`. |
 
-What "asks" means depends on the OS: Windows enforces it for every program; Linux and macOS locks are
-advisory, honoured only by cooperating (.NET) programs; `cat`, editors and most loggers ignore them.
+Any other value (including the former `write` and `exclusive`) is an invalid option: exit code 2.
 The details, per OS, are in [locking.md](locking.md).
 
 ```
 $ mlogpad head -n 1 --lock detached app.log
 2026-12-09 00:00:00,002 [24] INFO Contoso.Web.RequestLogger - Request 51180 GET /api/orders/91958 completed with 200 in 815 ms
-```
-
-When another program holds the file with a conflicting lock, the command fails with exit code 2. Here a
-`mlogpad tail -f --lock exclusive app.log` was running in another shell (on Linux, an exclusive lock
-also stops `none` readers that use .NET; `detached` is refused too):
-
-```
 $ mlogpad head -n 1 --lock exclusive app.log
-mlogpad: app.log: File is locked by another process (exclusive)
+Argument 'exclusive' not recognized. Must be one of:
+	'detached'
+	'none'
+Run 'mlogpad head --help' for usage.
+```
+
+When *another* program holds the file exclusively, the command fails with exit code 2:
+
+```
 $ mlogpad head -n 1 app.log
 mlogpad: app.log: File is locked by another process (none)
 $ mlogpad head -n 1 --lock detached app.log

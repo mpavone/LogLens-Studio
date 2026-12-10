@@ -20,10 +20,16 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public const string BinaryWarning = "This looks like a binary file";
     public const string ReloadedNotice = "File was truncated or replaced — reloaded";
     public const string RotatedNotice = "File rotated — now showing the new file";
+    /// <summary>Status bar indicator shown for <see cref="ModifiedIndicatorDuration"/> after another program
+    /// changed the file (growth or rewrite). MLogPad never locks files (spec §7.1), so this is the user's cue.</summary>
+    public const string ModifiedNotice = "Modified by another program";
     public const string CopyTooLargeNotice = "Selection too large to copy (> 64 MB) — use Export";
 
     /// <summary>A NUL byte in this many leading bytes marks a (single-byte or UTF-8) file as binary.</summary>
     internal const int BinarySampleBytes = 64 * 1024;
+
+    /// <summary>How long <see cref="ModifiedNotice"/> stays after the last change.</summary>
+    internal static readonly TimeSpan ModifiedIndicatorDuration = TimeSpan.FromSeconds(5);
 
     /// <summary>Least time between two status updates caused by indexing progress (≤ 10 per second).</summary>
     internal static readonly TimeSpan StatusInterval = TimeSpan.FromMilliseconds(100);
@@ -34,6 +40,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     private readonly DocumentRowSource _documentRows;
     private readonly Dispatcher _dispatcher;   // the UI thread the tab was created on
+    private readonly TimeProvider _time;
+    private readonly ITimer _modifiedTimer;    // clears ModifiedNotice
+    private DateTimeOffset _modifiedUntil;
     private int _disposed;
     private long _rowsVersion;           // Rows.Version the saved view state belongs to
     private long? _restoreRow;           // top row to restore after a reload, while the new index grows
@@ -41,12 +50,14 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     private long _lastStatusTimestamp;
     private long _lastRowCount;
 
-    private DocumentViewModel(LogDocument doc, bool looksBinary, IUserPrompt? prompt)
+    /// <param name="time">Clock of the <see cref="ModifiedNotice"/> timeout (test seam; the system clock by default).</param>
+    internal DocumentViewModel(LogDocument doc, bool looksBinary, TimeProvider? time = null)
     {
         _dispatcher = Dispatcher.UIThread;
+        _time = time ?? TimeProvider.System;
+        _modifiedTimer = _time.CreateTimer(_ => _dispatcher.Post(ClearModifiedIfExpired), null,
+            Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Document = doc;
-        Lock = new LockModeViewModel(doc, prompt, () => Follow);
-        Status.Lock = Lock;
         Path = doc.Path;
         Title = System.IO.Path.GetFileName(doc.Path);
         _documentRows = new DocumentRowSource(doc);
@@ -59,9 +70,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Opens <paramref name="path"/> on the thread pool (encoding detection, binary check) and returns the
     /// tab on the caller's (UI) thread. Throws the open exceptions of <see cref="LogDocument.Open(string, LogDocumentOptions?)"/>.</summary>
-    public static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct,
-        IUserPrompt? prompt = null) =>
-        OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary, prompt), ct);
+    public static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct) =>
+        OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary), ct);
 
     /// <summary>Test seam: <paramref name="create"/> builds the tab from the opened document.</summary>
     internal static async Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s,
@@ -99,9 +109,6 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     }
 
     public LogDocument Document { get; }
-
-    /// <summary>The tab's lock mode selector; also the status bar's lock indicator.</summary>
-    public LockModeViewModel Lock { get; }
 
     /// <summary>True while the top row saved before a reload is being restored.</summary>
     internal bool IsRestoringTopRow => _restoreRow is not null;
@@ -183,8 +190,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        Lock.Close();
         Document.Changed -= OnDocumentChanged;
+        _modifiedTimer.Dispose();
         _documentRows.Dispose();
         await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
         GC.SuppressFinalize(this);
@@ -220,7 +227,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
             case DocumentChangeKind.IndexProgress:
                 ScheduleStatusUpdate();
                 break;
+            case DocumentChangeKind.Appended:
+                ShowModified();
+                UpdateStatus();
+                break;
             case DocumentChangeKind.Reloaded:
+                ShowModified();
                 _rowsVersion = Rows.Version;
                 // Follow keeps the view at the end: there is no position to restore.
                 _restoreRow = Follow ? null : TopRow;
@@ -247,6 +259,21 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         bool grew = count > _lastRowCount;
         _lastRowCount = count;
         if (Follow && (grew || e.Kind == DocumentChangeKind.Appended)) RequestScrollToEnd();
+    }
+
+    /// <summary>Shows <see cref="ModifiedNotice"/>; each change restarts its <see cref="ModifiedIndicatorDuration"/>.</summary>
+    private void ShowModified()
+    {
+        Status.ExternalChange = ModifiedNotice;
+        _modifiedUntil = _time.GetUtcNow() + ModifiedIndicatorDuration;
+        _modifiedTimer.Change(ModifiedIndicatorDuration, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>Timer (posted to the UI thread): clears the indicator unless a later change restarted it meanwhile.</summary>
+    private void ClearModifiedIfExpired()
+    {
+        if (IsDisposed || _time.GetUtcNow() < _modifiedUntil) return;
+        Status.ExternalChange = null;
     }
 
     /// <summary>After a reload: asks the view to show the saved top row again as the new index reaches it.</summary>
@@ -297,6 +324,5 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     {
         _lastStatusTimestamp = Stopwatch.GetTimestamp();
         Status.Update(Document, Follow);
-        Lock.Refresh();
     }
 }

@@ -23,10 +23,10 @@ internal sealed class CommonOptions
     {
         var o = new Option<string>("--lock")
         {
-            Description = "File lock mode: detached, none, write or exclusive.",
+            Description = "Read mode: none (keep the file open) or detached (open it for each read). Neither locks the file.",
             DefaultValueFactory = _ => "none",
         };
-        o.AcceptOnlyFromAmong("detached", "none", "write", "exclusive");
+        o.AcceptOnlyFromAmong("detached", "none");
         return o;
     }
 
@@ -40,13 +40,7 @@ internal sealed class CommonOptions
     /// <exception cref="UnsupportedEncodingException">--encoding is not usable.</exception>
     public LogDocumentOptions ToDocumentOptions(ParseResult r, bool monitorChanges)
     {
-        var lockMode = r.GetValue(Lock)!.ToLowerInvariant() switch
-        {
-            "detached" => LockMode.Detached,
-            "write" => LockMode.Write,
-            "exclusive" => LockMode.Exclusive,
-            _ => LockMode.None,
-        };
+        var lockMode = r.GetValue(Lock)!.ToLowerInvariant() == "detached" ? LockMode.Detached : LockMode.None;
         return new LogDocumentOptions
         {
             LockMode = lockMode,

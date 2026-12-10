@@ -211,8 +211,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
     public Func<CancellationToken, Task>? BeforeFollowSwitch { get; set; }
 
     /// <summary>
-    /// Reopens the file with <paramref name="mode"/> (see <see cref="FileSource.ChangeLockMode"/>).
-    /// Waits for a running check, so it never interleaves with a reload or rotation.
+    /// Switches the read mode between <see cref="LockMode.None"/> and <see cref="LockMode.Detached"/> (see
+    /// <see cref="FileSource.ChangeLockMode"/>; neither locks the file). Waits for a running check, so it never
+    /// interleaves with a reload or rotation.
     /// </summary>
     /// <exception cref="InvalidOperationException">The document is <see cref="IsDeleted"/> or a
     /// rotation is pending: reopening by path would lose the only handle to the content or
@@ -220,9 +221,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// <exception cref="FileNotFoundException">The path no longer names a file (not yet seen by a check).</exception>
     /// <exception cref="PathIsDirectoryException">The path now names a directory.</exception>
     /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
-    /// <exception cref="FileLockException">Another process's share mode or lock refuses <paramref name="mode"/>
-    /// (or the reopen and its rollback both failed: the document is then Detached).</exception>
-    /// <remarks>On any failure the previous mode and handle are kept, except for that double failure.</remarks>
+    /// <exception cref="FileLockException">Another process holds the file exclusively (switching to None).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined <see cref="LockMode"/>.</exception>
+    /// <remarks>On any failure the previous mode and handle are kept.</remarks>
     public void ChangeLockMode(LockMode mode)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);

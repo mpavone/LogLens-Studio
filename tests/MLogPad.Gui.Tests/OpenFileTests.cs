@@ -65,8 +65,8 @@ public sealed class OpenFileTests
         Assert.Equal("No such file or directory", OpenErrorMessage.Describe(new DirectoryNotFoundException("x")));
         Assert.Equal("Is a directory", OpenErrorMessage.Describe(new PathIsDirectoryException("/d")));
         Assert.Equal("Permission denied", OpenErrorMessage.Describe(new UnauthorizedAccessException("x")));
-        Assert.Equal("File is locked by another process (exclusive)",
-            OpenErrorMessage.Describe(new FileLockException("/f", LockMode.Exclusive, new IOException("busy"))));
+        Assert.Equal("File is locked by another process (detached)",
+            OpenErrorMessage.Describe(new FileLockException("/f", LockMode.Detached, new IOException("busy"))));
         Assert.Equal("boom", OpenErrorMessage.Describe(new IOException("boom")));
     }
 
@@ -90,7 +90,7 @@ public sealed class OpenFileTests
     {
         using var log = new TempLog("a\nb\n");
         var main = new MainWindowViewModel();
-        var tab = await main.OpenFileAsync(log.Path, LockMode.Exclusive);
+        var tab = await main.OpenFileAsync(log.Path, LockMode.None);
         Assert.NotNull(tab);
 
         await main.CloseTabCommand.ExecuteAsync(tab);

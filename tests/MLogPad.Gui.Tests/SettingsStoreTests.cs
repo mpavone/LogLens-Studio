@@ -50,6 +50,8 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("{\"fontSize\":500}", "fontSize")]
     [InlineData("{\"defaultLockMode\":\"bogus\"}", "defaultLockMode")]
     [InlineData("{\"defaultLockMode\":null}", "defaultLockMode")]
+    [InlineData("{\"defaultLockMode\":\"Exclusive\"}", "defaultLockMode")]   // removed modes (never lock)
+    [InlineData("{\"defaultLockMode\":\"write\"}", "defaultLockMode")]
     public void Load_OutOfRangeValues_AreCorrectedWithWarning(string json, string field)
     {
         Directory.CreateDirectory(_dir);
@@ -66,11 +68,11 @@ public sealed class SettingsStoreTests : IDisposable
     public void Load_ValidValues_NoWarning()
     {
         Directory.CreateDirectory(_dir);
-        File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"tabWidth\":8,\"fontSize\":20,\"defaultLockMode\":\"Write\"}");
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"tabWidth\":8,\"fontSize\":20,\"defaultLockMode\":\"Detached\"}");
         var (s, warning) = new SettingsStore(_dir).Load();
         Assert.Null(warning);
         Assert.Equal(8, s.TabWidth);
-        Assert.Equal("Write", s.DefaultLockMode);
+        Assert.Equal("Detached", s.DefaultLockMode);
     }
 
     [Fact]
@@ -79,7 +81,7 @@ public sealed class SettingsStoreTests : IDisposable
         var store = new SettingsStore(_dir);
         var saved = new AppSettings
         {
-            FontFamily = "JetBrains Mono", FontSize = 15.5, TabWidth = 2, DefaultLockMode = "write",
+            FontFamily = "JetBrains Mono", FontSize = 15.5, TabWidth = 2, DefaultLockMode = "detached",
             RecentFiles = ["/a/b.log", "/c.log"],
         };
         store.Save(saved);

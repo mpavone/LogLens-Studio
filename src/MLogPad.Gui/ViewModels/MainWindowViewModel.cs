@@ -12,17 +12,17 @@ public partial class MainWindowViewModel : ObservableObject
 
     public AppSettings Settings { get; init; } = new();
 
-    /// <summary>Asks and tells the user (dialogs); set by the main window. Tabs use it through <see cref="TabPrompt"/>,
-    /// so they reach the current one. Without it, messages only go to <see cref="StatusMessage"/> and
+    /// <summary>Asks and tells the user (dialogs); set by the main window and used through <see cref="TabPrompt"/>,
+    /// so the current one is reached. Without it, messages only go to <see cref="StatusMessage"/> and
     /// confirmations are declined.</summary>
     public IUserPrompt? Prompt { get; set; }
 
-    /// <summary>Test seam: replaces <see cref="DocumentViewModel.OpenAsync(string, LockMode, AppSettings, CancellationToken, IUserPrompt?)"/>.</summary>
+    /// <summary>Test seam: replaces <see cref="DocumentViewModel.OpenAsync(string, LockMode, AppSettings, CancellationToken)"/>.</summary>
     internal Func<string, LockMode, CancellationToken, Task<DocumentViewModel>>? OpenOverride { get; set; }
 
     public MainWindowViewModel() => TabPrompt = new ForwardingPrompt(this);
 
-    /// <summary>The prompt given to tabs: forwards to <see cref="Prompt"/> at the time of the call.</summary>
+    /// <summary>Forwards to <see cref="Prompt"/> at the time of the call.</summary>
     internal IUserPrompt TabPrompt { get; }
 
     [ObservableProperty]
@@ -31,7 +31,7 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage;
 
-    /// <summary>The lock mode new tabs open with (<see cref="AppSettings.DefaultLockMode"/>; None when unknown).</summary>
+    /// <summary>The read mode new tabs open with (<see cref="AppSettings.DefaultLockMode"/>; None when unknown).</summary>
     public LockMode DefaultLockMode =>
         Enum.TryParse<LockMode>(Settings.DefaultLockMode, ignoreCase: true, out var mode) && Enum.IsDefined(mode)
             ? mode : LockMode.None;
@@ -46,7 +46,7 @@ public partial class MainWindowViewModel : ObservableObject
             var lockMode = mode ?? DefaultLockMode;
             tab = await (OpenOverride is { } open
                 ? open(path, lockMode, ct)
-                : DocumentViewModel.OpenAsync(path, lockMode, Settings, ct, TabPrompt));
+                : DocumentViewModel.OpenAsync(path, lockMode, Settings, ct));
         }
         catch (Exception ex) when (OpenErrorMessage.IsOpenFailure(ex))
         {

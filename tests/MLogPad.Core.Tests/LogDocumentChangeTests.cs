@@ -445,7 +445,7 @@ public class LogDocumentChangeTests
         await doc.CheckForChangesAsync();
         Assert.True(doc.IsDeleted);
 
-        Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Exclusive));
+        Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Detached));
         Assert.Equal(LockMode.None, doc.LockMode);
         Assert.Equal("one", doc.GetLine(0).Text); // never cached: read through the kept handle
         Assert.Equal("two", doc.GetLine(1).Text);
@@ -464,7 +464,7 @@ public class LogDocumentChangeTests
             await doc.CheckForChangesAsync();
             Assert.True(doc.IsDeleted);
 
-            Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Write));
+            Assert.Throws<InvalidOperationException>(() => doc.ChangeLockMode(LockMode.Detached));
             Assert.Equal(LockMode.None, doc.LockMode);
 
             await doc.CheckForChangesAsync();
@@ -489,7 +489,7 @@ public class LogDocumentChangeTests
         Task change;
         try
         {
-            change = Task.Run(() => doc.ChangeLockMode(LockMode.Write), Ct);
+            change = Task.Run(() => doc.ChangeLockMode(LockMode.Detached), Ct);
             await Task.Delay(100, Ct);
             Assert.False(change.IsCompleted);
         }
@@ -498,7 +498,7 @@ public class LogDocumentChangeTests
             doc.CheckGate.Release();
         }
         await change.WaitAsync(EventTimeout, Ct);
-        Assert.Equal(LockMode.Write, doc.LockMode);
+        Assert.Equal(LockMode.Detached, doc.LockMode);
     }
 
     [Fact]
@@ -509,7 +509,8 @@ public class LogDocumentChangeTests
         using var doc = LogDocument.Open(f.Path, Manual with { ScanBufferSize = 64 * 1024 });
 
         doc.ChangeLockMode(LockMode.Detached);
-        doc.ChangeLockMode(LockMode.Write);
+        doc.ChangeLockMode(LockMode.None);
+        doc.ChangeLockMode(LockMode.Detached);
         doc.ChangeLockMode(LockMode.None);
         await doc.WaitForIndexAsync(Ct);
 

@@ -29,7 +29,8 @@ public sealed class SettingsStore
         }
     }
 
-    private static readonly string[] LockModes = ["detached", "none", "write", "exclusive"];
+    /// <summary>The read modes (MLogPad never locks files; a removed "write"/"exclusive" resets to "none").</summary>
+    private static readonly string[] LockModes = ["detached", "none"];
 
     private static (AppSettings Settings, string? Warning) Sanitize(AppSettings s)
     {

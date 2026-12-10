@@ -100,7 +100,7 @@ public sealed class DocumentViewModelTests
     });
 
     [Fact]
-    public void Status_DescribesEncodingLineEndingSizeLinesLockAndFollow() => HeadlessApp.RunAsync(async () =>
+    public void Status_DescribesEncodingLineEndingSizeLinesReadModeAndFollow() => HeadlessApp.RunAsync(async () =>
     {
         using var log = new TempLog("a\r\nb\r\nc\r\n");
         await using var vm = await OpenAsync(log.Path);
@@ -110,8 +110,8 @@ public sealed class DocumentViewModelTests
         Assert.Equal("CRLF", vm.Status.LineEnding);
         Assert.Equal("9 B", vm.Status.Size);
         Assert.Equal("3 lines", vm.Status.Lines);
-        Assert.Equal(OperatingSystem.IsWindows() ? "Lock: none" : "Lock: none (advisory)", vm.Lock.Label);
-        Assert.Same(vm.Lock, vm.Status.Lock);
+        Assert.Equal("", vm.Status.ReadMode);   // None, the default, is not shown
+        Assert.Null(vm.Status.ExternalChange);
         Assert.Equal("View", vm.Status.Mode);
         Assert.Equal("", vm.Status.FileState);
         Assert.Equal("Follow: off", vm.Status.FollowState);
@@ -274,7 +274,7 @@ public sealed class DocumentViewModelTests
         using var log = new TempLog(Lines(0, 10));
         await using var vm = await OpenAsync(log.Path, LockMode.Detached);
         await WaitIndexedAsync(vm);
-        Assert.Equal("Lock: detached", vm.Lock.Label);
+        Assert.Equal("Detached", vm.Status.ReadMode);
 
         File.Delete(log.Path);
         await vm.Document.CheckForChangesAsync();
@@ -444,7 +444,7 @@ public sealed class DocumentViewModelTests
     public void Open_DisposesTheDocument_WhenBuildingTheTabFails() => HeadlessApp.RunAsync(async () =>
     {
         using var log = new TempLog(Lines(0, 3));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DocumentViewModel.OpenAsync(log.Path, LockMode.Exclusive,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DocumentViewModel.OpenAsync(log.Path, LockMode.None,
             new AppSettings(), (_, _) => throw new InvalidOperationException("boom"), CancellationToken.None));
 
         // The document's handle is closed: an exclusive open succeeds (Windows: sharing; Unix: flock).

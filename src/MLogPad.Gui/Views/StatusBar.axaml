@@ -1,7 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MLogPad.Gui.ViewModels"
-             xmlns:io="using:MLogPad.Core.IO"
              x:Class="MLogPad.Gui.Views.StatusBar"
              x:DataType="vm:StatusBarViewModel">
   <UserControl.Styles>
@@ -12,29 +11,17 @@
   </UserControl.Styles>
   <StackPanel Orientation="Horizontal">
     <TextBlock Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock Text="{Binding ExternalChange}"
+               IsVisible="{Binding ExternalChange, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding FileState}" Foreground="OrangeRed"
                IsVisible="{Binding FileState, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     <TextBlock Text="{Binding Lines}" />
     <TextBlock Text="{Binding Size}" />
     <TextBlock Text="{Binding Encoding}" />
     <TextBlock Text="{Binding LineEnding}" />
-    <!-- Lock indicator (always visible) and selector. -->
-    <DropDownButton x:Name="LockModeButton" Content="{Binding Lock.Label, FallbackValue=''}" Padding="6,0"
-                    Margin="0,0,16,0" VerticalAlignment="Center" IsEnabled="{Binding !Lock.IsBusy, FallbackValue=False}"
-                    ToolTip.Tip="Lock mode: how MLogPad holds the file open">
-      <DropDownButton.Flyout>
-        <MenuFlyout Placement="TopEdgeAlignedLeft">
-          <MenuItem Header="Detached — no handle kept" Command="{Binding Lock.SelectCommand, FallbackValue={x:Null}}"
-                    CommandParameter="{x:Static io:LockMode.Detached}" />
-          <MenuItem Header="None — others may write and delete" Command="{Binding Lock.SelectCommand, FallbackValue={x:Null}}"
-                    CommandParameter="{x:Static io:LockMode.None}" />
-          <MenuItem Header="Write — others may only read" Command="{Binding Lock.SelectCommand, FallbackValue={x:Null}}"
-                    CommandParameter="{x:Static io:LockMode.Write}" />
-          <MenuItem Header="Exclusive — no access for others" Command="{Binding Lock.SelectCommand, FallbackValue={x:Null}}"
-                    CommandParameter="{x:Static io:LockMode.Exclusive}" />
-        </MenuFlyout>
-      </DropDownButton.Flyout>
-    </DropDownButton>
+    <!-- MLogPad never locks files: the read mode is shown only when it is Detached. -->
+    <TextBlock Text="{Binding ReadMode}" ToolTip.Tip="Detached: MLogPad keeps no handle open between reads"
+               IsVisible="{Binding ReadMode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     <TextBlock Text="{Binding FollowState}" />
     <TextBlock Text="{Binding Mode}" />
   </StackPanel>

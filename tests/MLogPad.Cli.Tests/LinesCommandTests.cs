@@ -85,9 +85,9 @@ public class LinesCommandTests : IDisposable
     }
 
     [Fact]
-    public void LockExclusive_WorksOnNormalFile()
+    public void LockDetached_WorksOnNormalFile()
     {
-        var r = CliRunner.Run("lines", "--lock", "exclusive", Make("a\nb"), "2");
+        var r = CliRunner.Run("lines", "--lock", "detached", Make("a\nb"), "2");
         Assert.Equal(0, r.Exit);
         Assert.Equal("b\n", r.Out);
     }

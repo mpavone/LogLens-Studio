@@ -12,9 +12,6 @@ public sealed class FileSource : IByteSource, IDisposable
     public LockMode LockMode { get; private set; }
     public bool IsDetached => LockMode == LockMode.Detached;
 
-    /// <summary>True when the OS only offers advisory locks (everything but Windows).</summary>
-    public static bool LocksAreAdvisory => !OperatingSystem.IsWindows();
-
     private FileSource(string path, Func<string, LockMode, SafeFileHandle> opener)
     {
         Path = path;
@@ -113,70 +110,35 @@ public sealed class FileSource : IByteSource, IDisposable
     }
 
     /// <summary>
-    /// Reopens the file with <paramref name="mode"/>. On any failure the previous mode and handle are kept;
-    /// only when the reopen fails and restoring the previous handle fails too does the source fall back to
-    /// <see cref="LockMode.Detached"/> (reads keep working) and report both failures as a <see cref="FileLockException"/>.
+    /// Switches between <see cref="LockMode.None"/> and <see cref="LockMode.Detached"/>. On any failure the previous
+    /// mode and handle are kept: to Detached, the path is checked before the handle is closed (closing the only
+    /// handle to a deleted file would lose its content); to None, there is no handle yet and the open either
+    /// succeeds or changes nothing.
     /// </summary>
     /// <exception cref="FileNotFoundException">The path no longer names a file (checked before the current
     /// handle is closed, so a deleted file stays readable through it).</exception>
     /// <exception cref="PathIsDirectoryException">The path now names a directory.</exception>
     /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
-    /// <exception cref="FileLockException">Another handle's share mode or lock refuses the open.</exception>
+    /// <exception cref="FileLockException">Another process holds the file exclusively.</exception>
     /// <exception cref="IOException">Any other I/O failure.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined <see cref="LockMode"/>.</exception>
     public void ChangeLockMode(LockMode mode)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown lock mode.");
-        var previous = LockMode;
-        if (mode == previous) return;
+        if (mode == LockMode) return;
         try
         {
-            Preflight(mode);
+            if (Directory.Exists(Path)) throw new PathIsDirectoryException(Path);
+            if (!File.Exists(Path)) throw new FileNotFoundException($"Could not find file '{Path}'.", Path);
+            CloseHandle();   // to None: there is none (Detached); to Detached: the path was just checked
+            Apply(mode);     // only an open (to None) can fail, before anything changed
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            var reported = Classify(e, mode);   // nothing changed yet
-            if (ReferenceEquals(reported, e)) throw;
-            throw reported;
-        }
-        // Our own open handle would conflict with the new share mode, so close first.
-        CloseHandle();
-        try
-        {
-            Apply(mode);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            try
-            {
-                Apply(previous);
-            }
-            catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException)
-            {
-                // Could not restore the previous lock either: fall back to a consistent
-                // handle-less state (reads keep working) and report both failures.
-                _handle = null;
-                LockMode = LockMode.Detached;
-                throw new FileLockException(Path, mode, new AggregateException(e, rollback));
-            }
             var reported = Classify(e, mode);
             if (ReferenceEquals(reported, e)) throw;
             throw reported;
         }
-    }
-
-    /// <summary>
-    /// Checks what can be checked while the current handle is still held, so the common failures (path gone,
-    /// replaced by a directory, access denied) never close it: closing the only handle to a deleted file would
-    /// lose its content, and a failed rollback would end in Detached. The access probe is a Detached-style open,
-    /// which does not conflict with our own handle unless we hold the file exclusively.
-    /// </summary>
-    private void Preflight(LockMode target)
-    {
-        if (Directory.Exists(Path)) throw new PathIsDirectoryException(Path);
-        if (!File.Exists(Path)) throw new FileNotFoundException($"Could not find file '{Path}'.", Path);
-        if (target != LockMode.Detached && LockMode != LockMode.Exclusive)
-            _opener(Path, LockMode.Detached).Dispose();
     }
 
     /// <summary>The exception a failed change reports: sharing/lock refusals become <see cref="FileLockException"/>,
@@ -204,16 +166,10 @@ public sealed class FileSource : IByteSource, IDisposable
         _handle = null;
     }
 
-    private static SafeFileHandle OpenOsHandle(string path, LockMode mode)
-    {
-        var share = mode switch
-        {
-            LockMode.Write => FileShare.Read,
-            LockMode.Exclusive => FileShare.None,
-            _ => FileShare.ReadWrite | FileShare.Delete,
-        };
-        return File.OpenHandle(path, FileMode.Open, FileAccess.Read, share, FileOptions.RandomAccess);
-    }
+    /// <summary>Every mode opens the same way: others may read, write, rename and delete the file.</summary>
+    private static SafeFileHandle OpenOsHandle(string path, LockMode _) =>
+        File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+            FileOptions.RandomAccess);
 
     private static int ReadAll(SafeFileHandle handle, long offset, Span<byte> destination)
     {

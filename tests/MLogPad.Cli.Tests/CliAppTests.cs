@@ -37,6 +37,27 @@ public class CliAppTests
         Assert.NotEqual("", r.Err);
     }
 
+    [Theory]
+    [InlineData("write")]
+    [InlineData("exclusive")]
+    public void Lock_FormerLockModes_AreInvalid_Exit2(string mode)
+    {
+        // MLogPad never locks files: only the read modes detached and none exist.
+        var r = CliRunner.Run("lines", "--lock", mode, "x.log", "1");
+        Assert.Equal(2, r.Exit);
+        Assert.Contains($"'{mode}'", r.Err);
+        Assert.Equal("", r.Out);
+    }
+
+    [Fact]
+    public void Help_LockOption_ListsOnlyTheReadModes()
+    {
+        var r = CliRunner.Run("lines", "--help");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("--lock <detached|none>", r.Out);
+        Assert.DoesNotContain("exclusive", r.Out);
+    }
+
     [Fact]
     public void Encoding_Utf32_Exit2_WithMessage()
     {
@@ -114,8 +135,6 @@ public class CliAppTests
     [Theory]
     [InlineData("detached")]
     [InlineData("none")]
-    [InlineData("write")]
-    [InlineData("exclusive")]
     public void Directory_Exit2_IsADirectory(string lockMode)
     {
         var dir = Directory.CreateTempSubdirectory("mlogpad-dir").FullName;
@@ -146,8 +165,8 @@ public class CliAppTests
 
     public static TheoryData<Exception, string> ReportedExceptions => new()
     {
-        { new MLogPad.Core.IO.FileLockException("f.log", MLogPad.Core.IO.LockMode.Exclusive, new IOException("busy")),
-            "mlogpad: f.log: File is locked by another process (exclusive)" },
+        { new MLogPad.Core.IO.FileLockException("f.log", MLogPad.Core.IO.LockMode.None, new IOException("busy")),
+            "mlogpad: f.log: File is locked by another process (none)" },
         { new UnauthorizedAccessException("Access to the path 'f.log' is denied."), "mlogpad: f.log: Permission denied" },
         { new MLogPad.Core.IO.PathIsDirectoryException("f.log"), "mlogpad: f.log: Is a directory" },
         { new FileNotFoundException("gone"), "mlogpad: f.log: No such file or directory" },

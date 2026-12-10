@@ -43,6 +43,43 @@ public class FileSourceTests
     }
 
     [Fact]
+    public void LockMode_HasOnlyTheTwoReadModes()
+    {
+        // MLogPad never locks files (spec §7.1): the former Write and Exclusive modes are gone.
+        Assert.Equal([LockMode.Detached, LockMode.None], Enum.GetValues<LockMode>());
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ChangeLockMode_FormerLockModes_AreRejected(int value)
+    {
+        using var f = TempFile.WithText("0123456789");
+        using var source = FileSource.Open(f.Path, LockMode.None);
+        Assert.Throws<ArgumentOutOfRangeException>(() => source.ChangeLockMode((LockMode)value));
+        Assert.Equal(LockMode.None, source.LockMode);
+    }
+
+    [Fact]
+    public void None_AllowsOtherRename()
+    {
+        using var f = TempFile.WithText("0123456789");
+        string moved = f.Path + ".moved";
+        try
+        {
+            using var source = FileSource.Open(f.Path, LockMode.None);
+            File.Move(f.Path, moved);
+            var buf = new byte[4];
+            Assert.Equal(4, source.Read(0, buf));   // still read through the held handle
+            Assert.Equal("0123", Str(buf, 4));
+        }
+        finally
+        {
+            File.Delete(moved);
+        }
+    }
+
+    [Fact]
     public void None_AllowsOtherWriterAndDelete()
     {
         using var f = TempFile.WithText("0123456789");
@@ -51,73 +88,6 @@ public class FileSourceTests
             w.Write("x"u8);
         Assert.Equal(11, source.Length);
         File.Delete(f.Path);
-    }
-
-    [Fact]
-    public void Exclusive_BlocksOtherExclusiveOpen()
-    {
-        using var f = TempFile.WithText("0123456789");
-        using var source = FileSource.Open(f.Path, LockMode.Exclusive);
-        Assert.Throws<IOException>(() =>
-            new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None));
-    }
-
-    [Fact]
-    public void Write_BlocksWriter_OnWindows()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Write lock is mandatory only on Windows");
-        using var f = TempFile.WithText("0123456789");
-        using var source = FileSource.Open(f.Path, LockMode.Write);
-        Assert.Throws<IOException>(() =>
-            new FileStream(f.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
-    }
-
-    [Fact]
-    public void ChangeLockMode_WhenRefused_KeepsPreviousMode()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs mandatory locking");
-        using var f = TempFile.WithText("0123456789");
-        using var source = FileSource.Open(f.Path, LockMode.None);
-        using var external = new FileStream(f.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-        Assert.Throws<FileLockException>(() => source.ChangeLockMode(LockMode.Exclusive));
-        Assert.Equal(LockMode.None, source.LockMode);
-        var buf = new byte[4];
-        Assert.Equal(4, source.Read(0, buf));
-    }
-
-    [Fact]
-    public void ChangeLockMode_WhenRollbackAlsoFails_FallsBackToDetachedAndReportsBoth()
-    {
-        using var f = TempFile.WithText("0123456789");
-        var fail = false;
-        using var source = FileSource.Open(f.Path, LockMode.None, (path, mode) =>
-        {
-            if (fail && mode != LockMode.Detached) throw new IOException("refused " + mode);
-            return File.OpenHandle(path, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
-        });
-        fail = true;
-        var ex = Assert.Throws<FileLockException>(() => source.ChangeLockMode(LockMode.Exclusive));
-        var inner = Assert.IsType<AggregateException>(ex.InnerException);
-        Assert.Equal(["refused Exclusive", "refused None"], inner.InnerExceptions.Select(e => e.Message));
-        Assert.Equal(LockMode.Detached, source.LockMode);
-        Assert.True(source.IsDetached);
-        var buf = new byte[4];
-        Assert.Equal(4, source.Read(0, buf));
-        Assert.Equal("0123", Str(buf, 4));
-        Assert.Equal(10, source.Length);
-    }
-
-    [Fact]
-    public void ChangeLockMode_ReopensWithNewMode()
-    {
-        using var f = TempFile.WithText("0123456789");
-        using var source = FileSource.Open(f.Path, LockMode.None);
-        source.ChangeLockMode(LockMode.Exclusive);
-        Assert.Equal(LockMode.Exclusive, source.LockMode);
-        var buf = new byte[4];
-        Assert.Equal(4, source.Read(2, buf));
-        Assert.Equal("2345", Str(buf, 4));
     }
 
     [Fact]
@@ -187,14 +157,20 @@ public class FileSourceTests
     }
 
     [Fact]
-    public void UnixWrite_DoesNotBlockWriter()
+    public void ChangeLockMode_ToNone_WhenTheOpenIsRefused_StaysDetachedAndReadable()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix characterization");
         using var f = TempFile.WithText("0123456789");
-        using var source = FileSource.Open(f.Path, LockMode.Write);
-        using var w = new FileStream(f.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-        w.Write("x"u8);
-        Assert.True(FileSource.LocksAreAdvisory);
+        using var source = FileSource.Open(f.Path, LockMode.Detached, (path, mode) =>
+        {
+            if (mode != LockMode.Detached) throw new IOException("refused " + mode);
+            return File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        });
+        var ex = Assert.Throws<IOException>(() => source.ChangeLockMode(LockMode.None));
+        Assert.Equal("refused None", ex.Message);
+        Assert.True(source.IsDetached);
+        var buf = new byte[4];
+        Assert.Equal(4, source.Read(0, buf));
+        Assert.Equal("0123", Str(buf, 4));
     }
 
     [Fact]
@@ -212,8 +188,6 @@ public class FileSourceTests
     [Theory]
     [InlineData(LockMode.Detached)]
     [InlineData(LockMode.None)]
-    [InlineData(LockMode.Write)]
-    [InlineData(LockMode.Exclusive)]
     public void Open_Directory_ThrowsPathIsDirectory(LockMode mode)
     {
         var dir = Directory.CreateTempSubdirectory("mlogpad-dir").FullName;

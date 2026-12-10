@@ -22,9 +22,14 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string _lines = "";
 
-    /// <summary>The tab's lock mode (its <see cref="LockModeViewModel.Label"/> is the indicator).</summary>
+    /// <summary>"Detached" for a Detached document, else "" (MLogPad never locks files: None, the default, is not shown).</summary>
     [ObservableProperty]
-    private LockModeViewModel? _lock;
+    private string _readMode = "";
+
+    /// <summary><see cref="DocumentViewModel.ModifiedNotice"/> for a few seconds after another program changed the
+    /// file; null otherwise.</summary>
+    [ObservableProperty]
+    private string? _externalChange;
 
     [ObservableProperty]
     private string _followState = "Follow: off";
@@ -48,6 +53,7 @@ public partial class StatusBarViewModel : ObservableObject
         Size = FormatSize(doc.ByteLength);
         Lines = FormatLines(doc.LineCount, doc.IsIndexComplete ? null : IndexingPercent(doc.IndexedBytes, doc.ByteLength));
         FollowState = follow ? "Follow: on" : "Follow: off";
+        ReadMode = doc.LockMode == CoreLockMode.Detached ? "Detached" : "";
         FileState = !doc.IsDeleted ? ""
             : doc.LockMode == CoreLockMode.Detached ? "File not available" : "File deleted or moved";
     }
