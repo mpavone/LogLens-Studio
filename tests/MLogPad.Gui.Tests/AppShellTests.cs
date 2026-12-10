@@ -33,4 +33,11 @@ public sealed class AppShellTests
         Assert.NotNull(frame);
         Assert.True(frame!.PixelSize.Width > 0 && frame.PixelSize.Height > 0);
     });
+
+    [Fact]
+    public void MainWindow_HasIcon() => HeadlessApp.Run(() =>
+    {
+        var window = new MainWindow { DataContext = new MainWindowViewModel() };
+        Assert.NotNull(window.Icon);
+    });
 }

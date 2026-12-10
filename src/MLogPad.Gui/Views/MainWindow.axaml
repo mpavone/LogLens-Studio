@@ -4,7 +4,7 @@
         xmlns:views="using:MLogPad.Gui.Views"
         x:Class="MLogPad.Gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="MLogPad" Width="1100" Height="700">
+        Title="MLogPad" Icon="avares://mlogpad-gui/Assets/mlogpad-256.png" Width="1100" Height="700">
   <!-- "Ctrl" means the platform's command key: PlatformGestures turns it into Cmd on macOS. -->
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />

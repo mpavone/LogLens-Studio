@@ -13,6 +13,7 @@
     <Project Path="tests/MLogPad.Gui.Tests/MLogPad.Gui.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/IconGen/IconGen.csproj" />
     <Project Path="tools/LogGen/LogGen.csproj" />
   </Folder>
 </Solution>

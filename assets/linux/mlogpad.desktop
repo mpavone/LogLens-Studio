@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MLogPad
+Comment=Fast viewer for large log files
+Exec=mlogpad-gui %F
+Icon=mlogpad
+Terminal=false
+Categories=Development;Utility;
+MimeType=text/plain;text/x-log;

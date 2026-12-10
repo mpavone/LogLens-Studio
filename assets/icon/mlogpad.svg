@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <title>MLogPad</title>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#24135F"/>
+  <g stroke-linecap="round" stroke-width="4" fill="none">
+    <line x1="14" y1="17" x2="42" y2="17" stroke="#FFFFFF"/>
+    <line x1="14" y1="26" x2="30" y2="26" stroke="#FFFFFF" stroke-opacity="0.55"/>
+    <line x1="14" y1="35" x2="26" y2="35" stroke="#D0006F"/>
+    <line x1="14" y1="44" x2="22" y2="44" stroke="#FFFFFF" stroke-opacity="0.55"/>
+    <circle cx="40" cy="37" r="8.5" stroke="#2DCCD3"/>
+    <line x1="46.5" y1="43.5" x2="52" y2="49" stroke="#2DCCD3"/>
+  </g>
+</svg>

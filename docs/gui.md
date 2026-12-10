@@ -234,6 +234,20 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Scroll a page | Page Up / Page Down |
 | Scroll sideways | Shift+mouse wheel |
 
+## Icon
+
+The master icon is `assets/icon/mlogpad.svg`. The PNGs (`mlogpad-16.png` … `mlogpad-1024.png`), the
+Windows `mlogpad.ico` and the macOS `mlogpad.icns` next to it are generated from the same geometry by a
+small SkiaSharp tool; after changing the design, update `tools/IconGen/Program.cs` to match and run:
+
+```
+dotnet run --project tools/IconGen
+```
+
+The `.ico` is the Windows executable icon (`ApplicationIcon`), `mlogpad-256.png` is the window icon,
+and `assets/linux/mlogpad.desktop` is a Linux desktop entry (`Icon=mlogpad`: install a PNG under that
+name in an icon theme folder, for example `~/.local/share/icons/hicolor/256x256/apps/mlogpad.png`).
+
 ## Known limitations
 
 Features planned for later phases:

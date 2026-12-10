@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>IconGen</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same SkiaSharp version Avalonia 12 already pulls in (no new download). -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
+  </ItemGroup>
+
+</Project>
