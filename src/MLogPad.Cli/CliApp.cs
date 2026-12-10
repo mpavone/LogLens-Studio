@@ -72,24 +72,8 @@ public static class CliApp
         root.Subcommands.Add(Commands.HeadTailCommand.Build(console, common, tail: false));
         root.Subcommands.Add(Commands.HeadTailCommand.Build(console, common, tail: true));
         root.Subcommands.Add(Commands.SearchCommand.Build(console, common));
-        // TODO(Task 8-9): replace the stubs below with the real commands.
-        foreach (var name in new[] { "stats" })
-            root.Subcommands.Add(BuildStub(console, name, common));
+        root.Subcommands.Add(Commands.StatsCommand.Build(console, common));
         return root;
-    }
-
-    // TODO(Tasks 5-8): stub, to be replaced by the real command.
-    private static Command BuildStub(CliConsole console, string name, CommonOptions common)
-    {
-        var cmd = new Command(name, $"{name} (not implemented yet).");
-        cmd.Arguments.Add(new Argument<string[]>("args") { Arity = ArgumentArity.ZeroOrMore });
-        common.AddTo(cmd);
-        cmd.SetAction(_ =>
-        {
-            console.Error.WriteLine($"mlogpad: {name}: not implemented yet");
-            return ExitError;
-        });
-        return cmd;
     }
 
     /// <summary>The single place exceptions become `mlogpad: [file: ]message` on stderr plus an exit code.</summary>
