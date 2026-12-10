@@ -40,4 +40,7 @@ public static class HighlightSpans
         for (int i = 0; i < count; i++) spans[i] = (hits[i].MatchStart, hits[i].MatchLength);
         return spans;
     }
+
+    /// <summary>True once <paramref name="matcher"/> timed out here: it gives no spans from then on.</summary>
+    internal static bool IsDisabled(TextMatcher matcher) => TimedOut.TryGetValue(matcher, out _);
 }

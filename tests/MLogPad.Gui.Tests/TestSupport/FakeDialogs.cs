@@ -1,0 +1,27 @@
+using MLogPad.Gui.ViewModels;
+
+namespace MLogPad.Gui.Tests.TestSupport;
+
+/// <summary>Answers the main window's dialogs with preset values and records what was asked.</summary>
+internal sealed class FakeDialogs : IAppDialogs
+{
+    public IReadOnlyList<string> FilesToOpen { get; set; } = [];
+    public long? LineAnswer { get; set; }
+    public FontChoice? FontAnswer { get; set; }
+    public int FilePickerCalls { get; private set; }
+    public List<(long KnownLines, bool Indexing)> LineQuestions { get; } = [];
+
+    public Task<IReadOnlyList<string>> PickFilesToOpenAsync()
+    {
+        FilePickerCalls++;
+        return Task.FromResult(FilesToOpen);
+    }
+
+    public Task<long?> AskLineNumberAsync(long knownLines, bool indexing)
+    {
+        LineQuestions.Add((knownLines, indexing));
+        return Task.FromResult(LineAnswer);
+    }
+
+    public Task<FontChoice?> AskFontAsync(FontChoice current) => Task.FromResult(FontAnswer);
+}

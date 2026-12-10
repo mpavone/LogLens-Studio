@@ -49,6 +49,10 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string? _search;
 
+    /// <summary>Go to line and bookmarks: "Waiting for indexing…", "No bookmarks"…; null when none.</summary>
+    [ObservableProperty]
+    private string? _navigation;
+
     /// <summary>Reads the document's current state (cheap: no I/O).</summary>
     public void Update(LogDocument doc, bool follow)
     {

@@ -198,7 +198,7 @@ public sealed partial class LogTextView : Control
             InvalidateArrange();
             InvalidateVisual();
         }
-        else if (change.Property == HighlighterProperty)
+        else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty)
         {
             InvalidateVisual();
         }
@@ -270,6 +270,7 @@ public sealed partial class LogTextView : Control
         bool deferred = false;
         var shaping = new Stopwatch();
         var highlighter = Highlighter;
+        var bookmarks = Bookmarks;
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
         {
             for (int i = 0; i < rendered; i++)
@@ -312,6 +313,8 @@ public sealed partial class LogTextView : Control
                 if (gutter > 0)
                     shaped.LineNumber.Draw(context,
                         new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
+                if (bookmarks is not null && bookmarks.Contains(line.DocumentLine))
+                    DrawBookmark(context, y, s.LineHeight, s.CharWidth, gutter);
             }
             using (context.PushClip(_textRect))
                 DrawCaret(context, s.Foreground);

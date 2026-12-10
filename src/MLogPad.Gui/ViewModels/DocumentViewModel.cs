@@ -146,6 +146,10 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>View › Follow (Ctrl+Shift+F).</summary>
+    [RelayCommand]
+    private void ToggleFollow() => Follow = !Follow;
+
     /// <summary>A message shown above the text until dismissed (binary file, reload, rotation, refused copy).</summary>
     [ObservableProperty]
     private string? _notification;
@@ -225,6 +229,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Search.Cancel();
         FindAll.Cancel();
+        CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
@@ -273,7 +278,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 // Follow keeps the view at the end: there is no position to restore.
                 _restoreRow = Follow ? null : TopRow;
                 ResetViewState(Follow ? long.MaxValue : TopRow);
-                Notification = ReloadedNotice;
+                Notification = ReloadedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
                 break;
@@ -282,7 +287,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 _rowsVersion = Rows.Version;
                 _restoreRow = null;
                 ResetViewState(Follow ? long.MaxValue : 0);
-                Notification = RotatedNotice;
+                Notification = RotatedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
                 break;
@@ -291,6 +296,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 break;
         }
         RestoreTopRow(final: e.Kind == DocumentChangeKind.IndexCompleted);
+        ContinueGoToLine();
 
         long count = Rows.RowCount;
         bool grew = count > _lastRowCount;

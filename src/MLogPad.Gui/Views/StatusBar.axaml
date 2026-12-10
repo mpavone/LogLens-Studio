@@ -10,6 +10,8 @@
     </Style>
   </UserControl.Styles>
   <StackPanel Orientation="Horizontal">
+    <TextBlock Text="{Binding Navigation}"
+               IsVisible="{Binding Navigation, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding Search}" IsVisible="{Binding Search, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding ExternalChange}"

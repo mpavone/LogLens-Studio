@@ -20,6 +20,7 @@ public partial class DocumentView : UserControl
     private static readonly TimeSpan HorizontalRestoreWindow = TimeSpan.FromSeconds(1);
 
     private DocumentViewModel? _vm;
+    private MainWindowViewModel? _main;
     private double? _pendingHorizontal;      // horizontal offset to restore once the lines are measured
     private DateTime _pendingUntil;
     private long _restoredTop;
@@ -40,10 +41,13 @@ public partial class DocumentView : UserControl
         // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
-        // Esc in the text view cancels a copy (the view handles it) or else a running search; Esc in the bar closes it.
+        // Esc in the text view cancels a copy (the view handles it) or else a running search and a go-to waiting for
+        // the index; Esc in the bar closes it.
         TextView.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None) _vm?.Search.Cancel();
+            if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
+            _vm?.Search.Cancel();
+            _vm?.CancelGoToLine();
         };
     }
 
@@ -66,6 +70,7 @@ public partial class DocumentView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
+        BindWindow(TopLevel.GetTopLevel(this)?.DataContext as MainWindowViewModel);
         Bind(DataContext as DocumentViewModel);
     }
 
@@ -73,7 +78,27 @@ public partial class DocumentView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         _attached = false;
+        BindWindow(null);
         Bind(null);
+    }
+
+    /// <summary>In the main window, the font and the line numbers follow its view model (View menu).</summary>
+    private void BindWindow(MainWindowViewModel? main)
+    {
+        if (ReferenceEquals(main, _main)) return;
+        if (_main is not null) _main.PropertyChanged -= OnMainPropertyChanged;
+        _main = main;
+        if (main is null) return;
+        main.PropertyChanged += OnMainPropertyChanged;
+        ApplySettings(main.Settings);
+        TextView.ShowLineNumbers = main.ShowLineNumbers;
+    }
+
+    private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_main is not { } main) return;
+        if (e.PropertyName == nameof(MainWindowViewModel.Settings)) ApplySettings(main.Settings);
+        else if (e.PropertyName == nameof(MainWindowViewModel.ShowLineNumbers)) TextView.ShowLineNumbers = main.ShowLineNumbers;
     }
 
     private void Bind(DocumentViewModel? vm)
@@ -93,6 +118,7 @@ public partial class DocumentView : UserControl
         TextView.Document = vm?.Document;
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
+        TextView.Bookmarks = vm?.Bookmarks;
         if (vm is null) return;
         Restore(vm);
         vm.SelectionRequested += OnSelectionRequested;
@@ -207,7 +233,8 @@ public partial class DocumentView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(DocumentViewModel.Rows) && sender is DocumentViewModel vm && ReferenceEquals(vm, _vm))
-            TextView.Rows = vm.Rows;
+        if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
+        if (e.PropertyName == nameof(DocumentViewModel.Rows)) TextView.Rows = vm.Rows;
+        else if (e.PropertyName == nameof(DocumentViewModel.Bookmarks)) TextView.Bookmarks = vm.Bookmarks;
     }
 }

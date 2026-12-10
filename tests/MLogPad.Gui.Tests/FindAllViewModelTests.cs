@@ -290,6 +290,52 @@ public sealed class FindAllViewModelTests
     });
 
     [Fact]
+    public void AFindAllWithNoMatches_WhileFiltered_TurnsTheFilterOff_AndKeepsTheCaretLine() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = Log(100_000, 10);
+        var (vm, window, view) = await ShowAsync(log);
+        await using var _ = vm;
+        vm.Search.Pattern = "match";
+        await vm.RunFindAllCommand.ExecuteAsync(null);
+        vm.FilterEnabled = true;
+        await RenderUntilAsync(window, () => view.Rows == vm.FindAll.Results && view.LastFrame.TextRows > 0, "filtered frame");
+        view.Select(new TextPosition(500, 2), new TextPosition(500, 4), reveal: true);   // line 5009
+        await RenderUntilAsync(window, () => InView(view, 500), "row 500");
+
+        vm.Search.Pattern = "no such text";
+        await vm.RunFindAllCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, vm.FindAll.MatchingLines);
+        Assert.False(vm.FilterEnabled);   // spec: no results, no filter (never a blank view)
+        Assert.IsType<DocumentRowSource>(vm.Rows);
+        await RenderUntilAsync(window, () => view.Rows == vm.Rows && view.LastFrame.TextRows > 0, "unfiltered frame");
+        Assert.Equal(new TextPosition(5009, 2), view.Selection.Anchor);
+        Assert.Equal(new TextPosition(5009, 4), view.Selection.Caret);
+        Assert.True(InView(view, 5009), $"top {view.Viewport.TopRow}");
+        window.Close();
+    });
+
+    [Fact]
+    public void ActivatingAHitBeyondTheDisplayCap_PutsTheCaretAtTheTruncationMarker() => HeadlessApp.RunAsync(async () =>
+    {
+        // Line 1: 70,000 'x' then "match" — the hit is past the 64 KiB display cap.
+        using var log = new TempLog("first\n" + new string('x', 70_000) + " match\nlast\n");
+        var vm = await DocumentViewModel.OpenAsync(log.Path, LockMode.None, new AppSettings(), CancellationToken.None);
+        await using var _ = vm;
+        await vm.Document.WaitForIndexAsync(Ct);
+        vm.Search.Pattern = "match";
+        await vm.RunFindAllCommand.ExecuteAsync(null);
+        Assert.Equal(1, vm.FindAll.MatchingLines);
+
+        await vm.FindAll.ActivateAsync(vm.FindAll.Items[0]);
+
+        int shown = vm.Document.GetLine(1, VisibleLineCache.MaxDisplayBytes).Text.Length;
+        Assert.Equal(VisibleLineCache.MaxDisplayBytes, shown);   // ASCII: one char per byte, cut at the cap
+        Assert.Equal(new TextPosition(1, shown), vm.SelectionAnchor);
+        Assert.Equal(new TextPosition(1, shown), vm.SelectionCaret);
+    });
+
+    [Fact]
     public void ActivatingAResult_CentersItsLine_AndSelectsTheHit_InBothViews() => HeadlessApp.RunAsync(async () =>
     {
         using var log = Log(100_000, 10);

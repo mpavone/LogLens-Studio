@@ -1,0 +1,151 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using CommunityToolkit.Mvvm.Input;
+using MLogPad.Gui.TextView;
+
+namespace MLogPad.Gui.ViewModels;
+
+/// <summary>
+/// Go to line and bookmarks of a tab. Both work on document lines: in the filtered view a go-to lands on the nearest
+/// shown line (at or after the line asked, else the last shown one) and says so; the bookmark keys visit the bookmarks
+/// whose lines are shown. Bookmarks live in memory, per tab, and are cleared by a reload or rotation.
+/// </summary>
+public partial class DocumentViewModel
+{
+    public const string WaitingForIndexNotice = "Waiting for indexing… (Esc to cancel)";
+    public const string NoBookmarksNotice = "No bookmarks";
+    public const string NoShownBookmarksNotice = "No bookmarks in the filtered view";
+    /// <summary>Appended to the reload/rotation notification when bookmarks were cleared.</summary>
+    public const string BookmarksClearedSuffix = " — bookmarks cleared";
+
+    private ImmutableSortedSet<long> _bookmarks = ImmutableSortedSet<long>.Empty;
+    private PendingGoTo? _pendingGoTo;
+
+    /// <summary>A go-to waiting for the index to reach its line.</summary>
+    private sealed class PendingGoTo(long line)
+    {
+        public long Line { get; } = line;
+        public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>Test seam: replaces <see cref="MLogPad.Core.Documents.LogDocument.IsIndexComplete"/>.</summary>
+    internal Func<bool>? IndexCompleteOverride { get; set; }
+
+    private bool IndexComplete => IndexCompleteOverride?.Invoke() ?? Document.IsIndexComplete;
+
+    /// <summary>Bookmarked document lines (0-based), in order; a new set after each change
+    /// (<see cref="System.ComponentModel.INotifyPropertyChanged.PropertyChanged"/>).</summary>
+    public IReadOnlySet<long> Bookmarks => _bookmarks;
+
+    /// <summary>Puts the caret at the start of 1-based <paramref name="oneBasedLine"/>, centered. The line is clamped to
+    /// the file; a line the index has not reached yet is gone to once it has (the status says "Waiting for indexing…";
+    /// <see cref="CancelGoToLine"/>, Esc or another go-to cancel the wait). Completes with true once the caret moved,
+    /// false when cancelled or the file is empty.</summary>
+    public Task<bool> GoToLine(long oneBasedLine)
+    {
+        CancelGoToLine();
+        long line = oneBasedLine <= 1 ? 0 : oneBasedLine - 1;
+        if (line < Document.LineCount || IndexComplete) return Task.FromResult(GoToDocumentLine(line));
+        var pending = new PendingGoTo(line);
+        _pendingGoTo = pending;
+        Status.Navigation = WaitingForIndexNotice;
+        return pending.Done.Task;
+    }
+
+    /// <summary>Stops a go-to waiting for the index (it completes with false).</summary>
+    public void CancelGoToLine()
+    {
+        if (_pendingGoTo is not { } pending) return;
+        _pendingGoTo = null;
+        Status.Navigation = null;
+        pending.Done.TrySetResult(false);
+    }
+
+    /// <summary>After each document change: the waiting go-to goes once its line is indexed or indexing ended.</summary>
+    private void ContinueGoToLine()
+    {
+        if (_pendingGoTo is not { } pending) return;
+        if (pending.Line >= Document.LineCount && !IndexComplete) return;
+        _pendingGoTo = null;
+        pending.Done.TrySetResult(GoToDocumentLine(pending.Line));
+    }
+
+    private bool GoToDocumentLine(long line)
+    {
+        Status.Navigation = null;
+        long lines = Document.LineCount;
+        if (lines == 0) return false;
+        line = Math.Min(line, lines - 1);
+        var rows = Rows;
+        long count = rows.RowCount;
+        if (count == 0) return false;
+        long row = rows.RowOfLine(line);
+        if (row < 0) row = count - 1;   // after the last shown line (filtered view)
+        long shown = rows.DocumentLine(row);
+        if (shown != line)
+            Status.Navigation = string.Create(CultureInfo.InvariantCulture,
+                $"Line {line + 1:N0} is not in the filtered view — went to line {shown + 1:N0}");
+        SelectCentered(new TextPosition(row, 0), new TextPosition(row, 0));
+        return true;
+    }
+
+    /// <summary>Adds or removes the bookmark of the caret's line (Ctrl+F2).</summary>
+    [RelayCommand]
+    public void ToggleBookmark()
+    {
+        long line = Rows.DocumentLine(SelectionCaret.Row);
+        if (line < 0) return;
+        SetBookmarks(_bookmarks.Contains(line) ? _bookmarks.Remove(line) : _bookmarks.Add(line));
+    }
+
+    /// <summary>Goes to the next bookmark after the caret's line, wrapping to the first (F2).</summary>
+    [RelayCommand]
+    public void NextBookmark() => GoToBookmark(forward: true);
+
+    /// <summary>Goes to the previous bookmark before the caret's line, wrapping to the last (Shift+F2).</summary>
+    [RelayCommand]
+    public void PreviousBookmark() => GoToBookmark(forward: false);
+
+    private void GoToBookmark(bool forward)
+    {
+        Status.Navigation = null;
+        var rows = Rows;
+        long current = rows.DocumentLine(SelectionCaret.Row);
+        // Bookmarks are few (set by hand): a scan is fine. Only bookmarks on shown lines are visited.
+        long? first = null, next = null;
+        foreach (long line in forward ? _bookmarks : _bookmarks.Reverse())
+        {
+            if (!IsShown(rows, line)) continue;
+            first ??= line;
+            if (next is null && (forward ? line > current : line < current)) next = line;
+        }
+        if (first is null)
+        {
+            Status.Navigation = _bookmarks.Count == 0 ? NoBookmarksNotice : NoShownBookmarksNotice;
+            return;
+        }
+        long target = next ?? first.Value;   // wraps
+        long row = rows.RowOfLine(target);
+        SelectCentered(new TextPosition(row, 0), new TextPosition(row, 0));
+    }
+
+    private static bool IsShown(IRowSource rows, long line)
+    {
+        long row = rows.RowOfLine(line);
+        return row >= 0 && rows.DocumentLine(row) == line;
+    }
+
+    /// <summary>Reload or rotation: the bookmarks' line numbers mean nothing now. True when there were some.</summary>
+    private bool ClearBookmarks()
+    {
+        if (_bookmarks.IsEmpty) return false;
+        SetBookmarks(ImmutableSortedSet<long>.Empty);
+        return true;
+    }
+
+    private void SetBookmarks(ImmutableSortedSet<long> bookmarks)
+    {
+        _bookmarks = bookmarks;
+        OnPropertyChanged(nameof(Bookmarks));
+    }
+}

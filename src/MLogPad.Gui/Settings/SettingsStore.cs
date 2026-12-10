@@ -40,6 +40,11 @@ public sealed class SettingsStore
             s = s with { RecentFiles = [] };
             fixes.Add("recentFiles");
         }
+        else if (RecentFileList.Normalize(s.RecentFiles) is var recent && !recent.SequenceEqual(s.RecentFiles))
+        {
+            s = s with { RecentFiles = recent };   // blank entries, duplicates, more than the maximum
+            fixes.Add("recentFiles");
+        }
         if (s.TabWidth is < 1 or > 16)
         {
             s = s with { TabWidth = 4 };

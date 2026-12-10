@@ -22,7 +22,7 @@ public sealed class App : Application
             // Load off the UI thread; startup does not block on disk.
             var (settings, warning) = Task.Run(store.Load).GetAwaiter().GetResult();
             Settings = settings;
-            var vm = new MainWindowViewModel { Settings = settings, StatusMessage = warning };
+            var vm = new MainWindowViewModel { Settings = settings, Store = store, StatusMessage = warning };
             desktop.MainWindow = new MainWindow { DataContext = vm };
             // Files open off the UI thread; each failure (even an unexpected one) is reported per file in a dialog
             // once the window is visible, and the remaining files still open.

@@ -38,9 +38,7 @@ public sealed class HighlightTests
         Assert.Empty(HighlightSpans.For(pathological, matcher));   // times out
         // Disabled from now on: even a line it would match cheaply gets no spans (no frame stalls again).
         Assert.Empty(HighlightSpans.For("aa", matcher));
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Empty(HighlightSpans.For(pathological, matcher));
-        Assert.True(sw.ElapsedMilliseconds < 15, $"took {sw.ElapsedMilliseconds} ms");
+        Assert.True(HighlightSpans.IsDisabled(matcher));   // behaviour, not time: the matcher is never run again
         // Another matcher of the same query is not affected.
         var fresh = TextMatcher.Create(new SearchQuery(@"^(a+)+$", SearchMode.Regex) { RegexTimeout = TimeSpan.FromMilliseconds(20) });
         Assert.Equal([(0, 2)], HighlightSpans.For("aa", fresh));
