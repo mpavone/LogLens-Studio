@@ -23,12 +23,14 @@ public static class CliApp
             ProcessTerminationTimeout = null,
         };
 
-        var parse = root.Parse(args);
+        var parse = root.Parse(BareFileAsView(args, root));
         if (parse.Errors.Count > 0)
         {
             foreach (var e in parse.Errors) console.Error.WriteLine(e.Message);
-            // Show usage on stderr so the user sees what is expected.
-            await root.Parse(["--help"]).InvokeAsync(new InvocationConfiguration { Output = console.Error, Error = console.Error }, ct);
+            var command = parse.CommandResult.Command;
+            console.Error.WriteLine(command is RootCommand
+                ? "Run 'mlogpad --help' for usage."
+                : $"Run 'mlogpad {command.Name} --help' for usage.");
             return ExitError;
         }
 
@@ -42,29 +44,34 @@ public static class CliApp
         }
     }
 
+    /// <summary>
+    /// Bare `mlogpad [options] &lt;file&gt;` means `mlogpad view [options] &lt;file&gt;`: when no argument names a
+    /// command (subcommand names win over a file named like a command) and help or version is not asked
+    /// for. Rewriting before parsing keeps the root free of a file argument, which System.CommandLine
+    /// would otherwise show in the usage of every subcommand.
+    /// </summary>
+    internal static string[] BareFileAsView(string[] args, RootCommand root)
+    {
+        if (args.Length == 0) return args;
+        foreach (var a in args)
+        {
+            if (a is "-h" or "-?" or "--help" or "/?" or "/h" or "--version") return args;
+            if (root.Subcommands.Any(c => c.Name == a)) return args;
+        }
+        return ["view", .. args];
+    }
+
     private static RootCommand BuildRoot(CliConsole console)
     {
         var common = new CommonOptions();
-        var root = new RootCommand("mlogpad - read-only command-line access to large log files.");
-
-        // Bare `mlogpad <file>` = view. Subcommand names win over a file named like a command.
-        var file = new Argument<string?>("file")
-        {
-            Description = "Log file to view (same as `mlogpad view <file>`).",
-            Arity = ArgumentArity.ZeroOrOne,
-        };
-        root.Arguments.Add(file);
-        common.AddTo(root);
+        var root = new RootCommand(
+            "mlogpad - read-only command-line access to large log files.\n" +
+            "mlogpad <file> is the same as mlogpad view <file>.");
         root.SetAction(async (pr, ct) =>
         {
-            var path = pr.GetValue(file);
-            if (path is null)
-            {
-                console.Error.WriteLine("mlogpad: missing command or file");
-                await root.Parse(["--help"]).InvokeAsync(new InvocationConfiguration { Output = console.Error, Error = console.Error }, ct);
-                return ExitError;
-            }
-            return await Commands.LinesCommand.RunAsync(console, common, pr, path, [], ct).ConfigureAwait(false);
+            console.Error.WriteLine("mlogpad: missing command or file");
+            await root.Parse(["--help"]).InvokeAsync(new InvocationConfiguration { Output = console.Error, Error = console.Error }, ct);
+            return ExitError;
         });
 
         root.Subcommands.Add(Commands.LinesCommand.Build(console, common));

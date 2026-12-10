@@ -57,4 +57,57 @@ public class CliAppTests
         Assert.Equal(2, r.Exit);
         Assert.Equal("mlogpad: missing.log: No such file or directory" + Environment.NewLine, r.Err);
     }
+
+    [Theory]
+    [InlineData("tail")]
+    [InlineData("head")]
+    [InlineData("lines")]
+    [InlineData("stats")]
+    public void SubcommandHelp_ShowsOnlyItsOwnFileArgument(string cmd)
+    {
+        var r = CliRunner.Run(cmd, "--help");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains($" {cmd} <file>", r.Out); // root name is the test host here
+        Assert.DoesNotContain("[<file>]", r.Out);
+        Assert.Single(r.Out.Split('\n'), l => l.TrimStart().StartsWith("<file>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RootHelp_HasNoFileArgument_MentionsBareFile()
+    {
+        var r = CliRunner.Run("--help");
+        Assert.DoesNotContain("[<file>]", r.Out);
+        Assert.Contains("mlogpad <file>", r.Out);
+    }
+
+    [Fact]
+    public void ParseError_InSubcommand_PointsToItsHelp_NotRootHelp()
+    {
+        var r = CliRunner.Run("head");
+        Assert.Equal(2, r.Exit);
+        Assert.Contains("Run 'mlogpad head --help' for usage.", r.Err);
+        Assert.DoesNotContain("Commands:", r.Err);
+    }
+
+    [Fact]
+    public void BareFile_WithOptions_Views()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "a\nb\n");
+            var r = CliRunner.Run("--lock", "detached", path);
+            Assert.Equal(0, r.Exit);
+            Assert.Equal("a\nb\n", r.Out);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void BareFile_NamedLikeCommand_CommandWins()
+    {
+        var r = CliRunner.Run("stats");
+        Assert.Equal(2, r.Exit);
+        Assert.Contains("Run 'mlogpad stats --help' for usage.", r.Err);
+    }
 }
