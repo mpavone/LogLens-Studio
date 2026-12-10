@@ -122,6 +122,110 @@ public class LogDocumentChangeTests
     }
 
     [Fact]
+    public async Task Rotation_WithFollow_OldFileGrowthIndexedBeforeSwitch()
+    {
+        using var f = TempFile.WithText("old 1\n");
+        string moved = f.Path + ".1";
+        try
+        {
+            using var doc = await OpenIndexed(f.Path, Manual);
+            doc.Follow = true;
+            var seen = new ConcurrentQueue<DocumentChangedEventArgs>();
+            doc.Changed += (_, e) => seen.Enqueue(e);
+            var events = new EventLog(doc);
+            List<string>? atSwitch = null;
+            long generationAtSwitch = -1;
+            doc.BeforeFollowSwitch = _ =>
+            {
+                generationAtSwitch = doc.Generation;
+                atSwitch = [.. Enumerable.Range(0, (int)doc.LineCount).Select(i => doc.GetLine(i).Text)];
+                return Task.CompletedTask;
+            };
+
+            // Growth and rotation within one poll: the monitor reports only the rotation.
+            f.AppendText("old 2\nold 3\n");
+            File.Move(f.Path, moved);
+            File.WriteAllText(f.Path, "fresh\n");
+            await doc.CheckForChangesAsync();
+            var rotated = await events.WaitFor(DocumentChangeKind.Rotated);
+            await doc.WaitForIndexAsync(Ct);
+
+            Assert.Equal(["old 1", "old 2", "old 3"], atSwitch);
+            Assert.Equal(0, generationAtSwitch);
+            Assert.Equal(1, doc.Generation);
+            Assert.Equal(1, rotated.Generation);
+            Assert.Equal("fresh", doc.GetLine(0).Text);
+            var kinds = seen.Select(e => e.Kind).Where(k => k is DocumentChangeKind.Appended or DocumentChangeKind.Rotated);
+            Assert.Equal([DocumentChangeKind.Appended, DocumentChangeKind.Rotated], kinds);
+        }
+        finally
+        {
+            File.Delete(moved);
+        }
+    }
+
+    [Fact]
+    public async Task Rotation_WithFollow_SwitchWaitsForHook_AndSurvivesItsFailure()
+    {
+        using var f = TempFile.WithText("old\n");
+        string moved = f.Path + ".1";
+        try
+        {
+            using var doc = await OpenIndexed(f.Path, Manual);
+            doc.Follow = true;
+            var events = new EventLog(doc);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            doc.BeforeFollowSwitch = async _ =>
+            {
+                await release.Task;
+                throw new InvalidOperationException("consumer failed");
+            };
+
+            File.Move(f.Path, moved);
+            File.WriteAllText(f.Path, "fresh\n");
+            var check = doc.CheckForChangesAsync();
+            await Task.Delay(100, Ct);
+            Assert.False(check.IsCompleted);
+            Assert.Equal(0, doc.Generation);
+            Assert.Equal("old", doc.GetLine(0).Text);
+
+            release.SetResult();
+            await check;
+            await events.WaitFor(DocumentChangeKind.Rotated);
+            await doc.WaitForIndexAsync(Ct);
+            Assert.Equal(1, doc.Generation);
+            Assert.Equal("fresh", doc.GetLine(0).Text);
+        }
+        finally
+        {
+            File.Delete(moved);
+        }
+    }
+
+    [Fact]
+    public async Task Reload_IncrementsGeneration_EventCarriesIt()
+    {
+        using var f = TempFile.WithText("a\nb\n");
+        using var doc = await OpenIndexed(f.Path, Manual);
+        var events = new EventLog(doc);
+        Assert.Equal(0, doc.Generation);
+
+        f.Truncate(0);
+        f.AppendText("x\n");
+        await doc.CheckForChangesAsync();
+        var reloaded = await events.WaitFor(DocumentChangeKind.Reloaded);
+        await doc.WaitForIndexAsync(Ct);
+
+        Assert.Equal(1, reloaded.Generation);
+        Assert.Equal(1, doc.Generation);
+
+        f.AppendText("y\n");
+        await doc.CheckForChangesAsync();
+        var appended = await events.WaitFor(DocumentChangeKind.Appended);
+        Assert.Equal(1, appended.Generation);
+    }
+
+    [Fact]
     public async Task Rotation_WithoutFollow_StaysOnOldFile()
     {
         using var f = TempFile.WithText("old 1\nold 2\n");

@@ -12,7 +12,7 @@ namespace MLogPad.Core.Documents;
 /// </summary>
 /// <remarks>
 /// <para><b>Reload safety.</b> Everything derived from one file content (encoding, line index,
-/// scanner) lives in a <see cref="Generation"/>. A reload or rotation never clears an index in
+/// scanner) lives in a <see cref="GenerationState"/>. A reload or rotation never clears an index in
 /// place: it builds a new generation and publishes it with one reference write. Every reader
 /// captures the current generation once per call, so it works on a consistent (possibly
 /// superseded) index and never races <see cref="LineIndex.Clear"/>. Bytes are read through the
@@ -36,17 +36,19 @@ public sealed class LogDocument : ITextDocument, IDisposable
     private static readonly TimeSpan DisposeWait = TimeSpan.FromSeconds(5);
 
     /// <summary>Encoding, index and scanner of one file content; replaced as a whole, never cleared.</summary>
-    private sealed class Generation
+    private sealed class GenerationState
     {
         private long _scanEnd = long.MaxValue; // effective end of the latest scan of this generation
 
-        public Generation(DetectedEncoding encoding, int scanBufferSize)
+        public GenerationState(DetectedEncoding encoding, int scanBufferSize)
         {
             Encoding = encoding;
             Units = new CodeUnits(encoding);
             Scanner = new LineScanner(Index, encoding, scanBufferSize);
         }
 
+        /// <summary>Assigned under _stateLock before the generation is published; 0 for the first.</summary>
+        public long Id { get; set; }
         public DetectedEncoding Encoding { get; }
         public CodeUnits Units { get; }
         public LineIndex Index { get; } = new();
@@ -68,11 +70,12 @@ public sealed class LogDocument : ITextDocument, IDisposable
     private readonly SemaphoreSlim _checkGate = new(1, 1);
     private readonly CancellationTokenSource _monitorCts = new();
 
-    private Generation _gen;               // published with Volatile.Write under _stateLock
+    private GenerationState _gen;          // published with Volatile.Write under _stateLock
     private FileChangeMonitor _monitor;    // used only inside a check (behind _checkGate)
     private bool _rotationPending;         // a rotation was seen but not followed yet (check-only)
     private FileChange? _pendingReload;    // a reload the monitor reported but that failed (check-only)
     private long _length;
+    private long _lastGenerationId;        // under _stateLock
     private int _pendingScans;             // queued + running indexing runs
     private CancellationTokenSource _indexCts = new();
     private Task _indexTask = Task.CompletedTask; // latest link of the indexing chain
@@ -92,7 +95,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         _source = source;
         _monitor = monitor;
         _length = length;
-        _gen = new Generation(encoding, options.ScanBufferSize);
+        _gen = new GenerationState(encoding, options.ScanBufferSize);
         _cacheSource = new RetainedLengthSource(new BusyTolerantSource(source));
         _cache = new BlockCache(_cacheSource, options.BlockSize, options.CacheBudgetBytes);
         _events = new SerialEventDispatcher(this, () => Changed);
@@ -170,6 +173,26 @@ public sealed class LogDocument : ITextDocument, IDisposable
     public bool IsDeleted => _isDeleted;
 
     public event EventHandler<DocumentChangedEventArgs>? Changed;
+
+    /// <summary>Identifies the current content: 0 for the content opened, incremented each time a
+    /// reload or rotation replaces it (with the matching <see cref="DocumentChangeKind.Reloaded"/> or
+    /// <see cref="DocumentChangeKind.Rotated"/> event carrying the new value). Line numbers are only
+    /// comparable within one generation: a reader that reads the generation before and after a
+    /// <see cref="TryGetLine"/> and sees the same value knows the line belongs to it.</summary>
+    public long Generation => Current.Id;
+
+    /// <summary>
+    /// <see cref="Follow"/> only: called when a rotation is about to be followed, after the old
+    /// file's growth up to its end (read through the still-open handle) has been indexed and
+    /// published, and before the document switches to the new file. The switch waits for the
+    /// returned task, so a consumer can finish reading the old content (e.g. `tail -f` prints its
+    /// last lines). It runs inside the change check: it must not wait for
+    /// <see cref="CheckForChangesAsync"/> or <see cref="ChangeLockMode"/>. The token is cancelled by
+    /// <see cref="Dispose"/>; an exception is traced and the switch goes ahead.
+    /// With <see cref="LockMode.Detached"/> there is no handle to the old file: its growth since the
+    /// last check is lost and the hook sees the content as last indexed.
+    /// </summary>
+    public Func<CancellationToken, Task>? BeforeFollowSwitch { get; set; }
 
     /// <summary>
     /// Reopens the file with <paramref name="mode"/> (see <see cref="FileSource.ChangeLockMode"/>).
@@ -301,7 +324,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         _source.Dispose();
     }
 
-    private Generation Current => Volatile.Read(ref _gen);
+    private GenerationState Current => Volatile.Read(ref _gen);
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     private static DetectedEncoding DetectEncoding(IByteSource source, long length, LogDocumentOptions options)
@@ -394,7 +417,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             _cache.InvalidateFrom(change.OldLength);
             Volatile.Write(ref _length, change.NewLength);
             if (_source.LockMode == LockMode.Detached) ClearDeleted(); // a file is at the path again
-            Raise(DocumentChangeKind.Appended, change.OldLength, change.NewLength);
+            Raise(DocumentChangeKind.Appended, change.OldLength, change.NewLength, Current.Id);
             QueueScan(Current);
         }
     }
@@ -405,13 +428,13 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// change is kept and retried at the next check: the monitor has already accepted it.</summary>
     private void Reload(FileChange change)
     {
-        Generation generation;
+        GenerationState generation;
         long length;
         try
         {
             ReloadFault?.Invoke();
             length = _source.Length;
-            generation = new Generation(DetectEncoding(_source, length, _options), _options.ScanBufferSize);
+            generation = new GenerationState(DetectEncoding(_source, length, _options), _options.ScanBufferSize);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -427,19 +450,18 @@ public sealed class LogDocument : ITextDocument, IDisposable
             _cache.Clear();
             Volatile.Write(ref _length, length);
             if (_source.LockMode == LockMode.Detached) ClearDeleted();
-            Raise(DocumentChangeKind.Reloaded, change.OldLength, length);
+            generation.Id = ++_lastGenerationId;
+            Raise(DocumentChangeKind.Reloaded, change.OldLength, length, generation.Id);
             Publish(generation);
         }
     }
 
-    /// <summary>Rotation with Follow: once the current scan is done, open the new file at the path
-    /// with the same lock mode and swap it in (source, cache, monitor, index). If the new file
-    /// cannot be opened yet, the document counts as deleted and the next check retries.</summary>
+    /// <summary>Rotation with Follow: open the new file at the path with the same lock mode, finish
+    /// the old content (index its growth to its end, then <see cref="BeforeFollowSwitch"/>) and swap
+    /// the new file in (source, cache, monitor, index). If the new file cannot be opened yet, the
+    /// document counts as deleted and the next check retries.</summary>
     private async Task SwitchToPathAsync()
     {
-        long oldLength = ByteLength;
-        await Volatile.Read(ref _indexTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
         FileSource file;
         try
         {
@@ -454,8 +476,13 @@ public sealed class LogDocument : ITextDocument, IDisposable
         bool swapped = false;
         try
         {
+            IndexOldFileToEnd();
+            await Volatile.Read(ref _indexTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await RunBeforeFollowSwitchAsync().ConfigureAwait(false);
+            long oldLength = ByteLength;
+
             long length = file.Length;
-            var generation = new Generation(DetectEncoding(file, length, _options), _options.ScanBufferSize);
+            var generation = new GenerationState(DetectEncoding(file, length, _options), _options.ScanBufferSize);
             var monitor = new FileChangeMonitor(file);
             lock (_stateLock)
             {
@@ -469,13 +496,46 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 _pendingReload = null;
                 ClearDeleted();
                 Volatile.Write(ref _length, length);
-                Raise(DocumentChangeKind.Rotated, oldLength, length);
+                generation.Id = ++_lastGenerationId;
+                Raise(DocumentChangeKind.Rotated, oldLength, length, generation.Id);
                 Publish(generation);
             }
         }
         finally
         {
             if (!swapped) file.Dispose();
+        }
+    }
+
+    /// <summary>Rotation: the monitor reports the rotation, not growth of the old file since the
+    /// last check. Queue the indexing of that growth, read through the still-open handle (Detached
+    /// has none: the path already leads to the new file).</summary>
+    private void IndexOldFileToEnd()
+    {
+        if (_source.LockMode == LockMode.Detached) return;
+        long end;
+        try
+        {
+            end = _source.Length;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        long known = ByteLength;
+        if (end > known) OnGrew(new FileChange(FileChangeKind.Grew, known, end));
+    }
+
+    private async Task RunBeforeFollowSwitchAsync()
+    {
+        if (BeforeFollowSwitch is not { } hook) return;
+        try
+        {
+            await hook(_monitorCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Trace.TraceWarning($"BeforeFollowSwitch of '{Path}' failed, switching anyway: {e.Message}");
         }
     }
 
@@ -488,7 +548,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             long length = ByteLength;
             // The file may now report 0 bytes (Detached, path gone): keep cached blocks readable.
             _cacheSource.Retain(length);
-            Raise(DocumentChangeKind.Deleted, length, length);
+            Raise(DocumentChangeKind.Deleted, length, length, Current.Id);
         }
     }
 
@@ -507,7 +567,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     }
 
     /// <summary>Caller holds _stateLock. Queues the generation's first scan, then makes it current.</summary>
-    private void Publish(Generation generation)
+    private void Publish(GenerationState generation)
     {
         QueueScan(generation);
         Volatile.Write(ref _gen, generation);
@@ -633,7 +693,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     /// <summary>Caller holds _stateLock. Chains a scan of <paramref name="generation"/> after the
     /// latest run, so an index never has two writers.</summary>
-    private void QueueScan(Generation generation)
+    private void QueueScan(GenerationState generation)
     {
         Interlocked.Increment(ref _pendingScans);
         var previous = _indexTask;
@@ -642,7 +702,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         Volatile.Write(ref _indexTask, Task.Run(() => RunIndexingAsync(previous, generation, ct)));
     }
 
-    private async Task RunIndexingAsync(Task previous, Generation g, CancellationToken ct)
+    private async Task RunIndexingAsync(Task previous, GenerationState g, CancellationToken ct)
     {
         try
         {
@@ -667,7 +727,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                     lastReport = clock.Elapsed;
                     lock (_stateLock)
                     {
-                        if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, scanned);
+                        if (!ct.IsCancellationRequested) Raise(DocumentChangeKind.IndexProgress, length, scanned, g.Id);
                     }
                 });
             }
@@ -689,25 +749,25 @@ public sealed class LogDocument : ITextDocument, IDisposable
             if (Volatile.Read(ref _pendingScans) == 0 && ReferenceEquals(g, Current) && g.Index.ScannedBytes >= g.ScanEnd)
             {
                 long final = ByteLength;
-                Raise(DocumentChangeKind.IndexCompleted, final, final);
+                Raise(DocumentChangeKind.IndexCompleted, final, final, g.Id);
             }
         }
     }
 
     /// <summary>Where the scanner stops for <paramref name="length"/>: whole code units after the preamble.</summary>
-    private static long EffectiveScanEnd(Generation g, long length)
+    private static long EffectiveScanEnd(GenerationState g, long length)
     {
         long pre = g.Encoding.PreambleLength;
         return length <= pre ? 0 : length - (length - pre) % g.Units.Size;
     }
 
     /// <summary>Queues the event for the background dispatcher; never runs handlers here.</summary>
-    private void Raise(DocumentChangeKind kind, long oldLength, long newLength) =>
-        _events.Post(new DocumentChangedEventArgs(kind, oldLength, newLength));
+    private void Raise(DocumentChangeKind kind, long oldLength, long newLength, long generation) =>
+        _events.Post(new DocumentChangedEventArgs(kind, oldLength, newLength, generation));
 
     // ---- Line reading ----
 
-    private long FindNextLineStart(Generation g, long byteOffset)
+    private long FindNextLineStart(GenerationState g, long byteOffset)
     {
         int unit = g.Units.Size;
         long pre = g.Encoding.PreambleLength;
@@ -738,7 +798,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
         };
     }
 
-    private static long IndexedLineStartingAt(Generation g, long start)
+    private static long IndexedLineStartingAt(GenerationState g, long start)
     {
         if (start >= g.Index.ScannedBytes) return -1;
         long l = g.Index.FindLine(start);
@@ -750,7 +810,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// is the next line start from the index, or -1. Never throws for offsets beyond the file:
     /// whatever can still be read is returned.
     /// </summary>
-    private LineText ReadLineCore(Generation g, long start, long line, int maxBytes, long knownNext)
+    private LineText ReadLineCore(GenerationState g, long start, long line, int maxBytes, long knownNext)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
         int unit = g.Units.Size;
@@ -843,7 +903,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
 
     /// <summary>Start of the LF or CRLF that ends just before <paramref name="next"/>, or
     /// <paramref name="next"/> itself when the line has no terminator (end of file).</summary>
-    private long TerminatorStart(Generation g, long start, long next)
+    private long TerminatorStart(GenerationState g, long start, long next)
     {
         int unit = g.Units.Size;
         Span<byte> tail = stackalloc byte[4];
@@ -859,7 +919,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// when the file ends first; <see cref="LfUndetermined"/> after <see cref="MaxForwardSearchBytes"/>
     /// without either (keeps the caller's thread from walking a huge unindexed line).
     /// </summary>
-    private long FindLf(Generation g, long from)
+    private long FindLf(GenerationState g, long from)
     {
         byte[] buf = ArrayPool<byte>.Shared.Rent(ForwardScanChunk);
         try
