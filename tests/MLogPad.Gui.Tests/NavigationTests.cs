@@ -579,7 +579,7 @@ public sealed class NavigationTests
                      "_Previous Bookmark", "_Search", "_Find…", "Find _All" })
             Assert.Contains(h, headers);
         var export = window.GetLogicalDescendants().OfType<MenuItem>().Single(m => (m.Header as string) == "_Export…");
-        Assert.False(export.Command?.CanExecute(null) ?? true);   // Task 12
+        Assert.False(export.Command?.CanExecute(null) ?? true);   // no tab: nothing to export
     });
 
     [Fact]

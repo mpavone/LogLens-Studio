@@ -9,4 +9,8 @@ public interface IAppDialogs
     Task<IReadOnlyList<string>> PickFilesToOpenAsync();
     Task<long?> AskLineNumberAsync(long knownLines, bool indexing);
     Task<FontChoice?> AskFontAsync(FontChoice current);
+
+    /// <summary>Asks where to export (the platform's save picker, which confirms overwriting): a local path, or null
+    /// when cancelled. <paramref name="folder"/> is where the picker starts (null = its default).</summary>
+    Task<string?> PickExportTargetAsync(string suggestedName, string? folder);
 }

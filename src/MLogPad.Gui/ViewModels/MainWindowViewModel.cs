@@ -40,6 +40,7 @@ public partial class MainWindowViewModel : ObservableObject
     internal IUserPrompt TabPrompt { get; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
     private DocumentViewModel? _selectedTab;
 
     [ObservableProperty]
@@ -148,14 +149,6 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>File › Open Recent.</summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task OpenRecent(string? path) => path is null ? Task.CompletedTask : OpenFileAsync(path);
-
-    /// <summary>File › Export… — Task 12; disabled until then.</summary>
-    [RelayCommand(CanExecute = nameof(CanExport))]
-    private static void Export()
-    {
-    }
-
-    private static bool CanExport() => false;
 
     /// <summary>Go › Go to Line… (Ctrl+G): asks the 1-based line and goes there in the selected tab.</summary>
     [RelayCommand]

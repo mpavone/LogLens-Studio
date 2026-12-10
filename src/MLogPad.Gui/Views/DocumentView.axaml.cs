@@ -37,17 +37,18 @@ public partial class DocumentView : UserControl
         TextView.Selection.Changed += OnSelectionChanged;
         TextView.CopyProgress += OnCopyProgress;
         TextView.CopyEnded += (_, _) => _vm?.Status.SetCopyProgress(null);
-        TextView.CopyTooLarge += (_, _) => _vm?.OnCopyTooLarge();
+        TextView.CopyTooLarge += OnCopyTooLarge;
         // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
-        // Esc in the text view cancels a copy (the view handles it) or else a running search and a go-to waiting for
-        // the index; Esc in the bar closes it.
+        // Esc in the text view cancels a copy (the view handles it) or else a running search, a go-to waiting for the
+        // index and an export; Esc in the bar closes it.
         TextView.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
             _vm?.Search.Cancel();
             _vm?.CancelGoToLine();
+            _vm?.CancelExport();
         };
     }
 
@@ -188,6 +189,14 @@ public partial class DocumentView : UserControl
 
     private void OnSelectionChanged(object? sender, EventArgs e) =>
         _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret);
+
+    /// <summary>A copy refused by the clipboard limit: in the main window, the export of the selection is offered.</summary>
+    private void OnCopyTooLarge(object? sender, EventArgs e)
+    {
+        if (_vm is not { } vm) return;
+        if (_main is { } main) _ = main.OfferExportSelectionAsync(vm);   // never throws
+        else vm.OnCopyTooLarge();
+    }
 
     private void OnCopyProgress(object? sender, double fraction)
     {

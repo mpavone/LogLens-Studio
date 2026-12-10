@@ -1,0 +1,170 @@
+using System.Diagnostics;
+using System.Text;
+using MLogPad.Core.Documents;
+using MLogPad.Gui.Settings;
+using MLogPad.Gui.TextView;
+
+namespace MLogPad.Gui.ViewModels;
+
+/// <summary>An export refused or aborted for a reason the user is told (the target is the open document, the lines
+/// changed meanwhile, a line too long to decode).</summary>
+public sealed class ExportException(string message) : Exception(message);
+
+/// <summary>
+/// Writes rows of a view (a selection, the filtered lines) to a new file, on the thread pool. The text is the decoded
+/// line content (as copy takes it): UTF-8 without BOM, lines ended with <c>\n</c>. Every row but the last is ended;
+/// the last one only when the range runs to <see cref="TextPosition.LineEnd"/> (whole rows; a selection ending inside
+/// its last row matches the copy text exactly). Char indexes on the first and last row refer to the display text, as
+/// in <see cref="SelectionText"/>: a line truncated for display is written whole (re-read with no cap), and an index at
+/// or beyond its displayed end stands for the end of the full line.
+/// The text goes to a temporary file next to the target (so the final move is a rename on the same volume), moved
+/// over the target when complete. Cancellation, an I/O error or a change of the rows (reload, rotation, another
+/// filter: <see cref="IRowSource.Version"/> or the document generation) deletes the temporary file and leaves the
+/// target untouched. The open document itself is never a valid target (compared as full paths).
+/// </summary>
+public static class ExportService
+{
+    internal const string SameFileMessage = "Cannot export to the open document itself — choose another file.";
+    internal const string ChangedMessage =
+        "The lines changed during the export (the file was reloaded or the view changed). Nothing was written.";
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>Exports rows <paramref name="firstRow"/>..<paramref name="lastRow"/> (whole lines, each ended with
+    /// <c>\n</c>) of the rows' current version.</summary>
+    /// <returns>The number of lines written.</returns>
+    public static Task<long> ExportAsync(ITextDocument doc, IRowSource rows, long firstRow, long lastRow,
+        string targetPath, IProgress<double>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        return ExportAsync(doc, rows, rows.Version, new TextPosition(firstRow, 0),
+            new TextPosition(lastRow, TextPosition.LineEnd), targetPath, progress, ct);
+    }
+
+    /// <summary>Exports the text between <paramref name="start"/> and <paramref name="end"/> (in either order) of rows
+    /// numbered by <paramref name="version"/>. Progress (rows done / rows, 0..1) is reported at most once per
+    /// <paramref name="progressInterval"/> (default 100 ms).</summary>
+    /// <returns>The number of lines written (a last row contributing nothing is not counted).</returns>
+    /// <exception cref="ExportException">The target is the document; the rows changed.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    public static Task<long> ExportAsync(ITextDocument doc, IRowSource rows, long version, TextPosition start,
+        TextPosition end, string targetPath, IProgress<double>? progress, CancellationToken ct,
+        TimeSpan? progressInterval = null)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+        if (start > end) (start, end) = (end, start);
+        string target = RecentFileList.FullPath(targetPath);
+        if (doc is LogDocument ld && RecentFileList.PathComparer.Equals(target, RecentFileList.FullPath(ld.Path)))
+            return Task.FromException<long>(new ExportException(SameFileMessage));
+        var interval = progressInterval ?? TimeSpan.FromMilliseconds(100);
+        return Task.Run(() => Export(doc, rows, version, start, end, target, progress, interval, ct), ct);
+    }
+
+    private static long Export(ITextDocument doc, IRowSource rows, long version, TextPosition start, TextPosition end,
+        string target, IProgress<double>? progress, TimeSpan interval, CancellationToken ct)
+    {
+        Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
+        long gen = generation();
+        if (rows.Version != version) throw new ExportException(ChangedMessage);
+        var (temp, stream) = CreateTemp(target);
+        try
+        {
+            long lines;
+            using (stream)
+            {
+                // The writer is the only buffer (the stream has none), so a failed write leaves nothing to flush.
+                var writer = new StreamWriter(stream, Utf8NoBom, 1 << 16);
+                lines = WriteRows(doc, rows, version, start, end, writer, progress, interval, ct);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+            if (rows.Version != version || generation() != gen) throw new ExportException(ChangedMessage);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, target, overwrite: true);
+            return lines;
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
+    }
+
+    private static long WriteRows(ITextDocument doc, IRowSource rows, long version, TextPosition start,
+        TextPosition end, StreamWriter writer, IProgress<double>? progress, TimeSpan interval, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var nextReport = interval;
+        double total = end.Row - start.Row + 1;
+        long written = 0;
+        for (long row = start.Row; row <= end.Row; row++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (rows.Version != version || row >= rows.RowCount) throw new ExportException(ChangedMessage);
+            if (progress is not null && ((row - start.Row) & 255) == 0 && row > start.Row && clock.Elapsed >= nextReport)
+            {
+                progress.Report((row - start.Row) / total);
+                nextReport = clock.Elapsed + interval;
+            }
+            long docLine = rows.DocumentLine(row);
+            if (docLine < 0 || !doc.TryGetLine(docLine, out var shown, VisibleLineCache.MaxDisplayBytes))
+                throw new ExportException(ChangedMessage);
+
+            int from = row == start.Row ? start.CharIndex : 0;
+            int to = row == end.Row ? end.CharIndex : TextPosition.LineEnd;
+            string text = shown.Text;
+            if (shown.IsTruncated)
+            {
+                // Indexes at the end of the displayed part mean the end of the full line.
+                if (from >= text.Length) from = TextPosition.LineEnd;
+                if (to >= text.Length) to = TextPosition.LineEnd;
+                if (to == TextPosition.LineEnd && from != TextPosition.LineEnd)
+                {
+                    if (!doc.TryGetLine(docLine, out var full, int.MaxValue)) throw new ExportException(ChangedMessage);
+                    if (full.IsTruncated)
+                        throw new ExportException($"Line {docLine + 1:N0} is too long to export (over 2 GB).");
+                    text = full.Text;
+                }
+            }
+            from = Math.Min(from, text.Length);
+            int length = Math.Max(0, Math.Min(to, text.Length) - from);
+            bool ended = row < end.Row || end.CharIndex == TextPosition.LineEnd;
+            if (length == 0 && !ended) continue;   // a selection ending at the start of its last row
+            writer.Write(text.AsSpan(from, length));
+            if (ended) writer.Write('\n');
+            written++;
+        }
+        return written;
+    }
+
+    /// <summary><c>&lt;target&gt;.tmp</c>, or a unique name next to it when that file exists (never overwritten).</summary>
+    private static (string Path, FileStream Stream) CreateTemp(string target)
+    {
+        string path = target + ".tmp";
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return (path, new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0));
+            }
+            catch (IOException) when (attempt < 10 && File.Exists(path))
+            {
+                path = $"{target}.{Guid.NewGuid():N}.tmp";
+            }
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine($"ExportService: cannot delete {path}: {e.Message}");
+        }
+    }
+}

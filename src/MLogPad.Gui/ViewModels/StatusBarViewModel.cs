@@ -41,7 +41,7 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string _fileState = "";
 
-    /// <summary>A running operation, e.g. "Copying 42%"; null when none.</summary>
+    /// <summary>A running operation, e.g. "Copying 42%" or "Exporting 42% — Esc to cancel"; null when none.</summary>
     [ObservableProperty]
     private string? _activity;
 
@@ -70,6 +70,12 @@ public partial class StatusBarViewModel : ObservableObject
     public void SetCopyProgress(double? fraction) =>
         Activity = fraction is { } f
             ? $"Copying {((int)Math.Floor(Math.Clamp(f, 0, 1) * 100)).ToString(CultureInfo.InvariantCulture)}%"
+            : null;
+
+    /// <summary>Export progress (0..1) as "Exporting 42% — Esc to cancel"; null clears it.</summary>
+    public void SetExportProgress(double? fraction) =>
+        Activity = fraction is { } f
+            ? $"Exporting {((int)Math.Floor(Math.Clamp(f, 0, 1) * 100)).ToString(CultureInfo.InvariantCulture)}% — Esc to cancel"
             : null;
 
     /// <summary>1024-based units like the CLI's stats: bytes as an integer, larger values with one decimal.</summary>

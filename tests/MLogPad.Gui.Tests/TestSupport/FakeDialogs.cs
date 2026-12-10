@@ -26,6 +26,17 @@ internal sealed class FakeDialogs : IAppDialogs
         return Task.FromResult(LineAnswer);
     }
 
+    /// <summary>The save picker's answer (null = cancelled).</summary>
+    public string? ExportTarget { get; set; }
+    public List<(string SuggestedName, string? Folder)> ExportQuestions { get; } = [];
+
+    public Task<string?> PickExportTargetAsync(string suggestedName, string? folder)
+    {
+        ExportQuestions.Add((suggestedName, folder));
+        if (Failure is { } f) return Task.FromException<string?>(f);
+        return Task.FromResult(ExportTarget);
+    }
+
     public Task<FontChoice?> AskFontAsync(FontChoice current) =>
         Failure is { } f ? Task.FromException<FontChoice?>(f) : Task.FromResult(FontAnswer);
 }

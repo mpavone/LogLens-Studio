@@ -218,7 +218,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Copy refused by the clipboard limit (the export offer comes with Task 12).</summary>
+    /// <summary>Copy refused by the clipboard limit and the export offered instead declined (or not offered).</summary>
     public void OnCopyTooLarge() => Notification = CopyTooLargeNotice;
 
     [RelayCommand]
@@ -229,6 +229,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Search.Cancel();
         FindAll.Cancel();
+        CancelExport();
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
         _modifiedTimer.Dispose();
