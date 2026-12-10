@@ -63,14 +63,16 @@ public static class HeadlessApp
 
     private static void Wait(Task task)
     {
-        if (!task.Wait(Timeout)) throw new TimeoutException($"Headless UI body did not finish within {Timeout}.");
+        // Wait without throwing (Task.Wait would wrap a fault in AggregateException), then rethrow the original.
+        if (!((IAsyncResult)task).AsyncWaitHandle.WaitOne(Timeout))
+            throw new TimeoutException($"Headless UI body did not finish within {Timeout}.");
         task.GetAwaiter().GetResult();
     }
 
     private static T Wait<T>(Task<T> task)
     {
         Wait((Task)task);
-        return task.Result;
+        return task.GetAwaiter().GetResult();
     }
 
     /// <summary>Forces a render pass and returns the rendered frame of a shown top level (UI thread only).</summary>

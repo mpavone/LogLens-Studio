@@ -22,4 +22,28 @@ public sealed class HeadlessHarnessTests
         Action act = static () => HeadlessApp.Run(async () => { await Task.Yield(); });
         Assert.Throws<InvalidOperationException>(act);
     }
+
+    [Fact]
+    public void Run_Exception_PropagatesOriginalType() =>
+        Assert.Throws<FormatException>(() => HeadlessApp.Run(() => throw new FormatException("x")));
+
+    [Fact]
+    public void RunGeneric_Exception_PropagatesOriginalType() =>
+        Assert.Throws<FormatException>(() => HeadlessApp.Run<int>(() => throw new FormatException("x")));
+
+    [Fact]
+    public void RunAsync_Exception_PropagatesOriginalType() =>
+        Assert.Throws<FormatException>(() => HeadlessApp.RunAsync(async () =>
+        {
+            await Task.Yield();
+            throw new FormatException("x");
+        }));
+
+    [Fact]
+    public void RunAsyncGeneric_Exception_PropagatesOriginalType() =>
+        Assert.Throws<FormatException>(() => HeadlessApp.RunAsync<int>(async () =>
+        {
+            await Task.Yield();
+            throw new FormatException("x");
+        }));
 }
