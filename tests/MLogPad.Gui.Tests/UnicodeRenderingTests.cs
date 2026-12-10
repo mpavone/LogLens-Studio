@@ -117,6 +117,22 @@ public sealed class UnicodeRenderingTests
     });
 
     [Fact]
+    public void BomLessUtf8Corpus_ShowsReplacementChar_AndDecodesCjk() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = WriteCorpus(new UTF8Encoding(false));
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            Assert.NotEqual(0xEF, bytes[0]);
+            var (window, _, lines) = await RenderCorpusAsync(path);
+            Assert.Contains('�', lines["invalid-utf8"].Text);
+            Assert.Equal(DisplayOf("cjk"), lines["cjk"].Text);
+            window.Close();
+        }
+        finally { File.Delete(path); }
+    });
+
+    [Fact]
     public void ControlChars_AreVisibleSymbols() => HeadlessApp.RunAsync(async () =>
     {
         string path = WriteCorpus(new UTF8Encoding(true));

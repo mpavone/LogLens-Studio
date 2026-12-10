@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Unicode;
 
@@ -18,7 +19,7 @@ public static class EncodingDetector
         if (sample.StartsWith(Utf16BeBom)) return Make(TextEncodingKind.Utf16BE, 2, fallbackCodePage);
 
         var body = sampleIsWholeFile ? sample : sample[..(sample.Length - IncompleteTailLength(sample))];
-        return Utf8.IsValid(body)
+        return Utf8.IsValid(body) || IsMostlyUtf8(body)
             ? Make(TextEncodingKind.Utf8, 0, fallbackCodePage)
             : Make(TextEncodingKind.SingleByte, 0, fallbackCodePage);
     }
@@ -60,6 +61,28 @@ public static class EncodingDetector
             _ => Encoding.GetEncoding(codePage, EncoderFallback.ReplacementFallback, DecoderFallback.ReplacementFallback),
         };
         return new DetectedEncoding(kind, encoding, preamble);
+    }
+
+    /// <summary>Tolerant UTF-8 (spec 7.2): the count of well-formed multi-byte sequences is at least four times
+    /// the count of invalid sequences (one per U+FFFD the decoder would emit). ASCII counts as neither.</summary>
+    private static bool IsMostlyUtf8(ReadOnlySpan<byte> s)
+    {
+        long valid = 0, invalid = 0;
+        while (!s.IsEmpty)
+        {
+            if (s[0] < 0x80)
+            {
+                int ascii = s.IndexOfAnyInRange((byte)0x80, (byte)0xFF);
+                if (ascii < 0) break;
+                s = s[ascii..];
+                continue;
+            }
+            var status = Rune.DecodeFromUtf8(s, out _, out int consumed);
+            if (status == OperationStatus.Done) valid++;
+            else invalid++; // InvalidData, or NeedMoreData for a genuinely truncated whole-file tail
+            s = s[Math.Max(consumed, 1)..];
+        }
+        return valid >= 4 * invalid && valid > 0;
     }
 
     /// <summary>Length (0..3) of a trailing, incomplete-but-so-far-valid UTF-8 sequence.</summary>

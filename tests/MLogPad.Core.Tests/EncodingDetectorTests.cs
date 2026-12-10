@@ -125,4 +125,61 @@ public class EncodingDetectorTests
         byte[] sample = [0x63, 0x61, 0x66, 0xE9];
         Assert.Equal(TextEncodingKind.Utf8, EncodingDetector.Detect(sample, sampleIsWholeFile: false).Kind);
     }
+
+    private static byte[] Utf8WithInvalid(int validSequences, int invalidBytes)
+    {
+        var bytes = new List<byte>();
+        for (int i = 0; i < validSequences; i++)
+        {
+            bytes.AddRange(Encoding.UTF8.GetBytes(i % 2 == 0 ? "é" : "日本"));
+            bytes.Add(0x20);
+        }
+        for (int i = 0; i < invalidBytes; i++) { bytes.Add(0xFF); bytes.Add(0x20); }
+        return [.. bytes];
+    }
+
+    // "é" = 1 sequence, "日本" = 2 sequences: 40 iterations = 20 + 40 = 60 valid sequences.
+    [Theory]
+    [InlineData(40, 0, TextEncodingKind.Utf8)]
+    [InlineData(40, 1, TextEncodingKind.Utf8)]
+    [InlineData(40, 14, TextEncodingKind.Utf8)]        // 60 >= 4*14=56
+    [InlineData(40, 16, TextEncodingKind.SingleByte)]  // 60 <  4*16=64
+    [InlineData(40, 60, TextEncodingKind.SingleByte)]
+    public void Detect_TolerantUtf8_RatioRule(int iterations, int invalid, TextEncodingKind kind)
+        => Assert.Equal(kind, EncodingDetector.Detect(Utf8WithInvalid(iterations, invalid)).Kind);
+
+    [Fact]
+    public void Detect_TolerantUtf8_ExactlyFourTimes_IsUtf8()
+    {
+        // 4 valid sequences ("é" x4), 1 invalid byte: 4 >= 4*1.
+        byte[] sample = [.. Encoding.UTF8.GetBytes("éééé "), 0xFF];
+        Assert.Equal(TextEncodingKind.Utf8, EncodingDetector.Detect(sample).Kind);
+    }
+
+    [Fact]
+    public void Detect_TolerantUtf8_DecodesInvalidAsReplacement()
+    {
+        var d = EncodingDetector.Detect(Utf8WithInvalid(40, 1));
+        Assert.Contains('\uFFFD', d.Encoding.GetString(Utf8WithInvalid(40, 1)));
+    }
+
+    [Fact]
+    public void Detect_Windows1252Text_IsSingleByte()
+    {
+        byte[] sample = Encoding.GetEncoding(1252).GetBytes(string.Concat(Enumerable.Repeat("Café résumé naïve ", 20)));
+        Assert.Contains((byte)0xE9, sample);
+        Assert.Equal(TextEncodingKind.SingleByte, EncodingDetector.Detect(sample).Kind);
+    }
+
+    [Fact]
+    public void Detect_AsciiWithOneInvalidByte_IsSingleByte()
+        => Assert.Equal(TextEncodingKind.SingleByte,
+            EncodingDetector.Detect([.. "plain ascii text "u8.ToArray(), 0xFF]).Kind);
+
+    [Fact]
+    public void Detect_TolerantUtf8_TruncatedTailStillIgnored()
+    {
+        byte[] sample = [.. Utf8WithInvalid(40, 1), 0xE6, 0x97]; // cut inside "日"
+        Assert.Equal(TextEncodingKind.Utf8, EncodingDetector.Detect(sample).Kind);
+    }
 }
