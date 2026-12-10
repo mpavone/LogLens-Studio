@@ -356,4 +356,16 @@ public class LogDocumentTests
         var buf = new byte[1 << 20];
         while (fs.Read(buf, 0, buf.Length) > 0) { }
     }
+
+    [Fact]
+    public void Open_Detached_FileHeldExclusively_ThrowsFileLockException()
+    {
+        // Linux/macOS: .NET's FileShare.None takes an flock that the Detached read's shared flock
+        // conflicts with; Windows: a sharing violation. Either way the open cannot read the sample.
+        using var f = TempFile.WithText("abc\n");
+        using var holder = new FileStream(f.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var ex = Assert.Throws<MLogPad.Core.IO.FileLockException>(() =>
+            LogDocument.Open(f.Path, new LogDocumentOptions { LockMode = MLogPad.Core.IO.LockMode.Detached }));
+        Assert.Equal(MLogPad.Core.IO.LockMode.Detached, ex.RequestedMode);
+    }
 }

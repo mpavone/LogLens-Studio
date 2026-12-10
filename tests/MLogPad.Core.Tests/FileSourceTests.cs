@@ -208,4 +208,20 @@ public class FileSourceTests
         Assert.Throws<IOException>(() =>
             new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None));
     }
+
+    [Theory]
+    [InlineData(LockMode.Detached)]
+    [InlineData(LockMode.None)]
+    [InlineData(LockMode.Write)]
+    [InlineData(LockMode.Exclusive)]
+    public void Open_Directory_ThrowsPathIsDirectory(LockMode mode)
+    {
+        var dir = Directory.CreateTempSubdirectory("mlogpad-dir").FullName;
+        try
+        {
+            var ex = Assert.Throws<PathIsDirectoryException>(() => FileSource.Open(dir, mode));
+            Assert.Equal(dir, ex.Path);
+        }
+        finally { Directory.Delete(dir); }
+    }
 }

@@ -110,4 +110,56 @@ public class CliAppTests
         Assert.Equal(2, r.Exit);
         Assert.Contains("Run 'mlogpad stats --help' for usage.", r.Err);
     }
+
+    [Theory]
+    [InlineData("detached")]
+    [InlineData("none")]
+    [InlineData("write")]
+    [InlineData("exclusive")]
+    public void Directory_Exit2_IsADirectory(string lockMode)
+    {
+        var dir = Directory.CreateTempSubdirectory("mlogpad-dir").FullName;
+        try
+        {
+            var r = CliRunner.Run("lines", "--lock", lockMode, dir, "1");
+            Assert.Equal(2, r.Exit);
+            Assert.Equal($"mlogpad: {dir}: Is a directory" + Environment.NewLine, r.Err);
+            Assert.Equal("", r.Out);
+        }
+        finally { Directory.Delete(dir); }
+    }
+
+    [Fact]
+    public void Detached_FileHeldExclusively_ReportsLocked()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "a\n");
+            using var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var r = CliRunner.Run("lines", "--lock", "detached", path);
+            Assert.Equal(2, r.Exit);
+            Assert.Equal($"mlogpad: {path}: File is locked by another process (detached)" + Environment.NewLine, r.Err);
+        }
+        finally { File.Delete(path); }
+    }
+
+    public static TheoryData<Exception, string> ReportedExceptions => new()
+    {
+        { new MLogPad.Core.IO.FileLockException("f.log", MLogPad.Core.IO.LockMode.Exclusive, new IOException("busy")),
+            "mlogpad: f.log: File is locked by another process (exclusive)" },
+        { new UnauthorizedAccessException("Access to the path 'f.log' is denied."), "mlogpad: f.log: Permission denied" },
+        { new MLogPad.Core.IO.PathIsDirectoryException("f.log"), "mlogpad: f.log: Is a directory" },
+        { new FileNotFoundException("gone"), "mlogpad: f.log: No such file or directory" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ReportedExceptions))]
+    public void Report_MapsExceptionsToMessages(Exception ex, string expected)
+    {
+        var err = new StringWriter();
+        var console = new CliConsole(new StringWriter(), err, new StringReader(""), true, false);
+        Assert.Equal(2, CliApp.Report(console, ex, "f.log"));
+        Assert.Equal(expected + Environment.NewLine, err.ToString());
+    }
 }

@@ -106,6 +106,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// <see cref="EncodingDetector.SampleSize"/> bytes, starts background indexing and, when
     /// <see cref="LogDocumentOptions.MonitorChanges"/> is set, background change monitoring.
     /// </summary>
+    /// <exception cref="FileLockException">The file cannot be opened with the requested lock mode, or
+    /// (Detached) another process holds it exclusively so its first bytes cannot be read.</exception>
+    /// <exception cref="PathIsDirectoryException"><paramref name="path"/> is a directory.</exception>
     public static LogDocument Open(string path, LogDocumentOptions? options = null) =>
         Open(path, options, startIndexing: true);
 
@@ -125,6 +128,12 @@ public sealed class LogDocument : ITextDocument, IDisposable
             if (startIndexing) doc.StartIndexing();
             if (options.MonitorChanges) doc.StartMonitoring();
             return doc;
+        }
+        catch (FileBusyException e)
+        {
+            // Detached, and another process holds the file exclusively: the encoding sample cannot be read.
+            file.Dispose();
+            throw new FileLockException(path, options.LockMode, e);
         }
         catch
         {

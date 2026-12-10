@@ -21,12 +21,15 @@ public sealed class FileSource : IByteSource, IDisposable
         _opener = opener;
     }
 
+    /// <exception cref="PathIsDirectoryException"><paramref name="path"/> is a directory (any lock mode;
+    /// the OS would report it as access denied, and Detached would not notice at all).</exception>
     public static FileSource Open(string path, LockMode lockMode = LockMode.None) =>
         Open(path, lockMode, OpenOsHandle);
 
     /// <summary>Test seam: lets tests control how handles are opened.</summary>
     internal static FileSource Open(string path, LockMode lockMode, Func<string, LockMode, SafeFileHandle> opener)
     {
+        if (Directory.Exists(path)) throw new PathIsDirectoryException(path);
         var source = new FileSource(path, opener);
         try
         {

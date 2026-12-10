@@ -88,21 +88,27 @@ public static class CliApp
     {
         if (ex is OperationCanceledException) return ExitCancelled;
 
-        var message = ex switch
-        {
-            FileNotFoundException or DirectoryNotFoundException => "No such file or directory",
-            UnauthorizedAccessException => "Permission denied",
-            FileLockException l => $"File is locked by another process ({l.RequestedMode.ToString().ToLowerInvariant()})",
-            _ => ex.Message,
-        };
         // Option-level problems (encoding, pattern) are not about a particular file.
         var prefix = file is null || ex is UnsupportedEncodingException or InvalidSearchPatternException
             ? "mlogpad: " : $"mlogpad: {file}: ";
-        console.Error.WriteLine(prefix + message);
-        if (ex is not (FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or FileLockException
-            or UnsupportedEncodingException or InvalidSearchPatternException)
-            && Environment.GetEnvironmentVariable("MLOGPAD_DEBUG") == "1")
+        console.Error.WriteLine(prefix + Describe(ex));
+        if (!IsExpected(ex) && Environment.GetEnvironmentVariable("MLOGPAD_DEBUG") == "1")
             console.Error.WriteLine(ex.ToString());
         return ExitError;
     }
+
+    /// <summary>The user-facing message for an exception (without the `mlogpad: file: ` prefix).</summary>
+    internal static string Describe(Exception ex) => ex switch
+    {
+        FileNotFoundException or DirectoryNotFoundException => "No such file or directory",
+        PathIsDirectoryException => "Is a directory",
+        UnauthorizedAccessException => "Permission denied",
+        FileLockException l => $"File is locked by another process ({l.RequestedMode.ToString().ToLowerInvariant()})",
+        _ => ex.Message,
+    };
+
+    /// <summary>Conditions a user causes (no stack trace even with MLOGPAD_DEBUG=1).</summary>
+    private static bool IsExpected(Exception ex) => ex is FileNotFoundException or DirectoryNotFoundException
+        or PathIsDirectoryException or UnauthorizedAccessException or FileLockException
+        or UnsupportedEncodingException or InvalidSearchPatternException;
 }
