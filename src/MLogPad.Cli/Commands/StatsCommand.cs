@@ -69,7 +69,9 @@ internal static class StatsCommand
         writer.WriteLine($"Lines: {doc.LineCount.ToString(inv)}");
         writer.WriteLine($"Encoding: {EncodingName(doc.Encoding)}");
         writer.WriteLine($"Line endings: {LineEndings(doc.LfCount, doc.CrLfCount)}");
-        writer.WriteLine($"Longest line: {longestBytes.ToString(inv)} bytes (line {(longestLine + 1).ToString(inv)})");
+        writer.WriteLine(doc.LineCount == 0
+            ? "Longest line: none"
+            : $"Longest line: {longestBytes.ToString(inv)} bytes (line {(longestLine + 1).ToString(inv)})");
         writer.WriteLine($"Indexing time: {indexMs.ToString(inv)} ms");
     }
 
@@ -79,7 +81,8 @@ internal static class StatsCommand
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         double value = bytes;
         int unit = 0;
-        while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
+        // Compare what is printed (one decimal): 1048575 bytes is "1.0 MB", not "1024.0 KB".
+        while (Math.Round(value, 1, MidpointRounding.AwayFromZero) >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
         return unit == 0
             ? $"{bytes.ToString(CultureInfo.InvariantCulture)} B"
             : $"{value.ToString("0.0", CultureInfo.InvariantCulture)} {units[unit]}";

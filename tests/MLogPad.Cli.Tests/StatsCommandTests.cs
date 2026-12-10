@@ -118,4 +118,23 @@ public class StatsCommandTests : IDisposable
         Assert.Contains("nope.log: No such file or directory", r.Err);
         Assert.Contains($"File: {a}", r.Out);
     }
+
+    [Fact]
+    public void EmptyFile_LongestLineNone()
+    {
+        var r = CliRunner.Run("stats", Make("empty.log", ""));
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("none", Value(r.Out, "Longest line"));
+        Assert.Equal("0", Value(r.Out, "Lines"));
+    }
+
+    [Theory]
+    [InlineData(0, "0 B")]
+    [InlineData(1023, "1023 B")]
+    [InlineData(1024, "1.0 KB")]
+    [InlineData(1048575, "1.0 MB")]        // 1023.999 KB rounds to 1024.0: next unit
+    [InlineData(1048524, "1023.9 KB")]
+    [InlineData(1073741823, "1.0 GB")]
+    public void HumanSize_PromotesUnitWhenRoundedValueReaches1024(long bytes, string expected) =>
+        Assert.Equal(expected, Commands.StatsCommand.HumanSize(bytes));
 }

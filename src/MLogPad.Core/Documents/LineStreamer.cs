@@ -12,10 +12,12 @@ public delegate bool LineAction(long line, ReadOnlySpan<char> text);
 /// (unlike calling <see cref="ITextDocument.GetLine"/> per line). The text is exactly what
 /// <c>GetLine(line, int.MaxValue).Text</c> returns: whole lines, without LF or CR+LF. A line longer than the
 /// buffer is read whole through <see cref="ITextDocument.GetLine"/>.
+/// Only indexed lines are delivered: a range reaching past <see cref="ITextDocument.LineCount"/> (e.g. while
+/// indexing is still running, or bytes appended after the last indexed line) is clipped to it.
 /// </summary>
 public static class LineStreamer
 {
-    public const int DefaultBufferSize = 1 << 20;
+    internal const int DefaultBufferSize = 1 << 20;
     private const int InitialCharBuffer = 4096;
 
     /// <summary>Passes lines <paramref name="firstLine"/> .. <paramref name="firstLine"/> + <paramref name="count"/> - 1

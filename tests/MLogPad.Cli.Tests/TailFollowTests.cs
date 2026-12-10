@@ -3,6 +3,8 @@ using MLogPad.Cli.Tests.TestSupport;
 
 namespace MLogPad.Cli.Tests;
 
+/// <summary>`tail -f` against a file changed while it runs: waits on wall-clock polling, so timing-sensitive.</summary>
+[Trait("Category", "Timing")]
 public class TailFollowTests : IDisposable
 {
     private const int PollMs = 50;

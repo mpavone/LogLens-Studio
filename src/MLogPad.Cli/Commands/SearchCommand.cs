@@ -160,13 +160,15 @@ internal static class SearchCommand
     private static async Task<long> SearchStdinAsync(TextReader input, TextMatcher matcher, LineWriter writer, Options o,
         string? display, CancellationToken ct)
     {
-        int capacity = o.Context + 1;
-        var ring = new string[capacity];
+        // The last Context+1 lines, line i at i % capacity. It grows with the lines read (a huge -C
+        // costs nothing up front); until full, index i % capacity == i is the next free slot.
+        long capacity = (long)o.Context + 1;
+        var ring = new List<string>();
         long current = -1, matches = 0;
         var printer = new SearchPrinter(writer, (long line, out string text) =>
         {
             bool ok = line >= 0 && line <= current && line > current - capacity;
-            text = ok ? ring[line % capacity] : "";
+            text = ok ? ring[(int)(line % capacity)] : "";
             return ok;
         }, o.LineNumbers, o.Context, display);
 
@@ -174,7 +176,8 @@ internal static class SearchCommand
         while (o.Max > 0 && await ReadLineAsync(input, ct).ConfigureAwait(false) is { } text)
         {
             current++;
-            ring[current % capacity] = text;
+            if (ring.Count < capacity) ring.Add(text);
+            else ring[(int)(current % capacity)] = text;
             if (matches >= o.Max)
             {
                 printer.NonMatch(current);

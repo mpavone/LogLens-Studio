@@ -63,6 +63,7 @@ public class InterruptTests
 
     [Fact]
     [Trait("Category", "Process")]
+    [Trait("Category", "Timing")]
     public async Task Process_SigInt_DuringBlockedStdinRead_Exit130()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "SIGINT delivery via kill(1) is Unix-only");

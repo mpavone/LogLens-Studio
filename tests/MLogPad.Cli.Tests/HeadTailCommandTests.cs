@@ -169,6 +169,7 @@ public class HeadTailCommandTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Timing")]
     public async Task Head_OnLargeFile_PrintsFirstLineWithoutWaitingForIndex()
     {
         var path = Path.Combine(_dir, "big.log");

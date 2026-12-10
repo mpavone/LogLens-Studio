@@ -189,8 +189,12 @@ public sealed class LogDocument : ITextDocument, IDisposable
     /// <summary>Identifies the current content: 0 for the content opened, incremented each time a
     /// reload or rotation replaces it (with the matching <see cref="DocumentChangeKind.Reloaded"/> or
     /// <see cref="DocumentChangeKind.Rotated"/> event carrying the new value). Line numbers are only
-    /// comparable within one generation: a reader that reads the generation before and after a
-    /// <see cref="TryGetLine"/> and sees the same value knows the line belongs to it.</summary>
+    /// comparable within one generation.
+    /// <para>It is not a read barrier: the file can be replaced before the document notices and
+    /// publishes the new generation, so a reader that captured the old generation may read bytes of
+    /// the new file during the swap. Consumers must re-check <see cref="Generation"/> after reading and
+    /// discard what they read when it changed; an unchanged value narrows the window but does not
+    /// prove the bytes came from the old file.</para></summary>
     public long Generation => Current.Id;
 
     /// <summary>

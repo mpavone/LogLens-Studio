@@ -15,7 +15,9 @@ namespace MLogPad.Cli.Commands;
 /// next line index) and prints. It wakes on a signal or at least once per poll interval, so a stale
 /// partial line is noticed without new events.</para>
 /// <para>Lines are printed only while <see cref="LogDocument.Generation"/> equals the cursor's, read
-/// before and after each line, so a line of replaced content is never printed at the old position.
+/// before and after each line, so a line read across a published replacement is not printed at the old
+/// position (a replacement the document has not noticed yet can still slip through: see
+/// <see cref="LogDocument.Generation"/>).
 /// A rotation is held (<see cref="LogDocument.BeforeFollowSwitch"/>) until the loop has printed the
 /// old file to its end.</para>
 /// </remarks>

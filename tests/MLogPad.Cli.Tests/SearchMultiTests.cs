@@ -166,4 +166,24 @@ public class SearchMultiTests : IDisposable
         }
         finally { FileArgumentsTests.RestoreDir(noperm); }
     }
+
+    [Fact]
+    public void Stdin_MaxContext_PrintsAllLines()
+    {
+        var r = CliRunner.RunWithStdin("a\nhit\nb\n", "search", "hit", "-C", "2147483647", "-n");
+        Assert.Equal("", r.Err);
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("1-a\n2:hit\n3-b\n", r.Out);
+    }
+
+    [Fact]
+    public void Stdin_HugeContext_BufferSizedByLinesRead()
+    {
+        long before = GC.GetTotalAllocatedBytes(precise: true);
+        var r = CliRunner.RunWithStdin("a\nhit\n", "search", "hit", "-C", "100000000");
+        long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("a\nhit\n", r.Out);
+        Assert.True(allocated < 200_000_000, $"allocated {allocated:N0} bytes for 2 lines of input"); // was 800 MB up front
+    }
 }
