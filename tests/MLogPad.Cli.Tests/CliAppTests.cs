@@ -162,4 +162,17 @@ public class CliAppTests
         Assert.Equal(2, CliApp.Report(console, ex, "f.log"));
         Assert.Equal(expected + Environment.NewLine, err.ToString());
     }
+
+    [Fact]
+    public void GlobalOptionBeforeCommand_StillApplies()
+    {
+        var dir = Directory.CreateTempSubdirectory("mlogpad-dir").FullName;
+        try
+        {
+            var r = CliRunner.Run("--lock", "detached", "lines", dir, "1");
+            Assert.Equal(2, r.Exit);
+            Assert.Equal($"mlogpad: {dir}: Is a directory" + Environment.NewLine, r.Err);
+        }
+        finally { Directory.Delete(dir); }
+    }
 }

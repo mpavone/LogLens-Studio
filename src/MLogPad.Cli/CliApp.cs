@@ -67,6 +67,7 @@ public static class CliApp
         var root = new RootCommand(
             "mlogpad - read-only command-line access to large log files.\n" +
             "mlogpad <file> is the same as mlogpad view <file>.");
+        common.AddTo(root); // `mlogpad --lock detached lines f 1`: global options may precede the command
         root.SetAction(async (pr, ct) =>
         {
             console.Error.WriteLine("mlogpad: missing command or file");
