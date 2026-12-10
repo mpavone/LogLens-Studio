@@ -1,0 +1,19 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:MLogPad.Gui.ViewModels"
+        x:Class="MLogPad.Gui.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="MLogPad" Width="1100" Height="700">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Padding="8,2">
+      <TextBlock Text="{Binding StatusMessage}" />
+    </Border>
+    <TabControl ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
+      <TabControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:DocumentViewModel">
+          <TextBlock Text="{Binding Title}" />
+        </DataTemplate>
+      </TabControl.ItemTemplate>
+    </TabControl>
+  </DockPanel>
+</Window>
