@@ -7,7 +7,8 @@ internal static class FileArguments
 {
     /// <summary>
     /// Expands operands. Only the file-name part may contain '*' or '?'; matches are sorted
-    /// ordinally. A pattern with no match yields an entry with <see cref="FileArgument.Error"/> set.
+    /// ordinally. A pattern with no match, or whose directory cannot be listed, yields an entry with
+    /// <see cref="FileArgument.Error"/> set.
     /// </summary>
     public static IReadOnlyList<FileArgument> Expand(IEnumerable<string> args)
     {
@@ -22,10 +23,19 @@ internal static class FileArguments
             var dir = Path.GetDirectoryName(arg);
             var searchDir = string.IsNullOrEmpty(dir) ? "." : dir;
             var matches = new List<string>();
-            if (Directory.Exists(searchDir))
+            try
             {
-                foreach (var f in Directory.EnumerateFiles(searchDir, name))
-                    matches.Add(string.IsNullOrEmpty(dir) ? Path.GetFileName(f) : Path.Combine(dir, Path.GetFileName(f)));
+                if (Directory.Exists(searchDir))
+                {
+                    foreach (var f in Directory.EnumerateFiles(searchDir, name))
+                        matches.Add(string.IsNullOrEmpty(dir) ? Path.GetFileName(f) : Path.Combine(dir, Path.GetFileName(f)));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // An unreadable directory is an error for this argument only; the others still run.
+                result.Add(new FileArgument(arg, null, false, CliApp.Describe(ex)));
+                continue;
             }
             if (matches.Count == 0)
             {

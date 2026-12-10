@@ -6,6 +6,32 @@ public class FileArgumentsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, true);
 
+    /// <summary>A directory that cannot be listed; null where that cannot be arranged (Windows, root).</summary>
+    internal static string? MakeUnlistableDir(string parent)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        var dir = Directory.CreateDirectory(Path.Combine(parent, "noperm")).FullName;
+        File.WriteAllText(Path.Combine(dir, "x.log"), "error\n");
+        File.SetUnixFileMode(dir, UnixFileMode.None);
+        try
+        {
+            _ = Directory.EnumerateFiles(dir).ToList();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return dir;
+        }
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); // root
+        return null;
+    }
+
+    /// <summary>Lets the test directory be deleted again.</summary>
+    internal static void RestoreDir(string? dir)
+    {
+        if (dir is not null && !OperatingSystem.IsWindows())
+            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
     [Fact]
     public void PlainName_PassesThrough()
     {
@@ -39,5 +65,24 @@ public class FileArgumentsTests : IDisposable
         var r = Assert.Single(FileArguments.Expand(["-"]));
         Assert.True(r.IsStdin);
         Assert.Null(r.Path);
+    }
+
+    [Fact]
+    public void Glob_UnlistableDirectory_ErrorForThatArgumentOnly()
+    {
+        var noperm = MakeUnlistableDir(_dir);
+        Assert.SkipWhen(noperm is null, "needs a Unix directory the test user cannot list");
+        try
+        {
+            var glob = Path.Combine(noperm!, "*.log");
+            var a = Path.Combine(_dir, "a.log");
+            var r = FileArguments.Expand([glob, a]);
+            Assert.Equal(2, r.Count);
+            Assert.Equal(glob, r[0].Display);
+            Assert.Null(r[0].Path);
+            Assert.Equal("Permission denied", r[0].Error);
+            Assert.Equal(a, r[1].Path);
+        }
+        finally { RestoreDir(noperm); }
     }
 }

@@ -149,4 +149,21 @@ public class SearchMultiTests : IDisposable
         Assert.Equal("0\n", CliRunner.Run("search", "error", a, "-c", "-m", "0").Out);
         Assert.Equal($"{a}:0\n{b}:0\n", CliRunner.Run("search", "error", a, b, "-c", "-m", "0").Out);
     }
+
+    [Fact]
+    public void GlobInUnlistableDirectory_OtherFilesStillSearched_Exit2()
+    {
+        var noperm = FileArgumentsTests.MakeUnlistableDir(_dir);
+        Assert.SkipWhen(noperm is null, "needs a Unix directory the test user cannot list");
+        try
+        {
+            var glob = Path.Combine(noperm!, "*.log");
+            var a = Make("a.log", "error 1\nok\n");
+            var r = CliRunner.Run("search", "error", glob, a);
+            Assert.Equal(2, r.Exit);
+            Assert.Equal($"{a}:error 1\n", r.Out);
+            Assert.Equal($"mlogpad: {glob}: Permission denied" + Environment.NewLine, r.Err);
+        }
+        finally { FileArgumentsTests.RestoreDir(noperm); }
+    }
 }
