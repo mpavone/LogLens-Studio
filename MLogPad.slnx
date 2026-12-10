@@ -3,9 +3,11 @@
     <Project Path="benchmarks/MLogPad.Benchmarks/MLogPad.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/MLogPad.Cli/MLogPad.Cli.csproj" />
     <Project Path="src/MLogPad.Core/MLogPad.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/MLogPad.Cli.Tests/MLogPad.Cli.Tests.csproj" />
     <Project Path="tests/MLogPad.Core.Tests/MLogPad.Core.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
