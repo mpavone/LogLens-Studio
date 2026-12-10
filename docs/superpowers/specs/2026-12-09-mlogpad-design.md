@@ -170,9 +170,12 @@ logger's rotation fail.
 
 ### 7.2 Encoding and line endings
 
-- Detection: BOM (UTF-8, UTF-16 LE/BE); without BOM, validate a sample as UTF-8,
-  otherwise fall back to a single-byte code page (Windows-1252 default **[call]**,
-  configurable; requires `CodePagesEncodingProvider`). User can override encoding.
+- Detection: BOM (UTF-8, UTF-16 LE/BE); without BOM, a sample is checked as UTF-8
+  **tolerantly** (product owner decision, 2026-12-10): it is UTF-8 if it is valid UTF-8, or
+  if its valid multi-byte UTF-8 sequences are at least 4 times its invalid sequences
+  (so a few corrupted bytes in a UTF-8 log show as U+FFFD instead of turning the whole file
+  into mojibake); otherwise fall back to a single-byte code page (Windows-1252 default
+  **[call]**, configurable; requires `CodePagesEncodingProvider`). User can override encoding.
 - UTF-32 not supported **[call]**.
 - Line endings: LF and CRLF recognized; the CR of CRLF is not displayed. Lone CR is
   treated as an ordinary character **[call]**. The document remembers the dominant line
