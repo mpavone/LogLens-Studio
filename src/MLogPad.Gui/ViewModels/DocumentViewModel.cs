@@ -183,6 +183,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Lock.Close();
         Document.Changed -= OnDocumentChanged;
         _documentRows.Dispose();
         await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop

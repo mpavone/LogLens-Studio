@@ -240,4 +240,74 @@ public sealed class LockModeViewModelTests
         Assert.False(await asked);
         window.Close();
     });
+
+    /// <summary>Holds a confirmation open until the test answers it.</summary>
+    private sealed class PendingPrompt : IUserPrompt
+    {
+        public TaskCompletionSource<bool> Answer { get; } = new();
+        public List<string> Messages { get; } = [];
+        public bool Asked { get; private set; }
+
+        public Task ShowMessageAsync(string title, string message)
+        {
+            Messages.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> ConfirmAsync(string title, string message)
+        {
+            Asked = true;
+            return Answer.Task;
+        }
+    }
+
+    [Fact]
+    public void ClosedTab_ChangeReturnsFalseSilently() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 3));
+        var prompt = new FakePrompt();
+        var vm = await OpenAsync(log.Path, LockMode.None, prompt);
+        await vm.DisposeAsync();
+
+        Assert.False(await vm.Lock.ChangeAsync(LockMode.Exclusive));
+
+        Assert.Empty(prompt.Messages);
+        Assert.Null(vm.Lock.Error);
+        Assert.False(vm.Lock.IsBusy);
+    });
+
+    [Fact]
+    public void TabClosedWhileConfirming_NoLockAndNoError() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 10));
+        var prompt = new PendingPrompt();
+        var vm = await OpenAsync(log.Path, LockMode.None, prompt);
+        await vm.Document.WaitForIndexAsync(TestContext.Current.CancellationToken);
+        log.Append(Lines(10, 5));
+
+        var change = vm.Lock.ChangeAsync(LockMode.Exclusive);
+        await Poll.UntilAsync(() => prompt.Asked, "confirmation asked");
+        await vm.DisposeAsync();
+        prompt.Answer.SetResult(true);
+
+        Assert.False(await change);
+        Assert.Empty(prompt.Messages);
+        Assert.Null(vm.Lock.Error);
+        using (new FileStream(log.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }   // nothing locked
+    });
+
+    [Fact]
+    public void ArgumentFailure_KeepsModeAndReportsError() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog(Lines(0, 3));
+        var prompt = new FakePrompt();
+        await using var vm = await OpenAsync(log.Path, LockMode.None, prompt);
+
+        Assert.False(await vm.Lock.ChangeAsync((LockMode)42));   // Core rejects an undefined mode (ArgumentException)
+
+        Assert.Equal(LockMode.None, vm.Lock.Current);
+        Assert.NotNull(vm.Lock.Error);
+        Assert.Single(prompt.Messages);
+        Assert.False(vm.Lock.IsBusy);
+    });
 }

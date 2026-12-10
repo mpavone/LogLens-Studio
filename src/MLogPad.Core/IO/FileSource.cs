@@ -123,8 +123,10 @@ public sealed class FileSource : IByteSource, IDisposable
     /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
     /// <exception cref="FileLockException">Another handle's share mode or lock refuses the open.</exception>
     /// <exception cref="IOException">Any other I/O failure.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined <see cref="LockMode"/>.</exception>
     public void ChangeLockMode(LockMode mode)
     {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown lock mode.");
         var previous = LockMode;
         if (mode == previous) return;
         try

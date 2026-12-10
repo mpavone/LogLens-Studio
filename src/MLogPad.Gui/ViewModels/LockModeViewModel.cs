@@ -29,6 +29,7 @@ public partial class LockModeViewModel : ObservableObject
     private readonly TimeProvider _time;
     private DateTimeOffset? _lastGrowth;
     private long _knownLength = -1;   // the document length at the last Refresh
+    private bool _closed;             // the tab is closing: changes are dropped silently
 
     /// <param name="prompt">Asks for confirmation and reports failures; without one, confirmations are declined.</param>
     /// <param name="follow">Whether the tab follows the file (read when a change is requested).</param>
@@ -69,7 +70,7 @@ public partial class LockModeViewModel : ObservableObject
     /// </summary>
     public async Task<bool> ChangeAsync(LockMode mode)
     {
-        if (IsBusy) return false;
+        if (IsBusy || _closed) return false;
         Refresh();
         if (mode == Current) return true;
         IsBusy = true;
@@ -83,11 +84,16 @@ public partial class LockModeViewModel : ObservableObject
                 if (Warning(written, MandatoryLocks && _follow()) is { } question
                     && !(_prompt is { } prompt && await prompt.ConfirmAsync(ConfirmTitle, question)))
                     return false;
+                if (_closed) return false;   // closed while the user was asked
             }
             await Task.Run(() => _document.ChangeLockMode(mode));
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception ex) when (IsExpectedFailure(ex) && (_closed || ex is ObjectDisposedException))
+        {
+            return false;   // the tab closed meanwhile: nothing to report
+        }
+        catch (Exception ex) when (IsExpectedFailure(ex))
         {
             Error = $"Cannot change the lock mode of {_document.Path} to {Name(mode)}: {OpenErrorMessage.Describe(ex)}";
             if (_prompt is { } prompt) await prompt.ShowMessageAsync(ErrorTitle, Error);
@@ -96,9 +102,13 @@ public partial class LockModeViewModel : ObservableObject
         finally
         {
             IsBusy = false;
-            Refresh();
+            if (!_closed) Refresh();
         }
     }
+
+    /// <summary>The tab is closing (before its document is disposed): later and pending changes return false
+    /// without a message.</summary>
+    internal void Close() => _closed = true;
 
     /// <summary>The document grew (an append was seen); starts the <see cref="ActiveWriteWindow"/>.</summary>
     public void NoteGrowth() => _lastGrowth = _time.GetUtcNow();
@@ -122,6 +132,10 @@ public partial class LockModeViewModel : ObservableObject
 
     [RelayCommand]
     private Task SelectAsync(LockMode mode) => ChangeAsync(mode);
+
+    private static bool IsExpectedFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException
+            or NotSupportedException;
 
     private static string Name(LockMode mode) => mode.ToString().ToLowerInvariant();
 

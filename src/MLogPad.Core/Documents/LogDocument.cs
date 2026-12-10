@@ -234,6 +234,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
                 throw new InvalidOperationException(
                     $"Cannot change the lock mode of '{Path}': the file was deleted or replaced at its path; " +
                     "the document keeps reading the content it opened.");
+            BeforeSourceLockChange?.Invoke();
             _source.ChangeLockMode(mode);
         }
         finally
@@ -241,6 +242,9 @@ public sealed class LogDocument : ITextDocument, IDisposable
             _checkGate.Release();
         }
     }
+
+    /// <summary>Test seam: runs inside <see cref="ChangeLockMode"/> after its checks, just before the reopen.</summary>
+    internal Action? BeforeSourceLockChange { get; set; }
 
     /// <summary>
     /// Polls the file once and reacts: growth extends the index (<c>Appended</c>), truncation or
@@ -509,7 +513,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
             {
                 if (IsDisposed) return;
                 CancelIndexing();
-                _source.Swap(file); // disposes the old file
+                if (!_source.Swap(file)) return; // disposes the old file; false (new one disposed) once disposed
                 swapped = true;
                 _cache.Clear();
                 _monitor = monitor;

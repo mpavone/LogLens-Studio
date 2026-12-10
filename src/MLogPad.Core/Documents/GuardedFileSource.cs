@@ -11,6 +11,7 @@ internal sealed class GuardedFileSource(FileSource file) : IByteSource, IDisposa
 {
     private readonly ReaderWriterLockSlim _lock = new(LockRecursionPolicy.NoRecursion);
     private FileSource _file = file;
+    private bool _disposed;   // written under the write lock
 
     public LockMode LockMode
     {
@@ -29,10 +30,16 @@ internal sealed class GuardedFileSource(FileSource file) : IByteSource, IDisposa
         finally { _lock.ExitReadLock(); }
     }
 
+    /// <exception cref="ObjectDisposedException">Disposed (checked under the lock Dispose takes, so a change racing
+    /// Dispose never reopens a handle that nothing would close).</exception>
     public void ChangeLockMode(LockMode mode)
     {
         _lock.EnterWriteLock();
-        try { _file.ChangeLockMode(mode); }
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _file.ChangeLockMode(mode);
+        }
         finally { _lock.ExitWriteLock(); }
     }
 
@@ -44,16 +51,23 @@ internal sealed class GuardedFileSource(FileSource file) : IByteSource, IDisposa
         finally { _lock.ExitReadLock(); }
     }
 
-    /// <summary>Replaces the current file with <paramref name="file"/> and disposes the old one.</summary>
-    public void Swap(FileSource file)
+    /// <summary>Replaces the current file with <paramref name="file"/> and disposes the old one. Returns false (and
+    /// disposes <paramref name="file"/>) when already disposed.</summary>
+    public bool Swap(FileSource file)
     {
         ArgumentNullException.ThrowIfNull(file);
         _lock.EnterWriteLock();
         try
         {
+            if (_disposed)
+            {
+                file.Dispose();
+                return false;
+            }
             var old = _file;
             _file = file;
             old.Dispose();
+            return true;
         }
         finally { _lock.ExitWriteLock(); }
     }
@@ -61,7 +75,11 @@ internal sealed class GuardedFileSource(FileSource file) : IByteSource, IDisposa
     public void Dispose()
     {
         _lock.EnterWriteLock();
-        try { _file.Dispose(); }
+        try
+        {
+            _disposed = true;
+            _file.Dispose();
+        }
         finally { _lock.ExitWriteLock(); }
     }
 }

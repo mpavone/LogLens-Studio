@@ -99,4 +99,51 @@ public class ChangeLockModeErrorTests
             File.SetUnixFileMode(f.Path, mode);
         }
     }
+
+    [Fact]
+    public void GuardedSource_ChangeAfterDispose_ThrowsAndOpensNothing()
+    {
+        using var f = TempFile.WithText("one\n");
+        var guarded = new GuardedFileSource(FileSource.Open(f.Path, LockMode.None));
+        guarded.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => guarded.ChangeLockMode(LockMode.Exclusive));
+
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }   // no handle left
+    }
+
+    [Fact]
+    public void GuardedSource_SwapAfterDispose_DisposesTheNewFile()
+    {
+        using var f = TempFile.WithText("one\n");
+        var guarded = new GuardedFileSource(FileSource.Open(f.Path, LockMode.None));
+        guarded.Dispose();
+
+        Assert.False(guarded.Swap(FileSource.Open(f.Path, LockMode.Exclusive)));
+
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+    }
+
+    [Fact]
+    public async Task DisposeBetweenTheCheckAndTheReopen_ThrowsAndLeaksNoHandle()
+    {
+        using var f = TempFile.WithText("one\ntwo\n");
+        var doc = await OpenIndexed(f.Path, LockMode.None);
+        // Deterministic interleaving: Dispose runs after ChangeLockMode passed its disposed check, before the reopen.
+        doc.BeforeSourceLockChange = doc.Dispose;
+
+        Assert.Throws<ObjectDisposedException>(() => doc.ChangeLockMode(LockMode.Exclusive));
+
+        using (new FileStream(f.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }   // no Exclusive handle leaked
+    }
+
+    [Fact]
+    public async Task UndefinedMode_ThrowsArgumentOutOfRange_ModeUnchanged()
+    {
+        using var f = TempFile.WithText("one\n");
+        using var doc = await OpenIndexed(f.Path, LockMode.None);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => doc.ChangeLockMode((LockMode)42));
+        Assert.Equal(LockMode.None, doc.LockMode);
+    }
 }
