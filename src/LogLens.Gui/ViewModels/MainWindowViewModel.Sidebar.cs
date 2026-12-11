@@ -16,8 +16,15 @@ public partial class MainWindowViewModel
 {
     private FolderViewModel? _folder;
 
+    private FindInFilesViewModel? _findInFiles;
+
     /// <summary>The Folder tab; clicking a file opens it here.</summary>
     public FolderViewModel Folder => _folder ??= new FolderViewModel(path => OpenFileAsync(path));
+
+    /// <summary>The Find in Files tab; a result opens its file here.</summary>
+    public FindInFilesViewModel FindInFiles => _findInFiles ??= new FindInFilesViewModel(
+        path => OpenFileAsync(path),
+        title => Dialogs is { } d ? d.PickFolderAsync(title) : Task.FromResult<string?>(null));
 
     [ObservableProperty]
     private bool _isSidebarOpen;
@@ -52,6 +59,16 @@ public partial class MainWindowViewModel
         if (folder is null) return;
         await Folder.ShowAsync(folder);
         SidebarPage = SidebarPage.Folder;
+        IsSidebarOpen = true;
+    }
+
+    /// <summary>Search › Find in Files… (Ctrl+Shift+H): shows the Find in Files tab; an empty folder field takes the
+    /// Folder tab's folder.</summary>
+    [RelayCommand]
+    private void ShowFindInFiles()
+    {
+        if (string.IsNullOrWhiteSpace(FindInFiles.Folder) && Folder.Path is { } path) FindInFiles.Folder = path;
+        SidebarPage = SidebarPage.FindInFiles;
         IsSidebarOpen = true;
     }
 

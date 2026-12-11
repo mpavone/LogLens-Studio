@@ -22,9 +22,11 @@ public partial class DocumentViewModel
     private PendingGoTo? _pendingGoTo;
 
     /// <summary>A go-to waiting for the index to reach its line.</summary>
-    private sealed class PendingGoTo(long line)
+    private sealed class PendingGoTo(long line, int matchStart = 0, int matchLength = 0)
     {
         public long Line { get; } = line;
+        public int MatchStart { get; } = matchStart;
+        public int MatchLength { get; } = matchLength;
         public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -41,12 +43,20 @@ public partial class DocumentViewModel
     /// the file; a line the index has not reached yet is gone to once it has (the status says "Waiting for indexing…";
     /// <see cref="CancelGoToLine"/>, Esc or another go-to cancel the wait). Completes with true once the caret moved,
     /// false when cancelled or the file is empty.</summary>
-    public Task<bool> GoToLine(long oneBasedLine)
+    public Task<bool> GoToLine(long oneBasedLine) => GoTo(oneBasedLine <= 1 ? 0 : oneBasedLine - 1, 0, 0);
+
+    /// <summary>As <see cref="GoToLine"/> for 0-based <paramref name="line"/>, selecting the match
+    /// [<paramref name="matchStart"/>, + <paramref name="matchLength"/>) on it, in chars of the displayed text: the
+    /// caller passes a match within the displayed part of the line (the display cap). On a line the filtered view does
+    /// not show, the caret goes to the start of the nearest shown line.</summary>
+    public Task<bool> GoToMatch(long line, int matchStart, int matchLength) =>
+        GoTo(Math.Max(0, line), Math.Max(0, matchStart), Math.Max(0, matchLength));
+
+    private Task<bool> GoTo(long line, int matchStart, int matchLength)
     {
         CancelGoToLine();
-        long line = oneBasedLine <= 1 ? 0 : oneBasedLine - 1;
-        if (line < Document.LineCount || IndexComplete) return Task.FromResult(GoToDocumentLine(line));
-        var pending = new PendingGoTo(line);
+        if (line < Document.LineCount || IndexComplete) return Task.FromResult(GoToDocumentLine(line, matchStart, matchLength));
+        var pending = new PendingGoTo(line, matchStart, matchLength);
         _pendingGoTo = pending;
         Status.Navigation = WaitingForIndexNotice;
         return pending.Done.Task;
@@ -67,10 +77,10 @@ public partial class DocumentViewModel
         if (_pendingGoTo is not { } pending) return;
         if (pending.Line >= Document.LineCount && !IndexComplete) return;
         _pendingGoTo = null;
-        pending.Done.TrySetResult(GoToDocumentLine(pending.Line));
+        pending.Done.TrySetResult(GoToDocumentLine(pending.Line, pending.MatchStart, pending.MatchLength));
     }
 
-    private bool GoToDocumentLine(long line)
+    private bool GoToDocumentLine(long line, int matchStart = 0, int matchLength = 0)
     {
         Status.Navigation = null;
         long lines = Document.LineCount;
@@ -85,7 +95,8 @@ public partial class DocumentViewModel
         if (shown != line)
             Status.Navigation = string.Create(CultureInfo.InvariantCulture,
                 $"Line {line + 1:N0} is not in the filtered view — went to line {shown + 1:N0}");
-        SelectCentered(new TextPosition(row, 0), new TextPosition(row, 0));
+        int start = shown == line ? matchStart : 0, end = shown == line ? matchStart + matchLength : 0;
+        SelectCentered(new TextPosition(row, start), new TextPosition(row, end));
         return true;
     }
 
