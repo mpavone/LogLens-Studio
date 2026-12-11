@@ -431,7 +431,11 @@ public sealed partial class LogTextView : Control
         if (SyncRows()) Prefetch();
         RetryPendingReveal();
         InvalidateVisual();
+        LinesRefreshed?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>Raised on the UI thread after lines fetched in the background (or new rows) were taken in.</summary>
+    public event EventHandler? LinesRefreshed;
 
     /// <summary>Takes the row count and version from the row source; true when the rows were renumbered.</summary>
     private bool SyncRows()

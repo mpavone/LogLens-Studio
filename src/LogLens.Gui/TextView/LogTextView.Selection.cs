@@ -131,7 +131,10 @@ public sealed partial class LogTextView
         if (start == end || start.Row != end.Row || !TryGetText(start.Row, out string text)) return null;
         int from = Math.Min(start.CharIndex, text.Length), to = Math.Min(end.CharIndex, text.Length);
         int length = to - from;
-        return length <= 0 || length > maxChars ? null : text.Substring(from, length);
+        if (length <= 0 || length > maxChars) return null;
+        string selected = text.Substring(from, length);
+        // Control characters are shown as symbols (␛, ␡): the display text is not the file's text.
+        return selected.Any(c => c is >= '\u2400' and <= '\u241F' or '\u2421') ? null : selected;
     }
 
     /// <summary>True while a copy text is being built.</summary>

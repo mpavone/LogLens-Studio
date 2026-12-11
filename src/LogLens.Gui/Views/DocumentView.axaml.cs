@@ -38,6 +38,7 @@ public partial class DocumentView : UserControl
         TextView.CopyProgress += OnCopyProgress;
         TextView.CopyEnded += (_, _) => _vm?.Status.SetCopyProgress(null);
         TextView.CopyTooLarge += OnCopyTooLarge;
+        TextView.LinesRefreshed += (_, _) => ReportMissingSearchText();
         // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -135,6 +136,18 @@ public partial class DocumentView : UserControl
         _seenRows = TextView.Viewport.RowCount;
         _seenAtEnd = TextView.Viewport.IsAtEnd;
         _vm = vm;
+        ReportMissingSearchText();   // a selection restored while unbound
+    }
+
+    /// <summary>A selection made while its row was not loaded (a far search match, a find-all result, a restored
+    /// selection) reports its search text once the row's text is there, so the find items become available.</summary>
+    private void ReportMissingSearchText()
+    {
+        if (_vm is not { } vm || vm.SelectionSearchText is not null) return;
+        var sel = TextView.Selection;
+        if (sel.IsEmpty || sel.Anchor != vm.SelectionAnchor || sel.Caret != vm.SelectionCaret) return;
+        if (TextView.SelectionSearchText(DocumentViewModel.MaxSelectionSearchChars) is { } text)
+            vm.ReportSelection(sel.Anchor, sel.Caret, text);
     }
 
     private void Restore(DocumentViewModel vm)

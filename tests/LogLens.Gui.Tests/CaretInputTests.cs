@@ -427,4 +427,13 @@ public sealed class CaretInputTests
         f.View.Selection.Select(new TextPosition(0, 2), new TextPosition(0, 2));
         Assert.Null(f.View.SelectionSearchText(256));
     });
+
+    [Fact]
+    public void SelectionSearchText_WithControlCharacters_ReturnsNull() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("a\u001b[0mb\n");
+        f.View.Selection.Select(new TextPosition(0, 0), new TextPosition(0, 6));
+
+        Assert.Null(f.View.SelectionSearchText(256));   // shown as "a␛[0mb": not the file's text
+    });
 }

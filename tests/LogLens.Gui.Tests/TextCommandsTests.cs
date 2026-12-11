@@ -250,4 +250,28 @@ public sealed class TextCommandsTests
         }
         finally { await CloseAsync(main, window); }
     });
+
+    [Fact]
+    public void FindNextToFarMatch_ReportsSearchTextOnceTheRowArrives() => HeadlessApp.RunAsync(async () =>
+    {
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < 20_000; i++) text.Append(i == 15_000 ? "needle here\n" : $"line {i}\n");
+        using var log = new TempLog(text.ToString());
+        var (main, tab, window, view) = await ShowWithSelectionAsync(log);
+        try
+        {
+            tab.Search.Pattern = "needle";
+            await tab.Search.FindNextAsync();
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (tab.SelectionSearchText is null && DateTime.UtcNow < deadline)
+            {
+                HeadlessApp.Capture(window);
+                await Task.Delay(10);
+            }
+            Assert.Equal((new TextPosition(15_000, 0), new TextPosition(15_000, 6)), view.Selection.Ordered);
+            Assert.Equal("needle", tab.SelectionSearchText);
+            Assert.True(tab.FindSelectionCommand.CanExecute(null));
+        }
+        finally { await CloseAsync(main, window); }
+    });
 }
