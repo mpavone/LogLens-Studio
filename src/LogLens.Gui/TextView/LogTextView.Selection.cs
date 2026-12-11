@@ -123,6 +123,17 @@ public sealed partial class LogTextView
         return result.Text;
     }
 
+    /// <summary>The selected text, for a search: non-empty, within one row whose text is loaded, at most
+    /// <paramref name="maxChars"/> characters; else null. Never reads the file.</summary>
+    public string? SelectionSearchText(int maxChars)
+    {
+        var (start, end) = Selection.Ordered;
+        if (start == end || start.Row != end.Row || !TryGetText(start.Row, out string text)) return null;
+        int from = Math.Min(start.CharIndex, text.Length), to = Math.Min(end.CharIndex, text.Length);
+        int length = to - from;
+        return length <= 0 || length > maxChars ? null : text.Substring(from, length);
+    }
+
     /// <summary>True while a copy text is being built.</summary>
     internal bool IsCopying => _copyCts is not null;
 
@@ -215,10 +226,19 @@ public sealed partial class LogTextView
     private void HandlePointerPressed(PointerPressedEventArgs e)
     {
         var point = e.GetCurrentPoint(this);
-        if (!point.Properties.IsLeftButtonPressed || Rows is null) return;
+        bool right = point.Properties.IsRightButtonPressed;
+        if ((!point.Properties.IsLeftButtonPressed && !right) || Rows is null) return;
         var p = point.Position;
         if (p.X < _textRect.X || p.X >= _textRect.Right || p.Y < 0 || p.Y >= _textRect.Height) return;
         var pos = PositionAt(p);
+        if (right)
+        {
+            // Context menu: a click outside the selection moves the caret there first; inside, the selection stays.
+            // Not handled, so the context menu still opens.
+            var (start, end) = Selection.Ordered;
+            if (Selection.IsEmpty || pos < start || pos > end) MoveCaret(pos, extend: false, reveal: false);
+            return;
+        }
         if (e.ClickCount == 2 && TryGetText(pos.Row, out string text))
         {
             var (start, end) = GraphemeNavigator.WordAt(text, pos.CharIndex);

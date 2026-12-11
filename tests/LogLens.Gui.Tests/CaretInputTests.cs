@@ -379,4 +379,52 @@ public sealed class CaretInputTests
         view.CancelCopy();
         Assert.Null(await copy);
     });
+
+    [Fact]
+    public void RightClick_OutsideSelection_MovesCaret() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("alpha beta\ngamma\n", shapedRows: 2);
+        double cw = f.View.CharWidth;
+        f.View.Selection.Select(new TextPosition(0, 0), new TextPosition(0, 5));
+
+        f.Window.MouseDown(TextPoint(f.View, 1, 2.2 * cw), MouseButton.Right);
+        f.Window.MouseUp(TextPoint(f.View, 1, 2.2 * cw), MouseButton.Right);
+
+        Assert.True(f.View.Selection.IsEmpty);
+        Assert.Equal(new TextPosition(1, 2), f.View.Selection.Caret);
+    });
+
+    [Fact]
+    public void RightClick_InsideSelection_KeepsIt() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("alpha beta\ngamma\n", shapedRows: 2);
+        double cw = f.View.CharWidth;
+        f.View.Selection.Select(new TextPosition(0, 0), new TextPosition(1, 3));
+
+        f.Window.MouseDown(TextPoint(f.View, 0, 2.2 * cw), MouseButton.Right);
+        f.Window.MouseUp(TextPoint(f.View, 0, 2.2 * cw), MouseButton.Right);
+
+        Assert.Equal((new TextPosition(0, 0), new TextPosition(1, 3)), f.View.Selection.Ordered);
+    });
+
+    [Fact]
+    public void SelectionSearchText_OneRow_ReturnsText() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("alpha beta\ngamma\n", shapedRows: 2);
+        f.View.Selection.Select(new TextPosition(0, 6), new TextPosition(0, 10));
+
+        Assert.Equal("beta", f.View.SelectionSearchText(256));
+        Assert.Null(f.View.SelectionSearchText(3));
+    });
+
+    [Fact]
+    public void SelectionSearchText_TwoRowsOrEmpty_ReturnsNull() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await OpenAsync("alpha beta\ngamma\n", shapedRows: 2);
+        f.View.Selection.Select(new TextPosition(0, 0), new TextPosition(1, 1));
+        Assert.Null(f.View.SelectionSearchText(256));
+
+        f.View.Selection.Select(new TextPosition(0, 2), new TextPosition(0, 2));
+        Assert.Null(f.View.SelectionSearchText(256));
+    });
 }
