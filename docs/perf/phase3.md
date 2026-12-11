@@ -10,24 +10,24 @@ Same machine as [Phase 1](phase1.md):
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700H (14 cores: 6 P + 8 E, 20 threads, max 4.7 GHz) |
 | RAM | 30 GiB |
-| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/mlogpad-bench`) |
+| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/loglens-bench`) |
 | OS | Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic (GNOME on Wayland; the desktop session was in use, load ≈ 1.5) |
 | .NET | SDK 10.0.405, runtime 10.0.16, x64 RyuJIT, Concurrent Workstation GC |
 | Avalonia | 12.2.1, `Avalonia.Headless` + `Avalonia.Skia` (real Skia drawing, software raster) |
 
 ## Method
 
-Benchmark: `benchmarks/MLogPad.Benchmarks/GuiBenchmarks.cs`, a headless run of the real view model
+Benchmark: `benchmarks/LogLens.Benchmarks/GuiBenchmarks.cs`, a headless run of the real view model
 (`DocumentViewModel`) and the real tab view (`DocumentView` with `LogTextView`) in a 1280×800 window,
 on a dedicated Avalonia UI thread. It is not a BenchmarkDotNet class: the targets are per-operation
 latencies (mean and p95), measured with a Stopwatch.
 
 ```
-dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- gui --sizes 1,5,10
+dotnet run -c Release --project benchmarks/LogLens.Benchmarks -- gui --sizes 1,5,10
 ```
 
 - Test data: `LogGen` (log4net, UTF-8, LF, seed 1) of 1 GiB (same file as Phases 1–2), 5 GiB (same as
-  Phase 2) and 10 GiB, created in `MLOGPAD_DATA_DIR` (default `$HOME/.cache/mlogpad-bench`, NVMe),
+  Phase 2) and 10 GiB, created in `LOGLENS_DATA_DIR` (default `$HOME/.cache/loglens-bench`, NVMe),
   read once to warm the OS cache, deleted at the end. Generating and warming took 2 s, 7 s and 15 s.
 - Warm-up: a 32 MiB file goes through every operation first (JIT, fonts, templates).
 - **First frame**: `DocumentViewModel.OpenAsync` start (the open, encoding detection and binary check
@@ -79,7 +79,7 @@ measured.
 
 The first diagnostic runs, before this split, measured window captures only and gave jump
 23–25 ms and page scroll ~25 ms; the breakdown showed that the view's own render took about 1 ms of
-that and a blank window cost the same ~11 ms per frame, so they were not defects of MLogPad. Line reads
+that and a blank window cost the same ~11 ms per frame, so they were not defects of LogLens. Line reads
 in Core were measured at 0.14 ms for 150 lines at random positions.
 
 ## Results vs targets
@@ -127,14 +127,14 @@ Method), so there are no `perf:` commits in this task.
 
 ## Manual smoke test on the desktop
 
-Release build of `src/MLogPad.Gui`, run on the real GNOME desktop (XWayland, `DISPLAY=:0`) with a
+Release build of `src/LogLens.Gui`, run on the real GNOME desktop (XWayland, `DISPLAY=:0`) with a
 throw-away configuration folder (`XDG_CONFIG_HOME` pointed at a scratch directory, so the user's
 recent-files list was not touched); screenshots taken with GStreamer `ximagesrc` of the app window.
 
-- `mlogpad-gui <10 GiB LogGen file>`: the window showed the first page at once; after indexing the
+- `loglens-gui <10 GiB LogGen file>`: the window showed the first page at once; after indexing the
   status bar read `93,454,414 lines  10.0 GB  UTF-8  LF  Follow: off`. Screenshot:
   [screenshots/phase3-10gib.png](screenshots/phase3-10gib.png).
-- `mlogpad-gui <Unicode corpus>` (`tools/LogGen` `UnicodeCorpus`, UTF-8): accented Latin, CJK, Korean,
+- `loglens-gui <Unicode corpus>` (`tools/LogGen` `UnicodeCorpus`, UTF-8): accented Latin, CJK, Korean,
   emoji (including a flag), Arabic and Hebrew (right-to-left), Devanagari and Thai, visible control
   characters, an invalid sequence as `�` and combining marks all rendered; the corpus contains a NUL, so
   the "This looks like a binary file" notice is shown, as designed. Screenshot:
@@ -149,7 +149,7 @@ Full run (all metrics; its jump and page figures are superseded by the second ru
 
 ```
 # GUI benchmarks (headless Skia, window 1280×800), 2026-12-10 22:39
-# .NET 10.0.16, 20 logical CPUs, GC server=False, data /home/martin/.cache/mlogpad-bench
+# .NET 10.0.16, 20 logical CPUs, GC server=False, data /home/martin/.cache/loglens-bench
 calibration: headless frame of a blank window (composite + software raster + read back): n=20 mean 10.87 ms, median 10.68, p95 12.26, min 10.07, max 13.23; target n/a
 
 ## 1 GiB file: 1,073,741,889 bytes (generated and warmed in 2 s)
@@ -207,7 +207,7 @@ different baseline because no first-frame runs precede them and are not used abo
 
 ```
 # GUI benchmarks (headless Skia, window 1280×800), 2026-12-10 22:48
-# .NET 10.0.16, 20 logical CPUs, GC server=False, data /home/martin/.cache/mlogpad-bench
+# .NET 10.0.16, 20 logical CPUs, GC server=False, data /home/martin/.cache/loglens-bench
 calibration: headless frame of a blank window (composite + software raster + read back): n=20 mean 11.64 ms, median 11.40, p95 13.40, min 10.43, max 13.76; target n/a
 
 ## 1 GiB file: 1,073,741,889 bytes (generated and warmed in 2 s)

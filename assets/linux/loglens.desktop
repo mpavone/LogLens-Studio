@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LogLens
+Comment=Fast viewer for large log files
+Exec=loglens-gui %F
+Icon=loglens
+Terminal=false
+Categories=Utility;TextTools;
+MimeType=text/plain;text/x-log;
+StartupWMClass=loglens-gui

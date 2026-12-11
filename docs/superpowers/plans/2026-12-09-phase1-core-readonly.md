@@ -1,8 +1,8 @@
-# MLogPad Phase 1 — Core (read-only) Implementation Plan
+# LogLens Phase 1 — Core (read-only) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build `MLogPad.Core`, the UI-free engine that opens files of any size with
+**Goal:** Build `LogLens.Core`, the UI-free engine that opens files of any size with
 selectable locking, detects encoding, indexes lines in the background, reads/decodes
 lines through a block cache, detects external changes (growth, truncation, rotation),
 and searches (literal and regex) fast — plus tests, a synthetic log generator and
@@ -16,7 +16,7 @@ parallel and emits hits in file order.
 
 **Tech Stack:** .NET 10 (C#), xUnit v3, System.IO.Hashing (XxHash3), BenchmarkDotNet.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-mlogpad-design.md` (§5, §7.1–7.5, §11–13, §15 phase 1)
+**Spec:** `docs/superpowers/specs/2026-12-09-loglens-design.md` (§5, §7.1–7.5, §11–13, §15 phase 1)
 
 ## Global Constraints
 
@@ -24,7 +24,7 @@ parallel and emits hits in file order.
 - SDK lives in `$HOME/.dotnet`; `/snap/bin/dotnet` is .NET 8. Every command below assumes
   `export PATH="$HOME/.dotnet:$PATH"` was run in the shell.
 - `Nullable` enabled, `TreatWarningsAsErrors` true, `ImplicitUsings` enabled.
-- `MLogPad.Core` has no UI dependencies. Allowed packages: `System.IO.Hashing` only.
+- `LogLens.Core` has no UI dependencies. Allowed packages: `System.IO.Hashing` only.
 - All byte offsets and line numbers are `long` (0-based).
 - Never memory-map files; read with `RandomAccess.Read(SafeFileHandle, Span<byte>, long)`.
 - Never load a whole file: memory for a read-only document ≤ 64 MB cache + ≤ 4 bytes/line index.
@@ -59,38 +59,38 @@ parallel and emits hits in file order.
 global.json
 Directory.Build.props
 .gitignore
-MLogPad.slnx
+LogLens.slnx
 docs/locking.md                                  (Task 2: observed lock semantics per OS)
 docs/perf/phase1.md                              (Task 12: benchmark results)
-src/MLogPad.Core/MLogPad.Core.csproj
-src/MLogPad.Core/IO/IByteSource.cs               byte-level read abstraction
-src/MLogPad.Core/IO/ByteArraySource.cs           in-memory IByteSource (tests, stdin later)
-src/MLogPad.Core/IO/LockMode.cs
-src/MLogPad.Core/IO/FileSource.cs                handle, lock modes, reopen
-src/MLogPad.Core/IO/FileLockException.cs
-src/MLogPad.Core/IO/BlockCache.cs                LRU block cache over IByteSource
-src/MLogPad.Core/IO/FileFingerprint.cs
-src/MLogPad.Core/IO/FileChangeMonitor.cs         Poll() → FileChange?
-src/MLogPad.Core/Text/DetectedEncoding.cs
-src/MLogPad.Core/Text/EncodingDetector.cs
-src/MLogPad.Core/Text/LineEnding.cs
-src/MLogPad.Core/Text/LineIndex.cs               compact line-start storage
-src/MLogPad.Core/Text/LineScanner.cs             fills LineIndex from bytes
-src/MLogPad.Core/Documents/ITextDocument.cs
-src/MLogPad.Core/Documents/LineText.cs
-src/MLogPad.Core/Documents/LogDocument.cs
-src/MLogPad.Core/Documents/LogDocumentOptions.cs
-src/MLogPad.Core/Documents/DocumentChangedEventArgs.cs
-src/MLogPad.Core/Search/SearchQuery.cs
-src/MLogPad.Core/Search/SearchHit.cs
-src/MLogPad.Core/Search/InvalidSearchPatternException.cs
-src/MLogPad.Core/Search/LineMatcher.cs           per-line matching (literal/regex/word)
-src/MLogPad.Core/Search/SearchEngine.cs          chunking, parallelism, ordering
-tests/MLogPad.Core.Tests/MLogPad.Core.Tests.csproj
-tests/MLogPad.Core.Tests/TestSupport/TempFile.cs
-tests/MLogPad.Core.Tests/<Component>Tests.cs     one file per component
+src/LogLens.Core/LogLens.Core.csproj
+src/LogLens.Core/IO/IByteSource.cs               byte-level read abstraction
+src/LogLens.Core/IO/ByteArraySource.cs           in-memory IByteSource (tests, stdin later)
+src/LogLens.Core/IO/LockMode.cs
+src/LogLens.Core/IO/FileSource.cs                handle, lock modes, reopen
+src/LogLens.Core/IO/FileLockException.cs
+src/LogLens.Core/IO/BlockCache.cs                LRU block cache over IByteSource
+src/LogLens.Core/IO/FileFingerprint.cs
+src/LogLens.Core/IO/FileChangeMonitor.cs         Poll() → FileChange?
+src/LogLens.Core/Text/DetectedEncoding.cs
+src/LogLens.Core/Text/EncodingDetector.cs
+src/LogLens.Core/Text/LineEnding.cs
+src/LogLens.Core/Text/LineIndex.cs               compact line-start storage
+src/LogLens.Core/Text/LineScanner.cs             fills LineIndex from bytes
+src/LogLens.Core/Documents/ITextDocument.cs
+src/LogLens.Core/Documents/LineText.cs
+src/LogLens.Core/Documents/LogDocument.cs
+src/LogLens.Core/Documents/LogDocumentOptions.cs
+src/LogLens.Core/Documents/DocumentChangedEventArgs.cs
+src/LogLens.Core/Search/SearchQuery.cs
+src/LogLens.Core/Search/SearchHit.cs
+src/LogLens.Core/Search/InvalidSearchPatternException.cs
+src/LogLens.Core/Search/LineMatcher.cs           per-line matching (literal/regex/word)
+src/LogLens.Core/Search/SearchEngine.cs          chunking, parallelism, ordering
+tests/LogLens.Core.Tests/LogLens.Core.Tests.csproj
+tests/LogLens.Core.Tests/TestSupport/TempFile.cs
+tests/LogLens.Core.Tests/<Component>Tests.cs     one file per component
 tools/LogGen/LogGen.csproj, Program.cs           synthetic file generator
-benchmarks/MLogPad.Benchmarks/...                BenchmarkDotNet
+benchmarks/LogLens.Benchmarks/...                BenchmarkDotNet
 ```
 
 ---
@@ -98,20 +98,20 @@ benchmarks/MLogPad.Benchmarks/...                BenchmarkDotNet
 ### Task 1: Solution scaffold
 
 **Files:**
-- Create: `global.json`, `Directory.Build.props`, `.gitignore`, `MLogPad.slnx`,
-  `src/MLogPad.Core/MLogPad.Core.csproj`, `tests/MLogPad.Core.Tests/MLogPad.Core.Tests.csproj`,
-  `tests/MLogPad.Core.Tests/TestSupport/TempFile.cs`, `tests/MLogPad.Core.Tests/TempFileTests.cs`
+- Create: `global.json`, `Directory.Build.props`, `.gitignore`, `LogLens.slnx`,
+  `src/LogLens.Core/LogLens.Core.csproj`, `tests/LogLens.Core.Tests/LogLens.Core.Tests.csproj`,
+  `tests/LogLens.Core.Tests/TestSupport/TempFile.cs`, `tests/LogLens.Core.Tests/TempFileTests.cs`
 
 **Interfaces:**
 - Produces (test-only): `sealed class TempFile : IDisposable` with `string Path`,
   `static TempFile WithBytes(byte[] bytes)`, `static TempFile WithText(string text, Encoding? encoding = null)`
   (default UTF-8 **without** BOM, preamble written when the encoding has one),
   `void AppendBytes(byte[] bytes)`, `void AppendText(string text)` (UTF-8, no BOM),
-  `void Truncate(long length)`. Files live in `Path.GetTempPath()/mlogpad-tests/`.
+  `void Truncate(long length)`. Files live in `Path.GetTempPath()/loglens-tests/`.
 
 - [ ] **Step 1:** `git init`; create `global.json`, `Directory.Build.props` (Global
   Constraints values), `.gitignore` (`bin/ obj/ *.user BenchmarkDotNet.Artifacts/`).
-- [ ] **Step 2:** `dotnet new sln -n MLogPad` (produces `MLogPad.slnx`); `dotnet new classlib`
+- [ ] **Step 2:** `dotnet new sln -n LogLens` (produces `LogLens.slnx`); `dotnet new classlib`
   for Core (delete `Class1.cs`); test project as console app referencing `xunit.v3`,
   `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk` (latest stable; `OutputType Exe`
   as xUnit v3 requires) and Core; add both to the solution.
@@ -133,9 +133,9 @@ Assert.False(File.Exists(f.Path));
 ### Task 2: FileSource and lock modes
 
 **Files:**
-- Create: `src/MLogPad.Core/IO/IByteSource.cs`, `ByteArraySource.cs`, `LockMode.cs`,
+- Create: `src/LogLens.Core/IO/IByteSource.cs`, `ByteArraySource.cs`, `LockMode.cs`,
   `FileSource.cs`, `FileLockException.cs`, `docs/locking.md`
-- Test: `tests/MLogPad.Core.Tests/FileSourceTests.cs`
+- Test: `tests/LogLens.Core.Tests/FileSourceTests.cs`
 
 **Interfaces:**
 - Produces:
@@ -191,8 +191,8 @@ Assert.False(File.Exists(f.Path));
 ### Task 3: Encoding detection
 
 **Files:**
-- Create: `src/MLogPad.Core/Text/DetectedEncoding.cs`, `EncodingDetector.cs`
-- Test: `tests/MLogPad.Core.Tests/EncodingDetectorTests.cs`
+- Create: `src/LogLens.Core/Text/DetectedEncoding.cs`, `EncodingDetector.cs`
+- Test: `tests/LogLens.Core.Tests/EncodingDetectorTests.cs`
 
 **Interfaces:**
 - Produces:
@@ -222,8 +222,8 @@ Assert.False(File.Exists(f.Path));
 ### Task 4: LineIndex storage
 
 **Files:**
-- Create: `src/MLogPad.Core/Text/LineEnding.cs`, `LineIndex.cs`
-- Test: `tests/MLogPad.Core.Tests/LineIndexTests.cs`
+- Create: `src/LogLens.Core/Text/LineEnding.cs`, `LineIndex.cs`
+- Test: `tests/LogLens.Core.Tests/LineIndexTests.cs`
 
 **Interfaces:**
 - Produces:
@@ -267,8 +267,8 @@ Assert.False(File.Exists(f.Path));
 ### Task 5: LineScanner
 
 **Files:**
-- Create: `src/MLogPad.Core/Text/LineScanner.cs`
-- Test: `tests/MLogPad.Core.Tests/LineScannerTests.cs`
+- Create: `src/LogLens.Core/Text/LineScanner.cs`
+- Test: `tests/LogLens.Core.Tests/LineScannerTests.cs`
 
 **Interfaces:**
 - Consumes: `IByteSource`, `DetectedEncoding`, `LineIndex` (Tasks 2–4).
@@ -307,8 +307,8 @@ preamble. Search for LF with `Span<byte>.IndexOf` (vectorized).
 ### Task 6: BlockCache
 
 **Files:**
-- Create: `src/MLogPad.Core/IO/BlockCache.cs`
-- Test: `tests/MLogPad.Core.Tests/BlockCacheTests.cs`
+- Create: `src/LogLens.Core/IO/BlockCache.cs`
+- Test: `tests/LogLens.Core.Tests/BlockCacheTests.cs`
 
 **Interfaces:**
 - Consumes: `IByteSource`.
@@ -334,9 +334,9 @@ preamble. Search for LF with `Span<byte>.IndexOf` (vectorized).
 ### Task 7: LogDocument (read-only) and ITextDocument
 
 **Files:**
-- Create: `src/MLogPad.Core/Documents/ITextDocument.cs`, `LineText.cs`, `LogDocument.cs`,
+- Create: `src/LogLens.Core/Documents/ITextDocument.cs`, `LineText.cs`, `LogDocument.cs`,
   `LogDocumentOptions.cs`, `DocumentChangedEventArgs.cs`
-- Test: `tests/MLogPad.Core.Tests/LogDocumentTests.cs`
+- Test: `tests/LogLens.Core.Tests/LogDocumentTests.cs`
 
 **Interfaces:**
 - Consumes: Tasks 2–6.
@@ -420,8 +420,8 @@ public sealed class LogDocument : ITextDocument, IDisposable
 ### Task 8: FileFingerprint and FileChangeMonitor
 
 **Files:**
-- Create: `src/MLogPad.Core/IO/FileFingerprint.cs`, `FileChangeMonitor.cs`; add package `System.IO.Hashing`
-- Test: `tests/MLogPad.Core.Tests/FileChangeMonitorTests.cs`
+- Create: `src/LogLens.Core/IO/FileFingerprint.cs`, `FileChangeMonitor.cs`; add package `System.IO.Hashing`
+- Test: `tests/LogLens.Core.Tests/FileChangeMonitorTests.cs`
 
 **Interfaces:**
 - Consumes: `FileSource`, `IByteSource`.
@@ -461,8 +461,8 @@ read through the path, step 4 is skipped, and a missing path is `Deleted`):
 ### Task 9: LogDocument change handling and follow
 
 **Files:**
-- Modify: `src/MLogPad.Core/Documents/LogDocument.cs`
-- Test: `tests/MLogPad.Core.Tests/LogDocumentChangeTests.cs`
+- Modify: `src/LogLens.Core/Documents/LogDocument.cs`
+- Test: `tests/LogLens.Core.Tests/LogDocumentChangeTests.cs`
 
 **Interfaces:**
 - Consumes: `FileChangeMonitor` (Task 8), `LogDocument` (Task 7).
@@ -506,9 +506,9 @@ read through the path, step 4 is skipped, and a missing path is `Deleted`):
 ### Task 10: SearchEngine — literal, case-sensitive
 
 **Files:**
-- Create: `src/MLogPad.Core/Search/SearchQuery.cs`, `SearchHit.cs`,
+- Create: `src/LogLens.Core/Search/SearchQuery.cs`, `SearchHit.cs`,
   `InvalidSearchPatternException.cs`, `LineMatcher.cs`, `SearchEngine.cs`
-- Test: `tests/MLogPad.Core.Tests/SearchEngineTests.cs`
+- Test: `tests/LogLens.Core.Tests/SearchEngineTests.cs`
 
 **Interfaces:**
 - Consumes: `ITextDocument`.
@@ -569,8 +569,8 @@ preamble), decode only lines that contain a hit to compute char positions.
 ### Task 11: SearchEngine — ignore case, whole word, regex
 
 **Files:**
-- Modify: `src/MLogPad.Core/Search/LineMatcher.cs`, `SearchEngine.cs`
-- Test: `tests/MLogPad.Core.Tests/SearchEngineOptionsTests.cs`
+- Modify: `src/LogLens.Core/Search/LineMatcher.cs`, `SearchEngine.cs`
+- Test: `tests/LogLens.Core.Tests/SearchEngineOptionsTests.cs`
 
 **Interfaces:** unchanged from Task 10.
 
@@ -605,9 +605,9 @@ preamble), decode only lines that contain a hit to compute char positions.
 
 **Files:**
 - Create: `tools/LogGen/LogGen.csproj`, `tools/LogGen/Program.cs`,
-  `benchmarks/MLogPad.Benchmarks/MLogPad.Benchmarks.csproj`, `IndexingBenchmarks.cs`,
+  `benchmarks/LogLens.Benchmarks/LogLens.Benchmarks.csproj`, `IndexingBenchmarks.cs`,
   `SearchBenchmarks.cs`, `OpenBenchmarks.cs`, `docs/perf/phase1.md`
-- Test: `tests/MLogPad.Core.Tests/LargeFileTests.cs`
+- Test: `tests/LogLens.Core.Tests/LargeFileTests.cs`
 
 **Interfaces:**
 - LogGen CLI: `dotnet run -c Release --project tools/LogGen -- --out <path> --size <e.g. 2GB>
@@ -620,14 +620,14 @@ preamble), decode only lines that contain a hit to compute char positions.
   `IndexingBenchmarks.IndexWholeFile`, `SearchBenchmarks.LiteralCaseSensitive`,
   `SearchBenchmarks.LiteralIgnoreCase`, `SearchBenchmarks.SimpleRegex` (`ERROR.*Timeout`),
   `OpenBenchmarks.OpenAndReadFirstLine`.
-- `LargeFileTests` run only when env `MLOGPAD_LARGE_TESTS=1` (else `Assert.Skip`): a 5 GB
+- `LargeFileTests` run only when env `LOGLENS_LARGE_TESTS=1` (else `Assert.Skip`): a 5 GB
   LogGen file (> 4 GB, covers 64-bit offsets) → `LineCount` equals a counted LF total,
   `GetLine(LineCount - 1)` is the expected last line, a literal search finds the planted
   final marker line; managed heap after indexing (`GC.GetTotalMemory(true)`) < 64 MB + 4 B × lines.
 
 - [ ] **Step 1:** implement LogGen; verify `--size 10MB --seed 1` twice yields identical SHA-256.
-- [ ] **Step 2:** write `LargeFileTests`; run with `MLOGPAD_LARGE_TESTS=1 dotnet test --filter LargeFileTests` → PASS.
-- [ ] **Step 3:** write benchmarks; run `dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- --filter '*'`.
+- [ ] **Step 2:** write `LargeFileTests`; run with `LOGLENS_LARGE_TESTS=1 dotnet test --filter LargeFileTests` → PASS.
+- [ ] **Step 3:** write benchmarks; run `dotnet run -c Release --project benchmarks/LogLens.Benchmarks -- --filter '*'`.
 - [ ] **Step 4:** record results and the machine description in `docs/perf/phase1.md`, computing
   GB/s = 1 GB / mean time. Expected: indexing ≥ 1 GB/s, literal ≥ 1 GB/s, regex ≥ 200 MB/s,
   open+first line ≤ 200 ms. **Any miss is a defect**: profile and fix in Core (Tasks 5/10/11)

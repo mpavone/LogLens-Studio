@@ -1,0 +1,13 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LogLens.Gui.Views.MessageDialog"
+        Title="LogLens" Width="480" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="16">
+    <SelectableTextBlock x:Name="MessageText" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="OkButton" Content="OK" IsDefault="True" IsCancel="True" MinWidth="80" />
+      <Button x:Name="CancelButton" Content="No" IsVisible="False" MinWidth="80" />
+    </StackPanel>
+  </StackPanel>
+</Window>

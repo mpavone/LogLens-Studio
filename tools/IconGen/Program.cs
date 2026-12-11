@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using SkiaSharp;
 
-// Renders assets/icon/mlogpad.svg (64x64 viewBox) with SkiaSharp and writes the PNG, ICO and ICNS files.
+// Renders assets/icon/loglens.svg (64x64 viewBox) with SkiaSharp and writes the PNG, ICO and ICNS files.
 // Usage: dotnet run --project tools/IconGen [-- <output dir>]   (default: assets/icon under the repo root)
 
 var outDir = args.Length > 0 ? args[0] : Path.Combine(FindRepoRoot(), "assets", "icon");
@@ -12,17 +12,17 @@ var pngs = new Dictionary<int, byte[]>();
 foreach (var size in pngSizes)
 {
     pngs[size] = Render(size);
-    File.WriteAllBytes(Path.Combine(outDir, $"mlogpad-{size}.png"), pngs[size]);
+    File.WriteAllBytes(Path.Combine(outDir, $"loglens-{size}.png"), pngs[size]);
 }
 
 int[] icoSizes = [16, 24, 32, 48, 64, 256];
-File.WriteAllBytes(Path.Combine(outDir, "mlogpad.ico"), BuildIco(icoSizes.Select(s => (s, pngs[s])).ToList()));
+File.WriteAllBytes(Path.Combine(outDir, "loglens.ico"), BuildIco(icoSizes.Select(s => (s, pngs[s])).ToList()));
 
 (string Type, int Size)[] icnsEntries =
     [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024)];
-File.WriteAllBytes(Path.Combine(outDir, "mlogpad.icns"), BuildIcns(icnsEntries.Select(e => (e.Type, pngs[e.Size])).ToList()));
+File.WriteAllBytes(Path.Combine(outDir, "loglens.icns"), BuildIcns(icnsEntries.Select(e => (e.Type, pngs[e.Size])).ToList()));
 
-Console.WriteLine($"Wrote {pngSizes.Length} PNGs, mlogpad.ico and mlogpad.icns to {outDir}");
+Console.WriteLine($"Wrote {pngSizes.Length} PNGs, loglens.ico and loglens.icns to {outDir}");
 return 0;
 
 static byte[] Render(int size)
@@ -123,7 +123,7 @@ static byte[] BuildIcns(List<(string Type, byte[] Png)> entries)
 static string FindRepoRoot()
 {
     for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-        if (File.Exists(Path.Combine(dir.FullName, "MLogPad.slnx")))
+        if (File.Exists(Path.Combine(dir.FullName, "LogLens.slnx")))
             return dir.FullName;
-    throw new InvalidOperationException("Cannot find the repository root (MLogPad.slnx); pass the output directory.");
+    throw new InvalidOperationException("Cannot find the repository root (LogLens.slnx); pass the output directory.");
 }

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LogLens.Core\LogLens.Core.csproj" />
+    <ProjectReference Include="..\..\src\LogLens.Cli\LogLens.Cli.csproj" />
+    <ProjectReference Include="..\..\src\LogLens.Gui\LogLens.Gui.csproj" />
+    <ProjectReference Include="..\..\tools\LogGen\LogGen.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,10 +1,12 @@
-# MLogPad — stato al termine della fase 2 (CLI)
+# LogLens — stato al termine della fase 2 (CLI)
+
+> Project renamed from MLogPad to LogLens (product owner decision, 2026-12-11).
 
 Data: 2026-12-10. Ramo `phase2-cli` (da `phase1-core` b946c9d). Non unito, non pubblicato.
 
 ## Fatto
 
-- Comando `mlogpad` (src/MLogPad.Cli): `lines`, `view` / `mlogpad <file>`, `head`, `tail [-f]`,
+- Comando `loglens` (src/LogLens.Cli): `lines`, `view` / `loglens <file>`, `head`, `tail [-f]`,
   `search <pattern> [file...]` (ordine come grep, confermato), `stats`; opzioni globali `--lock`, `--encoding`;
   codici di uscita 0/1/2/130. Guida utente: `docs/cli.md`. Prestazioni: `docs/perf/phase2.md`.
 - Motore (Core): `TryGetLine`, validazione opzioni, errori distinti (file mancante, permesso, cartella, lock),
@@ -39,7 +41,7 @@ Data: 2026-12-10. Ramo `phase2-cli` (da `phase1-core` b946c9d). Non unito, non p
 - `lines`: se il file si accorcia durante la lettura, output parziale con codice 0; righe enormi usano ~4,5× la
   loro dimensione in memoria.
 - `stats`: "MB" sono MiB; letture separate dei contatori su documento vivo (TUI).
-- `mlogpad frobnicate x` suggerisce `view --help`; fd 1 chiuso (`>&-`) dà "Permission denied" fuorviante.
+- `loglens frobnicate x` suggerisce `view --help`; fd 1 chiuso (`>&-`) dà "Permission denied" fuorviante.
 - Pulizie di codice: duplicazione GetLine/TryGetLine, lista eccezioni in `CliApp.Report`, `IsMatch` senza uscita
   anticipata, glob che includono file nascosti.
 - Copertura test: vari casi limite (più intervalli in `lines`, UTF-16 righe lunghe, DBCS, `-m`/`-C` negativi,

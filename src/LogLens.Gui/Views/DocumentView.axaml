@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:tv="using:LogLens.Gui.TextView"
+             xmlns:vm="using:LogLens.Gui.ViewModels"
+             xmlns:views="using:LogLens.Gui.Views"
+             x:Class="LogLens.Gui.Views.DocumentView"
+             x:DataType="vm:DocumentViewModel">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"
+            IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="✕" Padding="6,0" Command="{Binding DismissNotificationCommand}"
+                ToolTip.Tip="Dismiss" />
+        <TextBlock Text="{Binding Notification}" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+    <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
+    <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
+    <tv:LogTextView x:Name="TextView" />
+  </DockPanel>
+</UserControl>

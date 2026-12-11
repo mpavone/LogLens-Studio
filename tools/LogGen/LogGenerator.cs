@@ -67,7 +67,7 @@ public sealed class LogGenerator
     }
 
     /// <summary>The last line of every generated file (without its line break).</summary>
-    public static string EndMarker(long seed) => $"MLOGPAD-LOGGEN END OF LOG seed={seed}";
+    public static string EndMarker(long seed) => $"LOGLENS-LOGGEN END OF LOG seed={seed}";
 
     /// <summary>Writes the log to <paramref name="path"/> (replacing it) through a 1 MiB buffered stream.</summary>
     /// <returns>Bytes written.</returns>

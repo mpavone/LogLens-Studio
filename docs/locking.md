@@ -1,11 +1,11 @@
-# Read modes: MLogPad never locks files
+# Read modes: LogLens never locks files
 
-Product owner decision (2026-12-10): MLogPad never locks a file. While a file is open in
-MLogPad (GUI or CLI), other programs can always write to it, rename it and delete it. The
+Product owner decision (2026-12-10): LogLens never locks a file. While a file is open in
+LogLens (GUI or CLI), other programs can always write to it, rename it and delete it. The
 former `Write` and `Exclusive` lock modes are removed everywhere (Core, CLI, GUI), and a
 dirty (edited) document does not lock its file either.
 
-`FileSource` offers two **read modes** (`MLogPad.Core.IO.LockMode`; the enum keeps its name).
+`FileSource` offers two **read modes** (`LogLens.Core.IO.LockMode`; the enum keeps its name).
 Both open with `FileAccess.Read` and `FileShare.ReadWrite | FileShare.Delete`:
 
 | Mode | Handle held | Where it is chosen |
@@ -45,7 +45,7 @@ next change check resumes it. A file deleted while `Detached` reads as length 0.
 
 ## What other programs can do, by OS
 
-"Other" columns describe what a second opener experiences while MLogPad has the file open.
+"Other" columns describe what a second opener experiences while LogLens has the file open.
 
 ### Linux (observed, .NET 10, ext4/tmpfs)
 
@@ -73,7 +73,7 @@ Sharing is enforced by the kernel for all processes.
 
 | Mode | Other writes | Other renames / deletes | Other opens with `FileShare.None` |
 |---|---|---|---|
-| `None` | allowed | allowed (delete-share granted; a deleted file disappears when MLogPad closes it) | refused (sharing violation) |
+| `None` | allowed | allowed (delete-share granted; a deleted file disappears when LogLens closes it) | refused (sharing violation) |
 | `Detached` | allowed between reads (momentary conflict only while a read is in flight) | allowed between reads | allowed between reads |
 
 A program that needs the file exclusively (for example a logger that rotates by reopening

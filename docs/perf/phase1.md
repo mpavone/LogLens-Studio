@@ -8,7 +8,7 @@ Date: 2026-12-10. Branch `phase1-core`.
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700H (14 cores: 6 P + 8 E, 20 threads, max 4.7 GHz) |
 | RAM | 30 GiB |
-| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/mlogpad-bench`) |
+| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/loglens-bench`) |
 | OS | Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic |
 | .NET | SDK 10.0.405, runtime 10.0.16, x64 RyuJIT x86-64-v3 (AVX2), Concurrent Workstation GC |
 | BenchmarkDotNet | 0.15.8, `SimpleJob(launchCount: 1, warmupCount: 1, iterationCount: 5)`, `[MemoryDiagnoser]` |
@@ -19,8 +19,8 @@ The benchmark process ran without high priority ("Permission denied"); the lapto
 
 - Test data: `LogGen` (log4net format, UTF-8, LF, seed 1), 1 GiB target, 1,073,741,889 bytes,
   9,345,653 lines (about 7.06 M records, 5 % ERROR each followed by a 3–10 line stack trace),
-  created in each benchmark class's `[GlobalSetup]` in `MLOGPAD_DATA_DIR`
-  (default `$HOME/.cache/mlogpad-bench`), read once to warm the OS cache, deleted in `[GlobalCleanup]`.
+  created in each benchmark class's `[GlobalSetup]` in `LOGLENS_DATA_DIR`
+  (default `$HOME/.cache/loglens-bench`), read once to warm the OS cache, deleted in `[GlobalCleanup]`.
   Warm cache means these are in-memory throughput figures (the targets are stated for warm cache).
 - Search patterns: literal `Timeout` (176,418 hits), ignore-case `timeout` (176,418 hits),
   regex `ERROR.*Timeout` (88,209 hits). Searches use `SearchEngine.CountAsync` (default:
@@ -29,7 +29,7 @@ The benchmark process ran without high priority ("Permission denied"); the lapto
   that open started, so the figure is an upper bound for "first line readable").
 - Throughput = file size / mean time. GiB/s uses 2^30 bytes; GB/s and MB/s use 10^9 / 10^6.
 
-Command: `dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- --filter '*'`
+Command: `dotnet run -c Release --project benchmarks/LogLens.Benchmarks -- --filter '*'`
 
 ## Results vs targets
 
@@ -47,7 +47,7 @@ ignore case 76.15 ms = 14.1 GB/s, regex 624.50 ms = 1.72 GB/s: unchanged within 
 
 ### Large-file test (`LargeFileTests`, opt-in)
 
-`MLOGPAD_LARGE_TESTS=1 dotnet test --project tests/MLogPad.Core.Tests -- --filter-class "*LargeFileTests"`
+`LOGLENS_LARGE_TESTS=1 dotnet test --project tests/LogLens.Core.Tests -- --filter-class "*LargeFileTests"`
 (PASS, about 22 s including generation). 5 GiB LogGen file with `--long-lines` (seed 12):
 
 | | |

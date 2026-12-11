@@ -1,0 +1,40 @@
+using Avalonia.Controls;
+using Avalonia.Platform.Storage;
+using LogLens.Gui.ViewModels;
+
+namespace LogLens.Gui.Views;
+
+/// <summary><see cref="IAppDialogs"/> shown over <paramref name="owner"/>: the platform's open-file picker (several
+/// files) and save picker (export), <see cref="GoToLineDialog"/> and <see cref="FontDialog"/>.</summary>
+internal sealed class WindowDialogs(Window owner) : IAppDialogs
+{
+    public async Task<IReadOnlyList<string>> PickFilesToOpenAsync()
+    {
+        var storage = owner.StorageProvider;
+        if (!storage.CanOpen) return [];
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open", AllowMultiple = true });
+        // Only local files can be read (the picker may offer others on some platforms).
+        return files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
+    }
+
+    public Task<long?> AskLineNumberAsync(long knownLines, bool indexing) =>
+        new GoToLineDialog(knownLines, indexing).ShowDialog<long?>(owner);
+
+    public async Task<string?> PickExportTargetAsync(string suggestedName, string? folder)
+    {
+        var storage = owner.StorageProvider;
+        if (!storage.CanSave) return null;
+        var options = new FilePickerSaveOptions
+        {
+            Title = "Export",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "log",
+            ShowOverwritePrompt = true,
+        };
+        if (folder is not null) options.SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(folder);
+        var file = await storage.SaveFilePickerAsync(options);
+        return file?.TryGetLocalPath();   // only a local file can be written
+    }
+
+    public Task<FontChoice?> AskFontAsync(FontChoice current) => new FontDialog(current).ShowDialog<FontChoice?>(owner);
+}

@@ -10,7 +10,7 @@ Same machine as [Phase 1](phase1.md):
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700H (14 cores: 6 P + 8 E, 20 threads, max 4.7 GHz) |
 | RAM | 30 GiB |
-| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/mlogpad-bench`) |
+| Disk | Samsung PM9A1 NVMe, 1 TB (ext4 root; files in `$HOME/.cache/loglens-bench`) |
 | OS | Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic |
 | .NET | SDK 10.0.405, runtime 10.0.16, x64 RyuJIT x86-64-v3 (AVX2), Concurrent Workstation GC |
 | BenchmarkDotNet | 0.15.8, `SimpleJob(launchCount: 1, warmupCount: 1, iterationCount: 5)`, `[MemoryDiagnoser]` |
@@ -19,7 +19,7 @@ The laptop was otherwise idle during the recorded runs.
 
 ## Method
 
-- Benchmarks: `benchmarks/MLogPad.Benchmarks/CliBenchmarks.cs` (1 GiB file) and `CliHeadBenchmarks.cs`
+- Benchmarks: `benchmarks/LogLens.Benchmarks/CliBenchmarks.cs` (1 GiB file) and `CliHeadBenchmarks.cs`
   (5 GiB file). Each invocation runs the real command in-process through
   `CliApp.RunAsync(args, CliConsole, ct)`, so it opens the file, indexes it (where the command needs the
   index) and closes it, like a real run minus process start-up.
@@ -28,7 +28,7 @@ The laptop was otherwise idle during the recorded runs.
   (the equivalent of `> /dev/null`, so decoding, formatting and UTF-8 encoding are measured, I/O is not),
   counts them and records when the first bytes arrive.
 - Test data: `LogGen` (log4net format, UTF-8, LF, seed 1), created in each class's `[GlobalSetup]` in
-  `MLOGPAD_DATA_DIR` (default `$HOME/.cache/mlogpad-bench`), read once to warm the OS cache, deleted in
+  `LOGLENS_DATA_DIR` (default `$HOME/.cache/loglens-bench`), read once to warm the OS cache, deleted in
   `[GlobalCleanup]`:
   - 1 GiB target: 1,073,741,889 bytes, 9,345,653 lines (same file as Phase 1).
   - 5 GiB target: 5,368,709,164 bytes.
@@ -36,7 +36,7 @@ The laptop was otherwise idle during the recorded runs.
   - literal `for order 42` (in "Timeout after … ms calling payment-service for order 42…"):
     914 matching lines of 9,345,653 = 0.0098 %;
   - regex `ERROR .* for order 42[0-9]{4}`: 810 matching lines (0.0087 %).
-  Counts checked with `grep -c` and `mlogpad search -c`.
+  Counts checked with `grep -c` and `loglens search -c`.
 - `head`: `head -n 10` on the 5 GiB file. The 10 lines fit in the 64 KiB stdout buffer, so the first
   output is the flush when the command ends, which happens before the document is closed. Two figures:
   the BenchmarkDotNet mean is the whole command including closing the file (closing stops the indexing
@@ -45,7 +45,7 @@ The laptop was otherwise idle during the recorded runs.
   printed at cleanup.
 - Throughput = file size / mean time. GiB/s uses 2^30 bytes; GB/s and MB/s use 10^9 / 10^6.
 
-Command: `dotnet run -c Release --project benchmarks/MLogPad.Benchmarks -- --filter '*Cli*'`
+Command: `dotnet run -c Release --project benchmarks/LogLens.Benchmarks -- --filter '*Cli*'`
 
 ## Results vs targets
 
@@ -65,7 +65,7 @@ runs at Core speed (Phase 1: 58 ms per GiB).
 
 ### Whole process (for reference)
 
-The built executable (`src/MLogPad.Cli/bin/Release/net10.0/mlogpad`, JIT, output to `/dev/null`,
+The built executable (`src/LogLens.Cli/bin/Release/net10.0/loglens`, JIT, output to `/dev/null`,
 same files, wall time with `/usr/bin/time`, three to five runs each): `head` on the 5 GiB file 0.07 s
 (including .NET start-up); `lines` 1 GiB 0.99–1.04 s (≈ 1.05 GB/s); literal search 0.42–0.43 s; regex
 search 1.28–1.32 s. Process start-up and JIT add about 0.1–0.35 s to the in-process figures; every
@@ -96,7 +96,7 @@ the same technique `SearchEngine` uses for decoded-line search. `lines` (and `vi
 for every range. Tests: `LineStreamerTests` (14, compared with `GetLine` across encodings, line endings,
 buffer sizes down to 4 bytes, ranges, long lines, early stop, cancellation); all Core and CLI tests green.
 Result: 10.5× faster, allocation down from 3,293 MB to 80 MB per GiB, output byte-identical to the
-input file (`mlogpad lines f | cmp - f`).
+input file (`loglens lines f | cmp - f`).
 
 `head`, `tail` (few lines) and `search` (few hits; context lines) still read single lines through
 `TryGetLine`, which is fine at their volumes.

@@ -1,12 +1,12 @@
-# MLogPad Phase 3 — GUI read-only Implementation Plan
+# LogLens Phase 3 — GUI read-only Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship `mlogpad-gui`, an Avalonia desktop viewer over `MLogPad.Core`: tabs, a custom-drawn
+**Goal:** Ship `loglens-gui`, an Avalonia desktop viewer over `LogLens.Core`: tabs, a custom-drawn
 text control with full Unicode rendering, caret/selection/copy, search / find all / filtered view,
 go to line, bookmarks, lock-mode UI, follow mode, status bar, export — read-only, fast on multi-GB files.
 
-**Architecture:** `src/MLogPad.Gui` (assembly/executable `mlogpad-gui`). The text control is split
+**Architecture:** `src/LogLens.Gui` (assembly/executable `loglens-gui`). The text control is split
 into UI-free logic (row sources, visible-line cache, viewport math, caret/selection model) that is unit
 tested, and a thin Avalonia `Control` (`LogTextView`) that shapes and draws **visible lines only** with
 Avalonia `TextLayout` (HarfBuzz shaping, bidi, font fallback). The control reads rows through
@@ -16,9 +16,9 @@ marshal `LogDocument.Changed` to the UI thread, and never do I/O on the UI threa
 
 **Tech Stack:** .NET 10, Avalonia 12.2.x (Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent,
 Avalonia.Fonts.Inter not required), CommunityToolkit.Mvvm, Avalonia.Headless (+ Avalonia.Headless.XUnit
-if it supports xUnit v3; otherwise a small `HeadlessUnitTestSession` fixture), xUnit v3, MLogPad.Core.
+if it supports xUnit v3; otherwise a small `HeadlessUnitTestSession` fixture), xUnit v3, LogLens.Core.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-mlogpad-design.md` (§7.1 lock/change reactions, §7.10
+**Spec:** `docs/superpowers/specs/2026-12-09-loglens-design.md` (§7.1 lock/change reactions, §7.10
 Unicode, §8 GUI, §10 config, §11 performance, §12 edge cases, §13 testing, §15 phase 3). Phase 2 status:
 `docs/status/2026-12-10-phase2-status.md` ("Prima della fase 3" items are in Task 8 and Task 2).
 
@@ -49,13 +49,13 @@ Unicode, §8 GUI, §10 config, §11 performance, §12 edge cases, §13 testing, 
   Tabs: configurable width (default 4) on a column grid measured in the font's average advance.
 - Horizontal extent = widest line measured so far among lines rendered in this tab (not a file scan).
 - Lock modes: selector + always-visible indicator; on Linux/macOS the label says "(advisory)".
-- Config: per-user directory `%APPDATA%\MLogPad` (Windows), `$XDG_CONFIG_HOME/mlogpad` or
-  `~/.config/mlogpad` (Linux), `~/Library/Application Support/MLogPad` (macOS); `settings.json`;
+- Config: per-user directory `%APPDATA%\LogLens` (Windows), `$XDG_CONFIG_HOME/loglens` or
+  `~/.config/loglens` (Linux), `~/Library/Application Support/LogLens` (macOS); `settings.json`;
   missing/invalid config never prevents opening a file (defaults + a status message).
 - Theme follows the OS (Fluent, `RequestedThemeVariant = Default`); default font: first installed of
   `Cascadia Mono`, `JetBrains Mono`, `DejaVu Sans Mono`, `Menlo`, `Consolas`, then `monospace`.
 - Allowed new packages: Avalonia*, CommunityToolkit.Mvvm. Core stays UI-free and System.IO.Hashing-only.
-- Executable name `mlogpad-gui`; `mlogpad-gui file1 file2` opens each file in a tab.
+- Executable name `loglens-gui`; `loglens-gui file1 file2` opens each file in a tab.
 
 ## Deviations from the spec (designer's calls, flagged for the product owner)
 
@@ -84,27 +84,27 @@ Unicode, §8 GUI, §10 config, §11 performance, §12 edge cases, §13 testing, 
 ## File Structure
 
 ```
-src/MLogPad.Core/Documents/LogDocument.cs     ChangeLockMode exception types (Task 8)
-src/MLogPad.Gui/MLogPad.Gui.csproj            AssemblyName mlogpad-gui, WinExe
-src/MLogPad.Gui/{Program.cs, App.axaml(.cs)}  startup, theme, args
-src/MLogPad.Gui/Settings/{AppSettings.cs, SettingsStore.cs, ConfigDirectory.cs}
-src/MLogPad.Gui/TextView/IRowSource.cs        rows → document lines
-src/MLogPad.Gui/TextView/DocumentRowSource.cs identity rows
-src/MLogPad.Gui/TextView/FilteredRowSource.cs matching lines (Task 10)
-src/MLogPad.Gui/TextView/VisibleLineCache.cs  async fetch of display lines
-src/MLogPad.Gui/TextView/DisplayText.cs       control-char mapping, truncation marker
-src/MLogPad.Gui/TextView/Viewport.cs          scroll math
-src/MLogPad.Gui/TextView/TextPosition.cs, SelectionModel.cs, GraphemeNavigator.cs   (Task 6)
-src/MLogPad.Gui/TextView/LogTextView.cs       Avalonia control: render, input
-src/MLogPad.Gui/TextView/ShapedLineCache.cs   TextLayout cache
-src/MLogPad.Gui/TextView/HighlightSpans.cs    search highlights (Task 9)
-src/MLogPad.Gui/ViewModels/{MainWindowViewModel.cs, DocumentViewModel.cs, StatusBarViewModel.cs,
+src/LogLens.Core/Documents/LogDocument.cs     ChangeLockMode exception types (Task 8)
+src/LogLens.Gui/LogLens.Gui.csproj            AssemblyName loglens-gui, WinExe
+src/LogLens.Gui/{Program.cs, App.axaml(.cs)}  startup, theme, args
+src/LogLens.Gui/Settings/{AppSettings.cs, SettingsStore.cs, ConfigDirectory.cs}
+src/LogLens.Gui/TextView/IRowSource.cs        rows → document lines
+src/LogLens.Gui/TextView/DocumentRowSource.cs identity rows
+src/LogLens.Gui/TextView/FilteredRowSource.cs matching lines (Task 10)
+src/LogLens.Gui/TextView/VisibleLineCache.cs  async fetch of display lines
+src/LogLens.Gui/TextView/DisplayText.cs       control-char mapping, truncation marker
+src/LogLens.Gui/TextView/Viewport.cs          scroll math
+src/LogLens.Gui/TextView/TextPosition.cs, SelectionModel.cs, GraphemeNavigator.cs   (Task 6)
+src/LogLens.Gui/TextView/LogTextView.cs       Avalonia control: render, input
+src/LogLens.Gui/TextView/ShapedLineCache.cs   TextLayout cache
+src/LogLens.Gui/TextView/HighlightSpans.cs    search highlights (Task 9)
+src/LogLens.Gui/ViewModels/{MainWindowViewModel.cs, DocumentViewModel.cs, StatusBarViewModel.cs,
     SearchViewModel.cs, FindAllViewModel.cs, LockModeViewModel.cs, ExportService.cs}
-src/MLogPad.Gui/Views/{MainWindow.axaml, DocumentView.axaml, SearchBar.axaml, FindAllPanel.axaml,
+src/LogLens.Gui/Views/{MainWindow.axaml, DocumentView.axaml, SearchBar.axaml, FindAllPanel.axaml,
     StatusBar.axaml, GoToLineDialog.axaml, MessageDialog.axaml}
-tests/MLogPad.Gui.Tests/...                    logic tests + headless UI tests
+tests/LogLens.Gui.Tests/...                    logic tests + headless UI tests
 tools/LogGen/UnicodeCorpus.cs                  multi-script samples (Task 5)
-benchmarks/MLogPad.Benchmarks/GuiBenchmarks.cs (Task 13)
+benchmarks/LogLens.Benchmarks/GuiBenchmarks.cs (Task 13)
 docs/gui.md, docs/perf/phase3.md               (Task 13)
 ```
 
@@ -112,10 +112,10 @@ docs/gui.md, docs/perf/phase3.md               (Task 13)
 
 ### Task 1: GUI project, app shell, settings
 
-**Files:** Create `src/MLogPad.Gui/{MLogPad.Gui.csproj, Program.cs, App.axaml, App.axaml.cs,
+**Files:** Create `src/LogLens.Gui/{LogLens.Gui.csproj, Program.cs, App.axaml, App.axaml.cs,
 Views/MainWindow.axaml(.cs), ViewModels/MainWindowViewModel.cs, Settings/{AppSettings.cs,
-SettingsStore.cs, ConfigDirectory.cs}}`, `tests/MLogPad.Gui.Tests/{MLogPad.Gui.Tests.csproj,
-TestSupport/HeadlessApp.cs, SettingsStoreTests.cs, AppShellTests.cs}`; modify `MLogPad.slnx`.
+SettingsStore.cs, ConfigDirectory.cs}}`, `tests/LogLens.Gui.Tests/{LogLens.Gui.Tests.csproj,
+TestSupport/HeadlessApp.cs, SettingsStoreTests.cs, AppShellTests.cs}`; modify `LogLens.slnx`.
 
 **Interfaces — Produces:**
 
@@ -139,19 +139,19 @@ public partial class MainWindowViewModel : ObservableObject {
     public string? StatusMessage { get; set; }
 }
 ```
-- Program: `mlogpad-gui [files...]`; App opens each argument in a tab (Task 1: placeholder tab with the
-  file name as title; real document in Task 7). Window title `MLogPad`, Fluent theme, OS theme variant.
+- Program: `loglens-gui [files...]`; App opens each argument in a tab (Task 1: placeholder tab with the
+  file name as title; real document in Task 7). Window title `LogLens`, Fluent theme, OS theme variant.
 - Headless test support: verify whether `Avalonia.Headless.XUnit` 12.2.x works with xUnit v3
   (`[AvaloniaFact]`); if not, write `HeadlessApp` (a fixture starting `HeadlessUnitTestSession` once and
   running test bodies via `session.Dispatch`). Use Skia (`UseSkia()`, `UseHeadlessDrawing = false`) so
   tests can capture rendered frames.
 
 - [ ] **Step 1: Failing tests:** `Load_Missing_ReturnsDefaults`; `Load_InvalidJson_DefaultsWithWarning`;
-  `Save_Then_Load_RoundTrips`; `ConfigDirectory_Linux_HonorsXdg` (set `XDG_CONFIG_HOME` → `<it>/mlogpad`);
+  `Save_Then_Load_RoundTrips`; `ConfigDirectory_Linux_HonorsXdg` (set `XDG_CONFIG_HOME` → `<it>/loglens`);
   `App_WithTwoArgs_OpensTwoTabs` (headless: titles = file names); `MainWindow_RendersFrame` (captured
   frame not null, size > 0).
 - [ ] **Step 2:** run → FAIL (RED captured). **Step 3:** implement. **Step 4:** run → PASS; also
-  `dotnet build src/MLogPad.Gui` produces `mlogpad-gui`.
+  `dotnet build src/LogLens.Gui` produces `loglens-gui`.
 - [ ] **Step 5: Commit** `feat(gui): app shell, settings, headless test harness`
 
 ---
@@ -356,7 +356,7 @@ public partial class StatusBarViewModel : ObservableObject {
   notification "This looks like a binary file".
 - Close tab disposes the document (Ctrl+W, middle click, × button).
 
-- [ ] **Step 1: Failing tests:** open 2 GB LogGen file (opt-in `MLOGPAD_LARGE_TESTS=1`, else 200 MB):
+- [ ] **Step 1: Failing tests:** open 2 GB LogGen file (opt-in `LOGLENS_LARGE_TESTS=1`, else 200 MB):
   `OpenAsync` returns and first frame rendered ≤ 200 ms warm (Stopwatch), status shows "indexing";
   append 3 lines with Follow → `ScrollToEndRequested` and `Rows.RowCount` +3; rotation (rename + new
   file) → notification text exact; truncate → reloaded notification; delete → FileState; missing file →
@@ -368,9 +368,9 @@ public partial class StatusBarViewModel : ObservableObject {
 
 ### Task 8: Lock mode UI (+ Core ChangeLockMode error types)
 
-**Files:** Modify `src/MLogPad.Core/Documents/LogDocument.cs` (ChangeLockMode); Create
+**Files:** Modify `src/LogLens.Core/Documents/LogDocument.cs` (ChangeLockMode); Create
 `ViewModels/LockModeViewModel.cs`; modify `StatusBar.axaml`/`DocumentView.axaml`; Test
-`tests/MLogPad.Core.Tests/ChangeLockModeErrorTests.cs`, `LockModeViewModelTests.cs`.
+`tests/LogLens.Core.Tests/ChangeLockModeErrorTests.cs`, `LockModeViewModelTests.cs`.
 
 **Interfaces — Produces:**
 - Core: `ChangeLockMode` throws `FileNotFoundException` when the path vanished, `UnauthorizedAccessException`
@@ -486,7 +486,7 @@ to the open document's path is refused.
 
 ### Task 13: Performance verification and docs
 
-**Files:** Create `benchmarks/MLogPad.Benchmarks/GuiBenchmarks.cs` (headless), `docs/gui.md`,
+**Files:** Create `benchmarks/LogLens.Benchmarks/GuiBenchmarks.cs` (headless), `docs/gui.md`,
 `docs/perf/phase3.md`.
 
 - Measure (warm, headless Skia, same machine section as `docs/perf/phase1.md`): time from `OpenAsync`
@@ -495,7 +495,7 @@ to the open document's path is refused.
   managed memory of an open 1 GiB document after indexing (target ≤ 64 MB cache + ≤ 4 B/line + UI);
   find all on 1 GiB (few hits) responsiveness (UI dispatcher latency p95 while searching ≤ 50 ms).
   A miss is a defect: fix (separate `perf:` commit), re-run, before/after in `docs/perf/phase3.md`.
-- Manual smoke on the real desktop (DISPLAY available): launch `mlogpad-gui <1 GiB file>`, take a
+- Manual smoke on the real desktop (DISPLAY available): launch `loglens-gui <1 GiB file>`, take a
   screenshot of the window (any available tool) and attach the path in the report; open the Unicode
   corpus and screenshot it.
 - `docs/gui.md`: user guide (audiences: developers, support staff): opening files, navigation,
