@@ -47,7 +47,7 @@ public sealed class DocumentViewModelTests
     {
         bool large = Environment.GetEnvironmentVariable("LOGLENS_LARGE_TESTS") == "1";
         long size = large ? 2L << 30 : 200L << 20;
-        string path = Path.Combine(Path.GetTempPath(), "loglens-gui-large-" + Guid.NewGuid().ToString("N") + ".log");
+        string path = Path.Combine(Path.GetTempPath(), "loglens-studio-large-" + Guid.NewGuid().ToString("N") + ".log");
         try
         {
             await Task.Run(() => LogGenerator.GenerateFile(new LogGenOptions { SizeBytes = size, Seed = 7 }, path));

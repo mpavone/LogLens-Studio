@@ -4,7 +4,7 @@
         xmlns:views="using:LogLens.Gui.Views"
         x:Class="LogLens.Gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="LogLens" Icon="avares://loglens-gui/Assets/loglens-256.png" Width="1100" Height="700">
+        Title="LogLens Studio" Icon="avares://loglens-studio/Assets/loglens-256.png" Width="1100" Height="700">
   <!-- "Ctrl" means the platform's command key: PlatformGestures turns it into Cmd on macOS. -->
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />

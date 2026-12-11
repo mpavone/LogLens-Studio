@@ -18,7 +18,7 @@ public sealed class AppShellTests
 
         Assert.Equal([Path.GetFileName(one.Path), Path.GetFileName(two.Path)], vm.Tabs.Select(t => t.Title).ToArray());
         Assert.Same(vm.Tabs[1], vm.SelectedTab);
-        Assert.Equal("LogLens", window.Title);
+        Assert.Equal("LogLens Studio", window.Title);
         var tabs = vm.Tabs.ToList();
         window.Close();
         await Poll.UntilAsync(() => tabs.All(t => t.IsDisposed), "tabs disposed on window close");

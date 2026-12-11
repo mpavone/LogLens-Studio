@@ -6,6 +6,7 @@
 - **Renamed:** Project renamed from MLogPad to LogLens (product owner decision, 2026-12-11).
   The GitHub repository (https://github.com/mpavone/MLogPad) keeps its old name for now; it will be
   renamed by the owner.
+- 2026-12-11: GUI executable is loglens-studio, display name LogLens Studio; CLI stays loglens (product owner decision)
 
 Items marked **[call]** are decisions made by the designer (not explicitly by the
 product owner) and may be revisited. Everything else was decided with the product owner.
@@ -114,7 +115,7 @@ LogLens.sln
    └─ LogGen              synthetic log/config generator for tests and benchmarks
 ```
 
-Two executables **[call]**: CLI `loglens`, GUI `loglens-gui` (`LogLens.app` on macOS).
+Two executables **[call]**: CLI `loglens`, GUI `loglens-studio`, display name "LogLens Studio" (`LogLens Studio.app` on macOS).
 Separate executables avoid the Windows console/GUI subsystem problem and keep the CLI small.
 
 ### 7.1 FileSource — opening, locking, change detection
@@ -336,7 +337,7 @@ and there are dedicated test corpora (multi-script samples) in `LogGen`.
 - Work with or without a profile. Stored in config (§10), shared by GUI and TUI
   (TUI maps colors to the terminal palette).
 
-## 8. GUI (Avalonia)
+## 8. GUI (Avalonia): LogLens Studio
 
 - Tabs, one document per tab; open via dialog, drag & drop, command-line argument,
   recent files.

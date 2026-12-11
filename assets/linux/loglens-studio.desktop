@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=LogLens
+Name=LogLens Studio
 Comment=Fast viewer for large log files
-Exec=loglens-gui %F
+Exec=loglens-studio %F
 Icon=loglens
 Terminal=false
 Categories=Utility;TextTools;
 MimeType=text/plain;text/x-log;
-StartupWMClass=loglens-gui
+StartupWMClass=loglens-studio

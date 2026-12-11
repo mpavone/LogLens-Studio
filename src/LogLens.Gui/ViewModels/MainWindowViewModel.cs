@@ -164,7 +164,7 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task ReportDialogFailureAsync(string message)
     {
         StatusMessage = message;
-        await TabPrompt.ShowMessageAsync("LogLens", message);
+        await TabPrompt.ShowMessageAsync("LogLens Studio", message);
     }
 
     [RelayCommand]

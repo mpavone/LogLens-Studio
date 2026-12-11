@@ -1,6 +1,6 @@
-# loglens-gui: desktop viewer guide
+# LogLens Studio (`loglens-studio`): desktop viewer guide
 
-`loglens-gui` is LogLens's desktop window for reading log files of any size (tens of GB included). It
+LogLens Studio (`loglens-studio`) is LogLens's desktop window for reading log files of any size (tens of GB included). It
 shows the first lines of a file at once, indexes the rest in the background, and lets you jump, search,
 filter, bookmark, copy and export without loading the file into memory. It is **read-only**: it never
 writes to the files it shows (editing comes in a later phase), and it never locks them.
@@ -9,7 +9,7 @@ Who it is for: developers reading logs on their own machine, and support staff w
 from customers and need to find the interesting part quickly. For servers and scripts, use the
 command-line tool instead ([docs/cli.md](cli.md)).
 
-![A 10 GiB log open in loglens-gui](perf/screenshots/phase3-10gib.png)
+![A 10 GiB log open in LogLens Studio](perf/screenshots/phase3-10gib.png)
 
 ## Install and run
 
@@ -24,7 +24,7 @@ or build once and start the executable:
 
 ```
 dotnet build -c Release src/LogLens.Gui
-src/LogLens.Gui/bin/Release/net10.0/loglens-gui app.log other.log
+src/LogLens.Gui/bin/Release/net10.0/loglens-studio app.log other.log
 ```
 
 Each file named on the command line opens in its own tab. If .NET is installed in a private folder
@@ -70,7 +70,7 @@ scroll position, selection, search, bookmarks and follow state.
   (C0 codes as their symbol, e.g. NUL as `␀`); emoji, CJK, right-to-left and combining text are shaped
   with the system fonts.
 
-![The Unicode test corpus in loglens-gui](perf/screenshots/phase3-unicode-corpus.png)
+![The Unicode test corpus in LogLens Studio](perf/screenshots/phase3-unicode-corpus.png)
 
 **Font.** **View › Font…** sets the font family and size for every tab (saved in the settings). The
 default is the first installed of Cascadia Mono, JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas,
@@ -117,11 +117,11 @@ snapshot: lines appended later (follow) are not added; a reload or rotation turn
 
 **View › Follow** (Ctrl+Shift+F, or the **Follow** button in the status bar) keeps the view at the end of
 the file while it grows, like `tail -f`. When the log is rotated (the file is renamed and a new one
-created with the same name), LogLens finishes the old file and moves to the new one (*"File rotated —
+created with the same name), LogLens Studio finishes the old file and moves to the new one (*"File rotated —
 now showing the new file"*). While follow is on, new lines bring the view back to the end: turn it off
 to read older lines while the file keeps growing.
 
-LogLens watches the open file even without follow:
+LogLens Studio watches the open file even without follow:
 
 - **"Modified by another program"** appears in the status bar for about 5 seconds whenever another
   program writes to the file (each change restarts the 5 seconds). New lines are added to the view.
@@ -131,10 +131,10 @@ LogLens watches the open file even without follow:
 
 ### Read modes (no locking)
 
-LogLens never locks a file: while it is open in LogLens, other programs can always write to it, rename
+LogLens never locks a file: while it is open in LogLens Studio, other programs can always write to it, rename
 it and delete it. There is no lock selector. Two read modes exist:
 
-- **None** (default): LogLens keeps one read handle open while the tab is open.
+- **None** (default): LogLens Studio keeps one read handle open while the tab is open.
 - **Detached** (advanced): no handle is kept between reads. Use it when a program needs the file
   exclusively (for example a logger that rotates by reopening without sharing). Set it with
   `"defaultLockMode": "detached"` in the settings file; the status bar then shows `Detached`.
@@ -151,7 +151,7 @@ Ctrl+C or Ctrl+Insert.
 - Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
   several code points counts as one).
 - Copying a large selection runs in the background with progress in the status bar; Esc cancels it.
-- **Limit: 64 MB.** Copying more than 64 MB of text (32 million characters) is refused. LogLens offers
+- **Limit: 64 MB.** Copying more than 64 MB of text (32 million characters) is refused. LogLens Studio offers
   to export the selection to a file instead (*"Selection too large to copy — export it to a file
   instead?"*); if you decline, the notice *"Selection too large to copy (> 64 MB) — use Export"* stays
   above the text.
@@ -205,8 +205,8 @@ left in place.
 | `defaultLockMode` | Read mode for opened files (see [Read modes](#read-modes-no-locking)) | `"none"` | `"none"`, `"detached"` |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
-The file is written by LogLens when you change the font or open a file (recent files). A missing file
-means defaults. An unreadable or invalid file never prevents LogLens from starting or opening files: the
+The file is written by LogLens Studio when you change the font or open a file (recent files). A missing file
+means defaults. An unreadable or invalid file never prevents LogLens Studio from starting or opening files: the
 invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
 to defaults: …"*). Unknown keys are ignored.
 
@@ -249,17 +249,17 @@ dotnet run --project tools/IconGen
 ```
 
 The `.ico` is the Windows executable icon (`ApplicationIcon`), `loglens-256.png` is the window icon,
-and `assets/linux/loglens.desktop` is a Linux desktop entry.
+and `assets/linux/loglens-studio.desktop` is a Linux desktop entry.
 
 On Linux, GNOME (Wayland in particular) takes the dock / Alt+Tab icon from the desktop entry whose
-`StartupWMClass` matches the window class (`loglens-gui`), not from the window icon: without an installed
+`StartupWMClass` matches the window class (`loglens-studio`), not from the window icon: without an installed
 entry it shows a generic gear. Install the entry and the icons for the current user (no root) with:
 
 ```
-assets/linux/install-user.sh /path/to/loglens-gui
+assets/linux/install-user.sh /path/to/loglens-studio
 ```
 
-Undo: `rm ~/.local/share/applications/loglens.desktop ~/.local/share/icons/hicolor/*/apps/loglens.png`.
+Undo: `rm ~/.local/share/applications/loglens-studio.desktop ~/.local/share/icons/hicolor/*/apps/loglens.png`.
 
 ## Known limitations
 

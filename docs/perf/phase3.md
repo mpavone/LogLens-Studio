@@ -131,10 +131,10 @@ Release build of `src/LogLens.Gui`, run on the real GNOME desktop (XWayland, `DI
 throw-away configuration folder (`XDG_CONFIG_HOME` pointed at a scratch directory, so the user's
 recent-files list was not touched); screenshots taken with GStreamer `ximagesrc` of the app window.
 
-- `loglens-gui <10 GiB LogGen file>`: the window showed the first page at once; after indexing the
+- `loglens-studio <10 GiB LogGen file>`: the window showed the first page at once; after indexing the
   status bar read `93,454,414 lines  10.0 GB  UTF-8  LF  Follow: off`. Screenshot:
   [screenshots/phase3-10gib.png](screenshots/phase3-10gib.png).
-- `loglens-gui <Unicode corpus>` (`tools/LogGen` `UnicodeCorpus`, UTF-8): accented Latin, CJK, Korean,
+- `loglens-studio <Unicode corpus>` (`tools/LogGen` `UnicodeCorpus`, UTF-8): accented Latin, CJK, Korean,
   emoji (including a flag), Arabic and Hebrew (right-to-left), Devanagari and Thai, visible control
   characters, an invalid sequence as `�` and combining marks all rendered; the corpus contains a NUL, so
   the "This looks like a binary file" notice is shown, as designed. Screenshot:

@@ -6,7 +6,7 @@ namespace LogLens.Gui.Tests.TestSupport;
 internal sealed class TempLog : IDisposable
 {
     public string Path { get; } =
-        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "loglens-gui-" + Guid.NewGuid().ToString("N") + ".log");
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "loglens-studio-" + Guid.NewGuid().ToString("N") + ".log");
 
     public TempLog(string text) => Write(text);
 

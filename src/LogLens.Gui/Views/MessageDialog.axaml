@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="LogLens.Gui.Views.MessageDialog"
-        Title="LogLens" Width="480" SizeToContent="Height" CanResize="False"
+        Title="LogLens Studio" Width="480" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner">
   <StackPanel Margin="16" Spacing="16">
     <SelectableTextBlock x:Name="MessageText" TextWrapping="Wrap" />
