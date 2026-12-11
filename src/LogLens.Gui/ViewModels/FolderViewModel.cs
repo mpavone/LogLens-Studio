@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LogLens.Core.Files;
 
 namespace LogLens.Gui.ViewModels;
 
@@ -65,7 +66,7 @@ public sealed partial class FolderViewModel(Func<string, Task> openFile) : Obser
     private static List<FolderEntry> List(string folder)
     {
         var dir = new DirectoryInfo(folder);
-        if (!dir.Exists) throw new DirectoryNotFoundException($"Folder not found: {folder}");
+        FileFinder.CheckReadable(folder);   // missing or unreadable: an error, not an empty list
         var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = false };
         var children = dir.EnumerateFileSystemInfos("*", options).ToList();
         var list = new List<FolderEntry>();

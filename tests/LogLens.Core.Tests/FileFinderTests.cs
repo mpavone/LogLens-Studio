@@ -21,27 +21,77 @@ public class FileFinderTests
     }
 
     [Fact]
-    public void SplitPatterns_EmptyMeansEverything_SemicolonsAndCommasSeparate()
+    public void SplitPatterns_EmptyMeansEverything_SemicolonsSeparate_CommasBelongToNames()
     {
         Assert.Equal(["*"], FileFinder.SplitPatterns(null));
         Assert.Equal(["*"], FileFinder.SplitPatterns("  ; "));
-        Assert.Equal(["*.log", "*.txt", "app.*"], FileFinder.SplitPatterns(" *.log; *.txt ,app.* "));
+        Assert.Equal(["*.log", "*.txt", "app,1.*"], FileFinder.SplitPatterns(" *.log; *.txt ;app,1.* "));
+    }
+
+    [Fact]
+    public void Find_DoesNotFollowDirectorySymlinks()
+    {
+        if (OperatingSystem.IsWindows()) return;   // creating links needs privileges there
+        using var dir = Tree();
+        Directory.CreateSymbolicLink(Path.Combine(dir.Path, "sub", "loop"), dir.Path);   // sub/loop -> root
+
+        Assert.Equal(["a.log", "b.log", "sub/c.log", "sub/deeper/d.log"],
+            Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: true, TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public void Find_UnreadableFolder_Throws()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        using var dir = Tree();
+        string locked = Path.Combine(dir.Path, "sub");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => FileFinder.Find(locked, "*", recursive: true, TestContext.Current.CancellationToken));
+            FileFinder.CheckReadable(dir.Path);   // the parent is fine
+            Assert.Throws<UnauthorizedAccessException>(() => FileFinder.CheckReadable(locked));
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
+    [Fact]
+    public void Find_SkipsEmptyAndSpecialFiles()
+    {
+        using var dir = Tree();
+        dir.Write("empty.log", "");
+        if (!OperatingSystem.IsWindows())
+        {
+            using var mkfifo = System.Diagnostics.Process.Start("mkfifo", Path.Combine(dir.Path, "pipe.log"));
+            mkfifo.WaitForExit();
+        }
+
+        Assert.Equal(["a.log", "b.log"], Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: false, TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public void Find_Cancelled_Throws()
+    {
+        using var dir = Tree();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FileFinder.Find(dir.Path, "*", recursive: true, cts.Token));
     }
 
     [Fact]
     public void Find_TopLevelOnly_SortedByName()
     {
         using var dir = Tree();
-        Assert.Equal(["a.log", "app.log.1", "b.log", "notes.txt"], Relative(dir, FileFinder.Find(dir.Path, "*", recursive: false)));
+        Assert.Equal(["a.log", "app.log.1", "b.log", "notes.txt"], Relative(dir, FileFinder.Find(dir.Path, "*", recursive: false, TestContext.Current.CancellationToken)));
     }
 
     [Fact]
     public void Find_Pattern_MatchesFileNameOnly()
     {
         using var dir = Tree();
-        Assert.Equal(["a.log", "b.log"], Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: false)));
+        Assert.Equal(["a.log", "b.log"], Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: false, TestContext.Current.CancellationToken)));
         Assert.Equal(["a.log", "app.log.1", "b.log", "notes.txt"],
-            Relative(dir, FileFinder.Find(dir.Path, "*.log;*.log.*;*.txt", recursive: false)));
+            Relative(dir, FileFinder.Find(dir.Path, "*.log;*.log.*;*.txt", recursive: false, TestContext.Current.CancellationToken)));
     }
 
     [Fact]
@@ -49,14 +99,14 @@ public class FileFinderTests
     {
         using var dir = Tree();
         Assert.Equal(["a.log", "b.log", "sub/c.log", "sub/deeper/d.log"],
-            Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: true)));
+            Relative(dir, FileFinder.Find(dir.Path, "*.log", recursive: true, TestContext.Current.CancellationToken)));
     }
 
     [Fact]
     public void Find_MissingFolder_Throws()
     {
         using var dir = new TempFolder();
-        Assert.Throws<DirectoryNotFoundException>(() => FileFinder.Find(Path.Combine(dir.Path, "nope"), "*", recursive: true));
+        Assert.Throws<DirectoryNotFoundException>(() => FileFinder.Find(Path.Combine(dir.Path, "nope"), "*", recursive: true, TestContext.Current.CancellationToken));
     }
 
     [Fact]

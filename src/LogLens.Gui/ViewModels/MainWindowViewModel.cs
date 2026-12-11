@@ -209,6 +209,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>Disposes every open document (window closing).</summary>
     public async Task CloseAllAsync()
     {
+        FindInFiles.StopCommand.Execute(null);
         var tabs = Tabs.ToList();
         Tabs.Clear();
         SelectedTab = null;

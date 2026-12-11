@@ -211,4 +211,78 @@ public sealed class FindInFilesViewModelTests
 
         Assert.Equal(tree.Path, main.FindInFiles.Folder);
     });
+    [Fact]
+    public void Search_InvalidRegex_IsReportedBeforeTheFolderIsListed() => HeadlessApp.RunAsync(async () =>
+    {
+        var f = Form(NewMain(), "/no/such/folder/anywhere", "*", "(", regex: true);
+        var expected = Assert.Throws<LogLens.Core.Search.InvalidSearchPatternException>(() =>
+            LogLens.Core.Search.FolderSearch.Validate(new LogLens.Core.Search.SearchQuery("(", LogLens.Core.Search.SearchMode.Regex)));
+
+        await f.SearchCommand.ExecuteAsync(null);
+
+        Assert.Equal(expected.Message, f.Error);
+    });
+
+    [Fact]
+    public void Stop_ShowsTheStoppedSummaryAtOnce() => HeadlessApp.RunAsync(async () =>
+    {
+        using var tree = new Tree();
+        var f = Form(NewMain(), tree.Path, "*", "error");
+
+        var run = f.SearchCommand.ExecuteAsync(null);
+        f.StopCommand.Execute(null);
+
+        Assert.False(f.IsSearching);
+        Assert.StartsWith(FindInFilesViewModel.StoppedPrefix, f.Status);
+        await run;
+        Assert.StartsWith(FindInFilesViewModel.StoppedPrefix, f.Status);
+    });
+
+    [Fact]
+    public void Stop_ThenSearchWithoutText_LeavesNoStaleSummary() => HeadlessApp.RunAsync(async () =>
+    {
+        using var tree = new Tree();
+        var f = Form(NewMain(), tree.Path, "*", "error");
+
+        var run = f.SearchCommand.ExecuteAsync(null);
+        f.StopCommand.Execute(null);
+        f.Pattern = "";
+        await f.SearchCommand.ExecuteAsync(null);
+        await run;
+
+        Assert.Equal(FindInFilesViewModel.NoTextMessage, f.Error);
+        Assert.Null(f.Status);
+        Assert.False(f.IsSearching);
+    });
+
+    [Fact]
+    public void Search_ManyMatchesInOneFile_OneFileRowWithTheTotal() => HeadlessApp.RunAsync(async () =>
+    {
+        using var tree = new Tree();
+        tree.Write("big.log", string.Concat(Enumerable.Range(0, 2500).Select(i => $"error {i}\n")));
+        var f = Form(NewMain(), tree.Path, "big.log", "error");
+
+        await f.SearchCommand.ExecuteAsync(null);
+
+        var file = Assert.Single(f.Items, i => i.IsFile);
+        Assert.Equal("big.log (2,500)", file.Text);
+        Assert.Equal(2501, f.Items.Count);
+        Assert.Equal("2500: error 2499", f.Items[^1].Text);
+        Assert.Equal("2,500 matching lines in 1 file (1 files searched, 0 skipped)", f.Status);
+    });
+
+    [Fact]
+    public void CloseAll_StopsTheSearch() => HeadlessApp.RunAsync(async () =>
+    {
+        using var tree = new Tree();
+        var main = NewMain();
+        var f = Form(main, tree.Path, "*", "error");
+
+        var run = f.SearchCommand.ExecuteAsync(null);
+        await main.CloseAllAsync();
+
+        Assert.False(f.IsSearching);
+        await run;
+        Assert.StartsWith(FindInFilesViewModel.StoppedPrefix, f.Status);
+    });
 }

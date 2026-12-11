@@ -132,4 +132,21 @@ public sealed class FolderViewModelTests
 
         Assert.False(main.IsSidebarOpen);
     });
+
+    [Fact]
+    public void OpenFolder_Unreadable_ShowsAnError() => HeadlessApp.RunAsync(async () =>
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        using var tree = new Tree();
+        string locked = tree.File_("logs");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            var main = await OpenFolderAsync(locked);
+
+            Assert.NotNull(main.Folder.Error);
+            Assert.Empty(main.Folder.Entries);
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    });
 }

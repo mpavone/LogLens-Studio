@@ -27,7 +27,6 @@ public partial class FindAllViewModel : ObservableObject
     public const int MaxPreviewChars = 200;
 
     /// <summary>Chars of a long line kept before the first hit in its preview.</summary>
-    private const int PreviewLead = 40;
 
     /// <summary>Least time between two updates of the panel and of the filtered view while the search runs.</summary>
     internal static readonly TimeSpan UpdateInterval = TimeSpan.FromMilliseconds(100);
@@ -232,23 +231,8 @@ public partial class FindAllViewModel : ObservableObject
 
     /// <summary>The preview of a line: whole when short, else <see cref="MaxPreviewChars"/> at most around the hit
     /// (cut ends marked with "…"); control chars made visible and tabs shown as spaces.</summary>
-    internal static string MakePreview(string text, int hitStart, int hitLength)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        string s = text;
-        if (text.Length > MaxPreviewChars)
-        {
-            int window = MaxPreviewChars - 2;   // room for both ellipses
-            // Some text before the hit, but the hit's end in the window when it fits.
-            int lead = Math.Clamp(window - Math.Max(0, hitLength), 0, PreviewLead);
-            int start = Math.Clamp(hitStart - lead, 0, text.Length - window);
-            if (start > 0 && char.IsLowSurrogate(text[start])) start++;
-            int end = start + window;
-            if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end--;
-            s = (start > 0 ? "…" : "") + text[start..end] + (end < text.Length ? "…" : "");
-        }
-        return DisplayText.ForDisplay(s).Replace('\t', ' ');
-    }
+    internal static string MakePreview(string text, int hitStart, int hitLength) =>
+        DisplayText.ForDisplay(LinePreview.Window(text, hitStart, hitLength, MaxPreviewChars)).Replace('\t', ' ');
 
     /// <summary>Thread pool: runs the search, appending each matching line once; true when capped.</summary>
     private async Task<bool> SearchAsync(Run run, CancellationToken ct)

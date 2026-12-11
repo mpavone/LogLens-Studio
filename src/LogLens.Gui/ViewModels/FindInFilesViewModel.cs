@@ -51,6 +51,9 @@ public sealed partial class FindInFilesViewModel(
 
     public ObservableCollection<FindInFilesItem> Items { get; } = [];
 
+    // Counters of the running search, for its summary (also written by Stop).
+    private int _searched, _started, _skipped, _files, _lines;
+
     /// <summary>Search (Enter in the form): replaces the results; a running search is stopped first.</summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task Search()
@@ -64,87 +67,109 @@ public sealed partial class FindInFilesViewModel(
         if (folder.Length == 0) { Error = NoFolderMessage; return; }
         if (Pattern.Length == 0) { Error = NoTextMessage; return; }
         var query = new SearchQuery(Pattern, Regex ? SearchMode.Regex : SearchMode.Literal, MatchCase, WholeWord);
-
-        var cts = new CancellationTokenSource();
-        _cts = cts;
-        IsSearching = true;
-        int searched = 0, started = 0, skipped = 0, files = 0, lines = 0;
-        string root = "";
         try
         {
-            root = Path.GetFullPath(folder);
-            bool subfolders = IncludeSubfolders;
-            string patterns = Patterns;
-            Status = "Listing files…";
-            var list = await Task.Run(() => FileFinder.Find(root, patterns, subfolders).ToList(), cts.Token);
-            var progress = new Progress<FolderSearchProgress>(p =>
-            {
-                if (_cts != cts) return;
-                started = Math.Max(started, p.FileNumber);
-                Status = string.Create(CultureInfo.InvariantCulture,
-                    $"Searching {p.FileNumber:N0} of {p.FileCount:N0}: {Path.GetFileName(p.Path)}");
-            });
-            await foreach (var result in new FolderSearch().SearchAsync(list, query, progress, cts.Token))
-            {
-                if (_cts != cts) return;
-                searched = list.IndexOf(result.Path) + 1;   // files are searched in list order
-                string name = Path.GetRelativePath(root, result.Path).Replace(Path.DirectorySeparatorChar, '/');
-                if (result.Skipped is { } reason)
-                {
-                    skipped++;
-                    Items.Add(new FindInFilesItem(result.Path, $"{name} — skipped: {reason}", true));
-                    continue;
-                }
-                files++;
-                lines += result.Matches.Count;
-                Items.Add(new FindInFilesItem(result.Path,
-                    string.Create(CultureInfo.InvariantCulture, $"{name} ({result.Matches.Count:N0})"), true));
-                foreach (var m in result.Matches) Items.Add(LineItem(result.Path, m));
-                if (result.Capped) Note = CappedNote;
-            }
-            if (Note is null) searched = list.Count;
-            Status = Summary(lines, files, searched, skipped);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            // The file being searched when stopped does not count; the progress may lag behind the results.
-            if (_cts == cts || _cts is null) Status = StoppedPrefix + Summary(lines, files, Math.Max(searched, started - 1), skipped);
+            FolderSearch.Validate(query);
         }
         catch (InvalidSearchPatternException ex)
         {
             Error = ex.Message;
-            Status = null;
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsSearching = true;
+        _searched = _started = _skipped = _files = _lines = 0;
+        try
+        {
+            string root = Path.GetFullPath(folder);
+            bool subfolders = IncludeSubfolders;
+            string patterns = Patterns;
+            var token = cts.Token;
+            Status = "Listing files…";
+            var list = await Task.Run(() => FileFinder.Find(root, patterns, subfolders, token), token);
+            if (_cts != cts) return;
+            var progress = new Progress<FolderSearchProgress>(p =>
+            {
+                if (_cts != cts) return;
+                _started = Math.Max(_started, p.FileNumber);
+                Status = string.Create(CultureInfo.InvariantCulture,
+                    $"Searching {p.FileNumber:N0} of {p.FileCount:N0}: {Path.GetFileName(p.Path)} ({(int)(p.Fraction * 100)}%)");
+            });
+            int fileRow = -1, fileRowNumber = 0, fileRowCount = 0;
+            await foreach (var result in new FolderSearch().SearchAsync(list, query, progress, token))
+            {
+                if (_cts != cts) return;
+                _searched = result.FileNumber - 1;   // this file may have more results to come
+                string name = Path.GetRelativePath(root, result.Path).Replace(Path.DirectorySeparatorChar, '/');
+                if (result.Skipped is { } reason)
+                {
+                    _skipped++;
+                    if (fileRowNumber == result.FileNumber) _files--;   // matches before a failure: the row stays
+                    Items.Add(new FindInFilesItem(result.Path, $"{name} — skipped: {reason}", true));
+                    fileRowNumber = 0;
+                    continue;
+                }
+                if (fileRowNumber != result.FileNumber)
+                {
+                    // A new file: its row, updated as its next batches arrive.
+                    _files++;
+                    fileRowNumber = result.FileNumber;
+                    fileRowCount = 0;
+                    fileRow = Items.Count;
+                    Items.Add(new FindInFilesItem(result.Path, "", true));
+                }
+                fileRowCount += result.Matches.Count;
+                _lines += result.Matches.Count;
+                Items[fileRow] = Items[fileRow] with
+                {
+                    Text = string.Create(CultureInfo.InvariantCulture, $"{name} ({fileRowCount:N0})"),
+                };
+                foreach (var m in result.Matches) Items.Add(LineItem(result.Path, m));
+                if (result.Capped) Note = CappedNote;
+            }
+            _searched = Note is null ? list.Count : _started;
+            Status = Summary(_lines, _files, _searched, _skipped);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Stop wrote the summary.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                                        or NotSupportedException or System.Security.SecurityException)
         {
-            Error = ex.Message;   // the folder itself: missing, not readable, invalid path
-            Status = null;
+            if (_cts == cts)
+            {
+                Error = ex.Message;   // the folder itself: missing, not readable, invalid path
+                Status = null;
+            }
         }
         finally
         {
-            if (_cts == cts) _cts = null;
-            if (_cts is null) IsSearching = false;
+            if (_cts == cts)
+            {
+                _cts = null;
+                IsSearching = false;
+            }
             cts.Dispose();
         }
     }
 
-    /// <summary>A matching line's row; the match is kept only when within the line text (cut at the display cap).</summary>
+    /// <summary>A matching line's row: its number and preview; the match columns select it when opened.</summary>
     private static FindInFilesItem LineItem(string path, FileMatch m)
     {
-        int start = m.MatchStart, length = m.MatchLength;
-        if (start + length > m.LineText.Length) (start, length) = (0, 0);
         // Leading indentation is dropped: the preview shows where the line's text starts.
-        string preview = FindAllViewModel.MakePreview(DisplayText.ForDisplay(m.LineText), start, length).TrimStart();
+        string preview = DisplayText.ForDisplay(m.Preview).Replace('\t', ' ').TrimStart();
         return new FindInFilesItem(path, string.Create(CultureInfo.InvariantCulture, $"{m.Line + 1}: {preview}"), false,
-            m.Line, start, length);
+            m.Line, m.MatchStart, m.MatchLength);
     }
 
     private static string Summary(int lines, int files, int searched, int skipped) => string.Create(CultureInfo.InvariantCulture,
         $"{lines:N0} matching {(lines == 1 ? "line" : "lines")} in {files:N0} {(files == 1 ? "file" : "files")} " +
         $"({searched:N0} files searched, {skipped:N0} skipped)");
 
-    /// <summary>Stops the running search (the results so far stay).</summary>
+    /// <summary>Stops the running search (the results so far stay) and shows what was searched.</summary>
     [RelayCommand]
     private void Stop()
     {
@@ -153,6 +178,8 @@ public sealed partial class FindInFilesViewModel(
         _cts = null;
         cts.Cancel();
         IsSearching = false;
+        // The file being searched when stopped does not count.
+        Status = StoppedPrefix + Summary(_lines, _files, Math.Max(_searched, _started - 1), _skipped);
     }
 
     /// <summary>Click on a result: opens its file (or selects its tab); a line also selects its match, centered.</summary>
