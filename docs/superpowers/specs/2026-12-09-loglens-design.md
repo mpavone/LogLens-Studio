@@ -4,8 +4,7 @@
 - **Status:** Approved by product owner (2026-12-09)
 - **Platform:** .NET 10 (LTS), C#
 - **Renamed:** Project renamed from MLogPad to LogLens (product owner decision, 2026-12-11).
-  The GitHub repository (https://github.com/mpavone/MLogPad) keeps its old name for now; it will be
-  renamed by the owner.
+  The GitHub repository was renamed by the owner to https://github.com/mpavone/LogLens-Studio (2026-12-11).
 - 2026-12-11: GUI executable is loglens-studio, display name LogLens Studio; CLI stays loglens (product owner decision)
 
 Items marked **[call]** are decisions made by the designer (not explicitly by the
