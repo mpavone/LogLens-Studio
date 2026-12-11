@@ -5,5 +5,6 @@ Comment=Fast viewer for large log files
 Exec=mlogpad-gui %F
 Icon=mlogpad
 Terminal=false
-Categories=Development;Utility;
+Categories=Utility;TextTools;
 MimeType=text/plain;text/x-log;
+StartupWMClass=mlogpad-gui

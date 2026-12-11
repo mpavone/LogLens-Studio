@@ -245,8 +245,17 @@ dotnet run --project tools/IconGen
 ```
 
 The `.ico` is the Windows executable icon (`ApplicationIcon`), `mlogpad-256.png` is the window icon,
-and `assets/linux/mlogpad.desktop` is a Linux desktop entry (`Icon=mlogpad`: install a PNG under that
-name in an icon theme folder, for example `~/.local/share/icons/hicolor/256x256/apps/mlogpad.png`).
+and `assets/linux/mlogpad.desktop` is a Linux desktop entry.
+
+On Linux, GNOME (Wayland in particular) takes the dock / Alt+Tab icon from the desktop entry whose
+`StartupWMClass` matches the window class (`mlogpad-gui`), not from the window icon: without an installed
+entry it shows a generic gear. Install the entry and the icons for the current user (no root) with:
+
+```
+assets/linux/install-user.sh /path/to/mlogpad-gui
+```
+
+Undo: `rm ~/.local/share/applications/mlogpad.desktop ~/.local/share/icons/hicolor/*/apps/mlogpad.png`.
 
 ## Known limitations
 
