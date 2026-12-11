@@ -192,12 +192,17 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>The view's selection (cheap); ignored for rows of an older version.</summary>
-    public void ReportSelection(TextPosition anchor, TextPosition caret)
+    /// <param name="anchor">Selection anchor.</param>
+    /// <param name="caret">Caret.</param>
+    /// <param name="searchText">The selection as a search pattern (see <see cref="SelectionSearchText"/>), when the view
+    /// has it.</param>
+    public void ReportSelection(TextPosition anchor, TextPosition caret, string? searchText = null)
     {
         if (Rows.Version != _rowsVersion) return;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
         UpdateCanExport();
+        UpdateTextCommands(searchText);
     }
 
     /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
@@ -217,6 +222,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionAnchor = anchor;
         SelectionCaret = caret;
         UpdateCanExport();
+        UpdateTextCommands(null);   // until the view reports the new selection's text
         SelectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -341,6 +347,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionAnchor = default;
         SelectionCaret = default;
         UpdateCanExport();
+        UpdateTextCommands(null);
     }
 
     private void RequestScrollToEnd()
