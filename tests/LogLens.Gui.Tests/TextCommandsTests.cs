@@ -1,8 +1,13 @@
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LogLens.Core.IO;
 using LogLens.Gui.Settings;
 using LogLens.Gui.Tests.TestSupport;
 using LogLens.Gui.TextView;
 using LogLens.Gui.ViewModels;
+using LogLens.Gui.Views;
 
 namespace LogLens.Gui.Tests;
 
@@ -132,5 +137,117 @@ public sealed class TextCommandsTests
         Assert.Null(vm.SelectionSearchText);
         Assert.False(vm.CopyCommand.CanExecute(null));
         Assert.False(vm.FindSelectionCommand.CanExecute(null));
+    });
+
+    /// <summary>The main window showing <paramref name="log"/> in a tab, with "beta" (row 0, chars 6–10) selected in
+    /// the text view and reported to the tab.</summary>
+    private static async Task<(MainWindowViewModel Main, DocumentViewModel Tab, Window Window, LogTextView View)> ShowWithSelectionAsync(
+        TempLog log)
+    {
+        var main = new MainWindowViewModel();
+        var window = new MainWindow { DataContext = main, Width = 800, Height = 600 };
+        window.Show();
+        var tab = await main.OpenFileAsync(log.Path);
+        Assert.NotNull(tab);
+        await tab.Document.WaitForIndexAsync(TestContext.Current.CancellationToken);
+        LogTextView? view = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (view is null || view.LastFrame.TextRows == 0)
+        {
+            HeadlessApp.Capture(window);
+            view = window.GetVisualDescendants().OfType<LogTextView>().SingleOrDefault();
+            if (DateTime.UtcNow > deadline) Assert.Fail("Timed out waiting for the first frame");
+            await Task.Delay(5);
+        }
+        view.Selection.Select(new TextPosition(0, 6), new TextPosition(0, 10));
+        Dispatcher.UIThread.RunJobs();
+        return (main, tab, window, view);
+    }
+
+    private static async Task CloseAsync(MainWindowViewModel main, Window window)
+    {
+        window.Close();
+        await main.CloseAllAsync();
+    }
+
+    private static List<MenuItem> Items(ItemsControl menu) => menu.Items.OfType<MenuItem>().ToList();
+
+    [Fact]
+    public void SelectionChange_ReportsSearchTextToViewModel() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("alpha beta\ngamma\n");
+        var (main, tab, window, _) = await ShowWithSelectionAsync(log);
+        try
+        {
+            Assert.Equal("beta", tab.SelectionSearchText);
+            Assert.Equal("Find \"beta\"", tab.FindSelectionLabel);
+        }
+        finally { await CloseAsync(main, window); }
+    });
+
+    [Fact]
+    public void ContextMenu_HasItemsInOrder() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("alpha beta\ngamma\n");
+        var (main, _, window, view) = await ShowWithSelectionAsync(log);
+        try
+        {
+            var menu = view.ContextMenu;
+            Assert.NotNull(menu);
+            menu.Open(view);
+            Dispatcher.UIThread.RunJobs();
+            var items = Items(menu);
+            Assert.Equal(["_Copy", "Select _All", "Find \"beta\"", "Find All \"beta\"", "_Export Selection…", "Toggle _Bookmark"],
+                items.Select(i => i.Header as string));
+            Assert.Same(main.ExportCommand, items[4].Command);
+            Assert.DoesNotContain(items, i => i.Header is string h && (h.Contains("Cut") || h.Contains("Paste") || h.Contains("Delete")));
+            menu.Close();
+        }
+        finally { await CloseAsync(main, window); }
+    });
+
+    [Fact]
+    public void ContextMenuCopy_PutsSelectionOnClipboard() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("alpha beta\ngamma\n");
+        var (main, _, window, view) = await ShowWithSelectionAsync(log);
+        try
+        {
+            var menu = view.ContextMenu!;
+            menu.Open(view);
+            Dispatcher.UIThread.RunJobs();
+            var copy = Items(menu)[0];
+            Assert.True(copy.Command!.CanExecute(copy.CommandParameter));
+            copy.Command.Execute(copy.CommandParameter);
+            menu.Close();
+            var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+            string? text = null;
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (text != "beta" && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10);
+                text = await clipboard.TryGetTextAsync();
+            }
+            Assert.Equal("beta", text);
+        }
+        finally { await CloseAsync(main, window); }
+    });
+
+    [Fact]
+    public void EditMenu_Exists_WithCopyAndSelectAll() => HeadlessApp.RunAsync(async () =>
+    {
+        using var log = new TempLog("alpha beta\ngamma\n");
+        var (main, tab, window, _) = await ShowWithSelectionAsync(log);
+        try
+        {
+            var bar = window.GetVisualDescendants().OfType<Menu>().First();
+            var top = Items(bar);
+            Assert.Equal(["_File", "_Edit", "_View", "_Go", "_Search"], top.Select(i => i.Header as string));
+            var edit = Items(top[1]);
+            Assert.Equal(["_Copy", "Select _All", "Find \"beta\"", "Find All \"beta\""], edit.Select(i => i.Header as string));
+            Assert.Same(tab.CopyCommand, edit[0].Command);
+            Assert.Same(tab.SelectAllCommand, edit[1].Command);
+        }
+        finally { await CloseAsync(main, window); }
     });
 }

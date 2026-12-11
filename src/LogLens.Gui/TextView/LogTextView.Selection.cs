@@ -169,8 +169,8 @@ public sealed partial class LogTextView
         }
     }
 
-    /// <summary>Ctrl+C: copies without blocking the key handler; failures are traced, not thrown.</summary>
-    private async void CopyInBackground()
+    /// <summary>Ctrl+C, Copy menu items: copies without blocking the caller; failures are traced, not thrown.</summary>
+    internal async void CopyInBackground()
     {
         try
         {

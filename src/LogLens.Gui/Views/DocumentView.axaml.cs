@@ -89,6 +89,7 @@ public partial class DocumentView : UserControl
         if (ReferenceEquals(main, _main)) return;
         if (_main is not null) _main.PropertyChanged -= OnMainPropertyChanged;
         _main = main;
+        ExportSelectionItem.Command = main?.ExportCommand;   // File › Export: the selection when there is one
         if (main is null) return;
         main.PropertyChanged += OnMainPropertyChanged;
         ApplySettings(main.Settings);
@@ -112,6 +113,8 @@ public partial class DocumentView : UserControl
             old.PropertyChanged -= OnViewModelPropertyChanged;
             old.SelectionRequested -= OnSelectionRequested;
             old.Search.PropertyChanged -= OnSearchPropertyChanged;
+            old.CopyRequested -= OnCopyRequested;
+            old.SelectAllRequested -= OnSelectAllRequested;
             old.Status.SetCopyProgress(null);
         }
         _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
@@ -124,6 +127,8 @@ public partial class DocumentView : UserControl
         Restore(vm);
         vm.SelectionRequested += OnSelectionRequested;
         vm.Search.PropertyChanged += OnSearchPropertyChanged;
+        vm.CopyRequested += OnCopyRequested;
+        vm.SelectAllRequested += OnSelectAllRequested;
         vm.ScrollToEndRequested += OnScrollToEndRequested;
         vm.ScrollToRowRequested += OnScrollToRowRequested;
         vm.PropertyChanged += OnViewModelPropertyChanged;
@@ -188,7 +193,18 @@ public partial class DocumentView : UserControl
     private void OnUserInput(object? sender, RoutedEventArgs e) => _vm?.OnUserScrolled();
 
     private void OnSelectionChanged(object? sender, EventArgs e) =>
-        _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret);
+        _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret,
+            TextView.SelectionSearchText(DocumentViewModel.MaxSelectionSearchChars));
+
+    private void OnCopyRequested(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(sender, _vm)) TextView.CopyInBackground();
+    }
+
+    private void OnSelectAllRequested(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(sender, _vm)) TextView.Selection.SelectAll(TextView.Viewport.RowCount);
+    }
 
     /// <summary>A copy refused by the clipboard limit: in the main window, the export of the selection is offered.</summary>
     private void OnCopyTooLarge(object? sender, EventArgs e)

@@ -148,6 +148,22 @@ Select text with the mouse (drag, Shift+click to extend, double-click a word, tr
 keyboard (Shift with the arrow keys, Home/End, Ctrl+arrows by word, Alt+arrows on macOS); Ctrl+A selects everything. Copy with
 Ctrl+C or Ctrl+Insert.
 
+**Right-click** in the text opens a context menu (also the menu key or Shift+F10). A right-click outside the
+selection first moves the caret there; inside the selection, the selection is kept.
+
+| Item | What it does |
+|---|---|
+| Copy | Copies the selection (as Ctrl+C). |
+| Select All | Selects the whole file (as Ctrl+A). |
+| Find "…" | Puts the selected text in the search bar (literal text, not a regular expression) and finds the next occurrence. |
+| Find All "…" | The same, then **Find All**. |
+| Export Selection… | **File › Export…** with the selection. |
+| Toggle Bookmark | Bookmarks the caret's line (as Ctrl+F2). |
+
+The two find items work on a selection within one line, of at most 256 characters; the label shows its first
+30. The **Edit** menu has Copy, Select All and the two find items too. There is no Cut, Paste or Delete:
+LogLens Studio does not change files (editing comes in a later phase).
+
 - Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
   several code points counts as one).
 - Copying a large selection runs in the background with progress in the status bar; Esc cancels it.

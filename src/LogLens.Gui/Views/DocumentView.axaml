@@ -16,6 +16,21 @@
     </Border>
     <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
     <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
-    <tv:LogTextView x:Name="TextView" />
+    <tv:LogTextView x:Name="TextView">
+      <!-- Read-only until editing exists (Phase 6): no Cut, Paste or Delete. -->
+      <tv:LogTextView.ContextMenu>
+        <ContextMenu>
+          <MenuItem Header="_Copy" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
+          <MenuItem Header="Select _All" InputGesture="Ctrl+A" Command="{Binding SelectAllCommand}" />
+          <Separator />
+          <MenuItem Header="{Binding FindSelectionLabel}" Command="{Binding FindSelectionCommand}" />
+          <MenuItem Header="{Binding FindAllSelectionLabel}" Command="{Binding FindAllSelectionCommand}" />
+          <Separator />
+          <MenuItem x:Name="ExportSelectionItem" Header="_Export Selection…" />
+          <Separator />
+          <MenuItem Header="Toggle _Bookmark" InputGesture="Ctrl+F2" Command="{Binding ToggleBookmarkCommand}" />
+        </ContextMenu>
+      </tv:LogTextView.ContextMenu>
+    </tv:LogTextView>
   </DockPanel>
 </UserControl>
