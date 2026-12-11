@@ -1,3 +1,4 @@
+using LogLens.Core.Files;
 using System.CommandLine;
 using System.Diagnostics;
 using System.Globalization;
@@ -75,18 +76,8 @@ internal static class StatsCommand
         writer.WriteLine($"Indexing time: {indexMs.ToString(inv)} ms");
     }
 
-    /// <summary>1024-based units (B, KB, MB, GB, TB); bytes as an integer, larger values with one decimal.</summary>
-    internal static string HumanSize(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        double value = bytes;
-        int unit = 0;
-        // Compare what is printed (one decimal): 1048575 bytes is "1.0 MB", not "1024.0 KB".
-        while (Math.Round(value, 1, MidpointRounding.AwayFromZero) >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
-        return unit == 0
-            ? $"{bytes.ToString(CultureInfo.InvariantCulture)} B"
-            : $"{value.ToString("0.0", CultureInfo.InvariantCulture)} {units[unit]}";
-    }
+    /// <summary>1024-based units (see <see cref="SizeText.Human"/>).</summary>
+    internal static string HumanSize(long bytes) => SizeText.Human(bytes);
 
     /// <summary>`lf` counts every LF including those of CRLF pairs.</summary>
     internal static string LineEndings(long lf, long crlf)

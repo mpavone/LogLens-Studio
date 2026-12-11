@@ -36,5 +36,13 @@ internal sealed class WindowDialogs(Window owner) : IAppDialogs
         return file?.TryGetLocalPath();   // only a local file can be written
     }
 
+    public async Task<string?> PickFolderAsync(string title)
+    {
+        var storage = owner.StorageProvider;
+        if (!storage.CanPickFolder) return null;
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+        return folders.Count == 0 ? null : folders[0].TryGetLocalPath();   // only a local folder can be listed
+    }
+
     public Task<FontChoice?> AskFontAsync(FontChoice current) => new FontDialog(current).ShowDialog<FontChoice?>(owner);
 }

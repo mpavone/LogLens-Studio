@@ -37,6 +37,17 @@ internal sealed class FakeDialogs : IAppDialogs
         return Task.FromResult(ExportTarget);
     }
 
+    /// <summary>The folder picker's answer (null = cancelled).</summary>
+    public string? FolderToOpen { get; set; }
+    public int FolderPickerCalls { get; private set; }
+
+    public Task<string?> PickFolderAsync(string title)
+    {
+        FolderPickerCalls++;
+        if (Failure is { } f) return Task.FromException<string?>(f);
+        return Task.FromResult(FolderToOpen);
+    }
+
     public Task<FontChoice?> AskFontAsync(FontChoice current) =>
         Failure is { } f ? Task.FromException<FontChoice?>(f) : Task.FromResult(FontAnswer);
 }
