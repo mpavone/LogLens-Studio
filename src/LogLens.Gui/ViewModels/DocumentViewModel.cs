@@ -26,7 +26,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public const string CopyTooLargeNotice = "Selection too large to copy (> 64 MB) — use Export";
 
     /// <summary>A NUL byte in this many leading bytes marks a (single-byte or UTF-8) file as binary.</summary>
-    internal const int BinarySampleBytes = 64 * 1024;
+    internal const int BinarySampleBytes = BinaryCheck.SampleBytes;
 
     /// <summary>How long <see cref="ModifiedNotice"/> stays after the last change.</summary>
     internal static readonly TimeSpan ModifiedIndicatorDuration = TimeSpan.FromSeconds(5);
@@ -254,13 +254,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         ResetViewState(0);
     }
 
-    private static bool LooksBinary(LogDocument doc)
-    {
-        if (doc.Encoding.CodeUnitSize != 1) return false;   // UTF-16 text is full of NUL bytes
-        var sample = new byte[(int)Math.Min(doc.ByteLength, BinarySampleBytes)];
-        int read = doc.ReadBytes(0, sample);
-        return sample.AsSpan(0, read).Contains((byte)0);
-    }
+    private static bool LooksBinary(LogDocument doc) => BinaryCheck.LooksBinary(doc);
 
     /// <summary>Document thread-pool thread: hand the event to the UI thread.</summary>
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
