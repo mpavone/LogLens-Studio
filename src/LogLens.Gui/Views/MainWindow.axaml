@@ -8,6 +8,8 @@
   <!-- "Ctrl" means the platform's command key: PlatformGestures turns it into Cmd on macOS. -->
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+O" Command="{Binding OpenFolderCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding ShowFindInFilesCommand}" />
     <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}" />
     <KeyBinding Gesture="Ctrl+Shift+F" Command="{Binding SelectedTab.ToggleFollowCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+G" Command="{Binding GoToLineCommand}" />
@@ -24,6 +26,7 @@
     <Menu DockPanel.Dock="Top">
       <MenuItem Header="_File">
         <MenuItem Header="_Open…" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
+        <MenuItem Header="Open _Folder…" Command="{Binding OpenFolderCommand}" InputGesture="Ctrl+Shift+O" />
         <MenuItem x:Name="RecentMenu" Header="Open _Recent" />
         <MenuItem Header="_Close Tab" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}"
                   InputGesture="Ctrl+W" />
@@ -75,6 +78,8 @@
                   Command="{Binding SelectedTab.Search.FindPreviousCommand, FallbackValue={x:Null}}" />
         <MenuItem Header="Find _All" InputGesture="Ctrl+Shift+A"
                   Command="{Binding SelectedTab.RunFindAllCommand, FallbackValue={x:Null}}" />
+        <Separator />
+        <MenuItem Header="Find in _Files…" InputGesture="Ctrl+Shift+H" Command="{Binding ShowFindInFilesCommand}" />
       </MenuItem>
     </Menu>
     <Border DockPanel.Dock="Bottom" Padding="8,2">
@@ -88,7 +93,33 @@
         <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
       </DockPanel>
     </Border>
-    <TabControl x:Name="Tabs" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
+    <Grid x:Name="Body" ColumnDefinitions="340,Auto,*">
+    <!-- Sidebar: Folder and Find in Files; hidden (column width 0) until used, see MainWindow.axaml.cs. -->
+    <Border x:Name="Sidebar" Grid.Column="0" IsVisible="{Binding IsSidebarOpen}"
+            BorderThickness="0,0,1,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+      <DockPanel>
+        <Button DockPanel.Dock="Top" HorizontalAlignment="Right" Content="✕" Padding="6,0" Margin="0,2,4,0"
+                Command="{Binding CloseSidebarCommand}" ToolTip.Tip="Close the sidebar" />
+        <TabControl SelectedIndex="{Binding SidebarIndex}" Padding="0">
+          <TabControl.Styles>
+            <Style Selector="TabItem">
+              <Setter Property="FontSize" Value="15" />
+              <Setter Property="MinHeight" Value="32" />
+              <Setter Property="Padding" Value="8,0" />
+            </Style>
+          </TabControl.Styles>
+          <TabItem Header="Folder">
+            <views:FolderPanel DataContext="{Binding Folder}" />
+          </TabItem>
+          <TabItem Header="Find in Files">
+            <views:FindInFilesPanel DataContext="{Binding FindInFiles}" />
+          </TabItem>
+        </TabControl>
+      </DockPanel>
+    </Border>
+    <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="4" ResizeDirection="Columns"
+                  IsVisible="{Binding IsSidebarOpen}" />
+    <TabControl x:Name="Tabs" Grid.Column="2" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
       <TabControl.ItemTemplate>
         <DataTemplate x:DataType="vm:DocumentViewModel">
           <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding Path}">
@@ -105,5 +136,6 @@
         </DataTemplate>
       </TabControl.ContentTemplate>
     </TabControl>
+    </Grid>
   </DockPanel>
 </Window>

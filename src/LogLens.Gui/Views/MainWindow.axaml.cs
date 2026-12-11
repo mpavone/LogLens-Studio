@@ -52,6 +52,7 @@ public partial class MainWindow : Window
             _vm.Prompt = null;
             _vm.Dialogs = null;
             _vm.RecentFiles.CollectionChanged -= OnRecentFilesChanged;
+            _vm.PropertyChanged -= OnViewModelPropertyChanged;
         }
         _vm = DataContext as MainWindowViewModel;
         if (_vm is not null)
@@ -59,11 +60,31 @@ public partial class MainWindow : Window
             _vm.Prompt = new DialogPrompt(this);
             _vm.Dialogs = new WindowDialogs(this);
             _vm.RecentFiles.CollectionChanged += OnRecentFilesChanged;
+            _vm.PropertyChanged += OnViewModelPropertyChanged;
         }
         BuildRecentMenu();
+        UpdateSidebarColumn();
     }
 
     private void OnRecentFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => BuildRecentMenu();
+
+    private const double DefaultSidebarWidth = 340;
+    private double _sidebarWidth = DefaultSidebarWidth;   // kept while the sidebar is hidden (the splitter changes it)
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsSidebarOpen)) UpdateSidebarColumn();
+    }
+
+    /// <summary>The sidebar's column: its width when open, 0 when hidden.</summary>
+    private void UpdateSidebarColumn()
+    {
+        var column = Body.ColumnDefinitions[0];
+        bool open = _vm?.IsSidebarOpen ?? false;
+        if (!open && column.Width.IsAbsolute && column.Width.Value > 0) _sidebarWidth = column.Width.Value;
+        column.Width = new GridLength(open ? _sidebarWidth : 0);
+        column.MinWidth = open ? 180 : 0;
+    }
 
     /// <summary>File › Open Recent: one item per recent file (its path), or a disabled "(none)".</summary>
     private void BuildRecentMenu()

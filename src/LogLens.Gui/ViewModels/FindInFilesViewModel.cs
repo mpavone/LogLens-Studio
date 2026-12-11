@@ -134,7 +134,8 @@ public sealed partial class FindInFilesViewModel(
     {
         int start = m.MatchStart, length = m.MatchLength;
         if (start + length > m.LineText.Length) (start, length) = (0, 0);
-        string preview = FindAllViewModel.MakePreview(DisplayText.ForDisplay(m.LineText), start, length);
+        // Leading indentation is dropped: the preview shows where the line's text starts.
+        string preview = FindAllViewModel.MakePreview(DisplayText.ForDisplay(m.LineText), start, length).TrimStart();
         return new FindInFilesItem(path, string.Create(CultureInfo.InvariantCulture, $"{m.Line + 1}: {preview}"), false,
             m.Line, start, length);
     }

@@ -17,6 +17,7 @@ public sealed class FindInFilesViewModelTests
             Write("a.log", "x\nerror 1\n");
             Write("sub/b.log", "error 2\nerror 3\n");
             Write("c.txt", "error 4\n");
+            Write("indented.cfg", "    error 5\n");
             Directory.CreateDirectory(Path);
             File.WriteAllBytes(Full("x.bin"), [(byte)'e', 0, (byte)'x']);
         }
@@ -84,6 +85,19 @@ public sealed class FindInFilesViewModelTests
         await f.SearchCommand.ExecuteAsync(null);
 
         Assert.Equal(["c.txt (1)", "1: error 4", "sub/b.log (1)", "2: error 3"], f.Items.Select(i => i.Text));
+    });
+
+    [Fact]
+    public void Search_PreviewDropsIndentation_SelectionKeepsTheMatchColumns() => HeadlessApp.RunAsync(async () =>
+    {
+        using var tree = new Tree();
+        var f = Form(NewMain(), tree.Path, "*.cfg", "error");
+
+        await f.SearchCommand.ExecuteAsync(null);
+
+        var line = f.Items[1];
+        Assert.Equal("1: error 5", line.Text);
+        Assert.Equal((4, 5), (line.MatchStart, line.MatchLength));
     });
 
     [Fact]

@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LogLens.Gui.ViewModels"
+             x:Class="LogLens.Gui.Views.FolderPanel"
+             x:DataType="vm:FolderViewModel">
+  <UserControl.Styles>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="6,2" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="6,4">
+      <Button DockPanel.Dock="Right" Content="⟳" Padding="6,0" Command="{Binding RefreshCommand}"
+              ToolTip.Tip="Refresh" />
+      <TextBlock Text="{Binding Path}" VerticalAlignment="Center" TextTrimming="LeadingCharacterEllipsis"
+                 ToolTip.Tip="{Binding Path}" />
+    </DockPanel>
+    <TextBlock DockPanel.Dock="Top" Margin="6,2" Text="{Binding Error}" Foreground="OrangeRed" TextWrapping="Wrap"
+               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <ListBox x:Name="EntryList" ItemsSource="{Binding Entries}" SelectionMode="Single"
+             ToolTip.Tip="Click a file to open it; double-click a folder to show it">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:FolderEntry">
+          <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding FullPath}">
+            <TextBlock Grid.Column="0" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="1" Text="{Binding SizeText}" Margin="8,0,0,0" Opacity="0.7" TextAlignment="Right"
+                       MinWidth="60" />
+            <TextBlock Grid.Column="2" Text="{Binding ModifiedText}" Margin="8,0,0,0" Opacity="0.7" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </DockPanel>
+</UserControl>

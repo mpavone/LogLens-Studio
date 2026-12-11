@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LogLens.Gui.ViewModels"
+             x:Class="LogLens.Gui.Views.FindInFilesPanel"
+             x:DataType="vm:FindInFilesViewModel">
+  <UserControl.KeyBindings>
+    <!-- Enter in a field starts the search (the result list handles its own Enter). -->
+    <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
+  </UserControl.KeyBindings>
+  <UserControl.Styles>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="6,2" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel>
+    <StackPanel x:Name="Form" DockPanel.Dock="Top" Margin="6,4" Spacing="4">
+      <TextBlock Text="Folder" />
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Browse…" Margin="4,0,0,0" Command="{Binding BrowseCommand}" />
+        <TextBox Text="{Binding Folder}" Watermark="Folder to search" />
+      </DockPanel>
+      <TextBlock Text="Files" />
+      <TextBox Text="{Binding Patterns}" Watermark="*.log;*.txt" ToolTip.Tip="File name patterns, separated by ;" />
+      <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}" />
+      <TextBlock Text="Find" />
+      <TextBox x:Name="FindBox" Text="{Binding Pattern}" Watermark="Text to find" />
+      <WrapPanel>
+        <CheckBox Content="Match case" IsChecked="{Binding MatchCase}" Margin="0,0,8,0" />
+        <CheckBox Content="Whole word" IsChecked="{Binding WholeWord}" Margin="0,0,8,0" />
+        <CheckBox Content="Regular expression" IsChecked="{Binding Regex}" />
+      </WrapPanel>
+      <StackPanel Orientation="Horizontal" Spacing="4">
+        <Button Content="Search" Command="{Binding SearchCommand}" />
+        <Button Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding IsSearching}" />
+      </StackPanel>
+      <TextBlock Text="{Binding Error}" Foreground="OrangeRed" TextWrapping="Wrap"
+                 IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Opacity="0.8"
+                 IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <TextBlock Text="{Binding Note}" Foreground="OrangeRed"
+                 IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+    <ListBox x:Name="ResultList" ItemsSource="{Binding Items}" SelectionMode="Single"
+             ToolTip.Tip="Click a line to open the file at the match">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:FindInFilesItem">
+          <Panel>
+            <TextBlock Text="{Binding Text}" FontWeight="SemiBold" IsVisible="{Binding IsFile}"
+                       ToolTip.Tip="{Binding Path}" />
+            <TextBlock Text="{Binding Text}" Margin="12,0,0,0"
+                       IsVisible="{Binding !IsFile}" />
+          </Panel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </DockPanel>
+</UserControl>

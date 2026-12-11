@@ -33,6 +33,8 @@ Each file named on the command line opens in its own tab. If .NET is installed i
 ## Opening files
 
 - **File › Open…** (Ctrl+O): pick one or more files; each opens in a tab.
+- **File › Open Folder…** (Ctrl+Shift+O): pick a folder; it is listed in the sidebar (see
+  [Folders and Find in Files](#folders-and-find-in-files)).
 - **File › Open Recent**: the last 20 files opened. A file that no longer exists is removed from the
   list when you try to open it.
 - **Drag and drop** files from the file manager onto the window. Dropped folders are ignored.
@@ -105,6 +107,50 @@ Double-click a result (or select it and press Enter) to show that line, centred,
 view, with their original line numbers in the gutter. Toggling keeps the current line in view where it
 can. Go to Line in the filtered view goes to the nearest shown line and says so. The filter is a
 snapshot: lines appended later (follow) are not added; a reload or rotation turns it off.
+
+## Folders and Find in Files
+
+The **sidebar** on the left has two tabs, **Folder** and **Find in Files**. It appears when one of them is used;
+drag its edge to resize it, ✕ hides it.
+
+### Folder
+
+**File › Open Folder…** (Ctrl+Shift+O) lists a folder: `..` (the parent folder), its subfolders (ending with
+`/`), then its files with their size and last change, each sorted by name. Hidden and system files are not
+listed.
+
+- **Click a file** to open it in a tab (an open file selects its tab).
+- **Double-click a folder** (or select it and press Enter) to list it; `..` goes up.
+- **⟳** lists the folder again (new files are not added on their own).
+
+### Find in Files
+
+**Search › Find in Files…** (Ctrl+Shift+H) searches many files at once:
+
+| Field | Meaning |
+|---|---|
+| Folder | Where to search; **Browse…** picks it. Starts with the folder of the Folder tab. |
+| Files | File-name patterns with `*` and `?`, separated by `;`, for example `*.log;*.txt` (default `*`: every file). Case is ignored on Windows and macOS. |
+| Include subfolders | Also search the subfolders, at any depth (on by default). |
+| Find | The text to find. |
+| Match case, Whole word, Regular expression | As in the search bar. |
+
+**Search** (or Enter in a field) starts; **Stop** ends it, keeping the results found so far. Files are searched
+one after the other, in path order; the status line shows which one ("Searching 3 of 120: app.log") and, at the
+end, a summary ("8 matching lines in 2 files (122 files searched, 0 skipped)").
+
+Results are grouped by file: the file's path and its number of matching lines, then each line with its
+number and a preview around the first match. **Click a line** to open the file at that line with the match
+selected (if the file is still being indexed, LogLens waits for that line, as Go to Line does). Click a file
+row to open the file.
+
+- Files are opened read-only and closed right after: as everywhere in LogLens, they are never locked.
+- **Binary files** (a NUL byte in the first 64 KiB) and files that cannot be opened are skipped and listed
+  with the reason (`x.bin — skipped: binary file`).
+- At most **100,000 matching lines** are listed; then the search stops with the note "Showing the first
+  100,000 matching lines".
+- Each file is indexed, then searched: a file larger than the free memory is read twice from disk, so a
+  search through very large files takes a while (see [perf/50gib.md](perf/50gib.md)).
 
 ## Bookmarks
 
@@ -234,6 +280,8 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Action | Shortcut |
 |---|---|
 | Open files | Ctrl+O |
+| Open a folder | Ctrl+Shift+O |
+| Find in files | Ctrl+Shift+H |
 | Close tab | Ctrl+W (or middle click on the tab) |
 | Quit | File › Exit, or close the window (no shortcut of its own) |
 | Follow on/off | Ctrl+Shift+F |
@@ -300,7 +348,8 @@ Current limitations:
 These parts depend on the desktop and cannot be covered by the automated (headless) tests; check them
 by hand on each platform before a release:
 
-- The native **open** dialog (Ctrl+O, multiple selection) and **save** dialog (File › Export…).
+- The native **open** dialog (Ctrl+O, multiple selection), **folder** dialog (File › Open Folder…, Find in
+  Files › Browse…) and **save** dialog (File › Export…).
 - The **overwrite prompt** of the save dialog on Linux (it comes from the desktop's file chooser portal).
 - **Drag and drop** from the file manager (files open, folders are ignored).
 - **macOS:** Cmd shortcuts (Cmd+O, Cmd+F, Cmd+C, Cmd+Home/End…) and the menu gesture labels.
