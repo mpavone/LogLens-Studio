@@ -68,8 +68,8 @@ Notes:
   first-screen mean is pulled up by one slow run of each set, see the maxima in the raw output).
 - Start-up is the figure to know: **about 0.33 s from the command to the first log line** under a
   pseudo-terminal. The 200 ms target is "from the open" and is met by a wide margin (5 ms), but counted
-  from the start of the process it would be **missed** (about 330 ms). Where the time goes (one extra
-  run, not part of the table; a bare pty without a terminal emulator, which answers none of Terminal.Gui's
+  from the start of the process it would be **missed** (about 330 ms). Where the time goes (a one-off
+  manual run, not produced by the committed benchmark and not part of the table; a bare pty without a terminal emulator, which answers none of Terminal.Gui's
   terminal queries): 26 ms until the runtime runs the program (`loglens --version` takes 38 ms in
   total), about 190 ms until Terminal.Gui has switched to the alternate screen (application and driver
   start-up, JIT of assemblies that are not ReadyToRun), about 310 ms until the first screen is written.

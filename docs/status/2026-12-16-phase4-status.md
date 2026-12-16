@@ -1,78 +1,81 @@
-# LogLens: status at the end of phase 4 (terminal viewer)
+# LogLens — stato al termine della fase 4 (viewer da terminale)
 
-Date: 2026-12-16. Branch `phase4-tui` (from `phase3-gui`). Not merged, not released.
+Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato.
 
-## Done
+## Fatto
 
-- **Terminal viewer** (`src/LogLens.Cli/Tui`, Terminal.Gui 2.6.0): `loglens view <file>` and `loglens <file>`
-  on a terminal, modelled on `less`. Scroll by line, page and half page, sideways scroll, go to line,
-  forward and backward search (literal or regex, case, whole word, smart case), next / previous match,
-  filtered view (`&`), find-all list (`L`), follow (`F`), line numbers (`-N`, `#`), mouse wheel, help.
-  Options `-N`, `--lock`, `--encoding`. In a pipe, or with `LOGLENS_NO_TUI=1`, `view` prints the file as
-  before. User guide: `docs/cli.md`.
-- **`G` / `F` on a file still being indexed** show the real last lines at once (rows read from byte
-  offsets); scrolling back from there needs no index.
-- **Live filter in follow**: new matching lines are added as the file grows; a truncated or rotated file
-  re-runs the filter.
-- **Shared with Studio**: the row sources, the visible-line cache and the find-all accumulation moved to
-  `LogLens.Core.Viewing` (Studio's behaviour is unchanged; its tests still pass).
-- **Terminal handling**: restored on `q`, SIGTERM, SIGHUP and unhandled exceptions; Ctrl+C stops a search and
-  never quits; exit 0, 2 on errors.
-- **Tests**: 949 in the solution, 945 passed, 4 skipped, 0 failed.
-- **Performance**: `docs/perf/phase4.md`. Headless, on 1 and 10 GiB: first screen 4.9 / 5.4 ms mean after
-  the open, `G` while indexing 3.7 / 2.9 ms, jump to a random line 2.5 ms, all with the index incomplete
-  where that matters (recorded in the benchmark). Process start-up of the published single-file
-  `loglens view` under a pseudo-terminal: about 0.33 s to the first log line, 0.44 s to exit after `q`.
+- **Viewer da terminale** (`src/LogLens.Cli/Tui`, Terminal.Gui 2.6.0): `loglens view <file>` e `loglens <file>`
+  su un terminale, sul modello di `less`. Scorrimento per riga, pagina e mezza pagina, scorrimento laterale,
+  vai a riga, ricerca avanti e indietro (letterale o regex, maiuscole, parola intera, smart case),
+  successivo / precedente, vista filtrata (`&`), elenco Find all (`L`), follow (`F`), numeri di riga
+  (`-N`, `#`), rotella del mouse, help. Opzioni `-N`, `--lock`, `--encoding`. In una pipe, o con
+  `LOGLENS_NO_TUI=1`, `view` stampa il file come prima. Guida utente: `docs/cli.md`.
+- **`G` / `F` su un file ancora in indicizzazione** mostrano subito le vere ultime righe (righe lette da
+  offset in byte); risalire da lì non richiede l'indice.
+- **Filtro attivo in follow**: le nuove righe corrispondenti si aggiungono man mano che il file cresce;
+  troncamento o rotazione rieseguono il filtro.
+- **Condiviso con Studio**: le sorgenti di righe, la cache delle righe visibili e l'accumulo di Find all sono
+  passati in `LogLens.Core.Viewing` (il comportamento di Studio non cambia; i suoi test passano ancora).
+- **Gestione del terminale**: ripristinato con `q`, SIGTERM, SIGHUP ed eccezioni non gestite; Ctrl+C ferma
+  una ricerca e non esce mai; uscita 0, 2 in caso di errore.
+- **Test**: 949 nella soluzione, 945 ok, 4 saltati, 0 falliti.
+- **Prestazioni**: `docs/perf/phase4.md`. Headless, su 1 e 10 GiB: prima schermata 4,9 / 5,4 ms in media
+  dopo l'apertura, `G` durante l'indicizzazione 3,7 / 2,9 ms, salto a una riga casuale 2,5 ms, con indice
+  incompleto dove conta (registrato nel benchmark). Avvio del processo `loglens view` pubblicato (file
+  singolo) sotto uno pseudo-terminale: circa 0,33 s fino alla prima riga di log, 0,44 s fino all'uscita
+  dopo `q`.
 - **Benchmark**: `-- tui [--sizes 1,10] [--startup <loglens>]` in `benchmarks/LogLens.Benchmarks`.
-- **Publish**: `dotnet publish src/LogLens.Cli -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true`
-  gives an 83 MB `loglens` (copied to the git-ignored `publish/`).
+- **Pubblicazione**: `dotnet publish src/LogLens.Cli -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true`
+  produce un `loglens` da 83 MB (copiato in `publish/`, ignorata da git).
 
-## Decisions (rulings)
+## Decisioni prese (rulings)
 
-- Detail decisions of each task are in the execution ledger and in the spec
-  `docs/superpowers/specs/2026-12-11-tui-viewer-design.md` (marked **[call]**).
-- The first back-scan window for end mode is 4 KiB (the plan said 64 KiB; 64 KiB measured about 540 ms for
-  1,000 steps).
-- `System.Text.Json` is pinned to 11.0.1 in `LogLens.Cli` (Terminal.Gui 2.6.0 pulls 11.0.0, which has an
-  advisory and the build treats warnings as errors).
-- This status file is dated 2026-12-16, the day it was written (the plan named 2026-12-11).
+- Le decisioni di dettaglio dei task sono nel registro di esecuzione e nelle specifiche
+  `docs/superpowers/specs/2026-12-11-tui-viewer-design.md` (marcate **[call]**).
+- Finestra iniziale della scansione all'indietro per la modalità fine file: 4 KiB (il piano diceva 64 KiB;
+  64 KiB ha misurato circa 540 ms per 1.000 passi).
+- `System.Text.Json` fissato a 11.0.1 in `LogLens.Cli` (Terminal.Gui 2.6.0 porta la 11.0.0, con un advisory,
+  e la build tratta gli avvisi come errori).
+- Questo file è datato 2026-12-16, il giorno in cui è stato scritto (il piano indicava 2026-12-11).
 
-## To decide / verify
+## Da decidere / verificare
 
-- **Start-up**: the first screen is drawn within 200 ms of the open by a wide margin (5 ms), but the process
-  needs about 0.33 s to show it (about 190 ms of it before Terminal.Gui reaches the alternate screen). Native
-  AOT / ReadyToRun stay in Phase 7.
-- **Not verified on real systems**: a real SSH session, PuTTY, Windows Terminal, macOS Terminal, 16-colour
-  terminals, window resizing in a real terminal, Shift+drag selection. The list is in `docs/cli.md`
-  ("Manual checks"). Windows and macOS have never been run.
-- `LongLine_WithAOneCharSearch_StillDrawsFast` (a wall-clock draw budget) failed about once in 25 runs
-  under load; it must be made robust before merging.
+- **Avvio**: la prima schermata è disegnata entro 200 ms dall'apertura con ampio margine (5 ms), ma il
+  processo impiega circa 0,33 s per mostrarla. Una scomposizione fatta a mano, una tantum (non prodotta dal
+  benchmark nel repository): circa 190 ms prima che Terminal.Gui arrivi allo schermo alternativo. Native AOT
+  / ReadyToRun restano nella fase 7.
+- **Non verificato su sistemi reali**: sessione SSH vera, PuTTY, Windows Terminal, Terminal di macOS,
+  terminali a 16 colori, ridimensionamento in un terminale vero, selezione con Shift+trascinamento. L'elenco
+  è in `docs/cli.md` ("Manual checks"). Windows e macOS non sono mai stati eseguiti.
+- `LongLine_WithAOneCharSearch_StillDrawsFast` (limite di tempo reale sul disegno) è fallito circa una volta
+  su 25 sotto carico; va reso robusto prima dell'unione.
 
-## Known limitations (user-visible)
+## Limiti noti (visibili all'utente)
 
-- On a narrow terminal the status line is cut at the right edge: `FOLLOW`, the filter or a notice can be
-  hidden behind a long file name.
-- The help screen is not paginated: on fewer than 20 rows its end is cut. Its Ctrl+C line says "stop a
-  search" only.
-- A line longer than the 64 KiB the viewer reads is cut without a marker.
-- Matches are underlined on the displayed text, so a regex on control characters is not underlined.
-- Cancelling the first run of a filter moves the view to the first match; a filter taken from end mode
-  returns to line 1 when left.
-- After a rotation or reload while following in end mode, the view does not return to the end by itself.
-- A Ctrl+C-style cancellation (`OperationCanceledException`) that escapes the viewer exits 130 silently
-  instead of 2.
-- Studio's filtered view calls the search engine once per hidden hit (the same pattern the viewer had before
-  it was fixed); Studio was not changed in this phase.
+- Su un terminale stretto la riga di stato è tagliata a destra: `FOLLOW`, il filtro o un avviso possono
+  restare nascosti dietro un nome di file lungo.
+- La schermata di help non è paginata: con meno di 20 righe la fine è tagliata. La riga di Ctrl+C dice solo
+  "stop a search".
+- Una riga più lunga dei 64 KiB letti dal viewer è tagliata senza alcun segno.
+- Le corrispondenze sono sottolineate sul testo visualizzato, quindi una regex su caratteri di controllo non
+  è sottolineata.
+- Annullare la prima esecuzione di un filtro porta la vista alla prima corrispondenza; un filtro preso dalla
+  modalità fine file, quando si esce, torna alla riga 1.
+- Dopo una rotazione o un ricaricamento in follow in modalità fine file, la vista non torna da sola alla fine.
+- Un annullamento (`OperationCanceledException`) che sfugge al viewer esce con 130 in silenzio invece di 2.
+- La vista filtrata di Studio chiama il motore di ricerca una volta per ogni corrispondenza nascosta (lo
+  stesso schema che aveva il viewer prima della correzione); Studio non è stato modificato in questa fase.
 
-## Deferred (internal, minor)
+## Rimandato (minori, interni)
 
-Review findings left open, mostly in tests and comments: a failed live search pass waits for the next growth
-event; an unterminated last line can leave a partial-line regex match; missing edge tests (UTF-16 windows,
-CRLF across a window boundary, search from end mode, source replacement while the list is open); duplicated
-test helpers; a 200 ms wall-clock assert in a Core test that may flake on a loaded machine. The full list is in
-the execution ledger (`.superpowers/sdd/2026-12-11-tui-viewer/progress.md`).
+Rilievi di revisione rimasti aperti, soprattutto in test e commenti: un passaggio di ricerca live fallito
+aspetta la crescita successiva; una riga finale senza newline può lasciare una corrispondenza regex parziale;
+test mancanti sui casi limite (finestre UTF-16, CRLF a cavallo di una finestra, ricerca dalla modalità fine
+file, sostituzione della sorgente con l'elenco aperto); helper di test duplicati; un controllo da 200 ms di
+tempo reale in un test di Core che può essere instabile su una macchina carica. L'elenco completo è nel
+registro di esecuzione (`.superpowers/sdd/2026-12-11-tui-viewer/progress.md`).
 
-## Next step
+## Prossimo passo
 
-Phase 5 (log format profiles and highlighting) or phase 7 (self-contained executables, start-up time),
-following spec section 15. Before merging phase 4: the manual checks above and the flaky test.
+Fase 5 (profili di formato ed evidenziazione) o fase 7 (eseguibili autonomi, tempo di avvio), secondo la
+specifica §15. Prima di unire la fase 4: le verifiche manuali sopra e il test instabile.
