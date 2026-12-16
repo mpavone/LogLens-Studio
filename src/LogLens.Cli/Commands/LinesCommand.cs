@@ -1,5 +1,6 @@
 using System.CommandLine;
 using LogLens.Cli.Output;
+using LogLens.Cli.Tui;
 using LogLens.Core.Documents;
 
 namespace LogLens.Cli.Commands;
@@ -50,14 +51,35 @@ internal static class LinesCommand
         return cmd;
     }
 
-    /// <summary>Whole-file view: used by `view <file>` and bare `loglens <file>`.</summary>
+    /// <summary>`view <file>` and bare `loglens <file>`: the terminal viewer when stdin and stdout are a terminal
+    /// (<see cref="CliConsole.IsInteractive"/>); otherwise the whole file is printed, as `lines` does (pipes keep
+    /// working: `loglens app.log | grep x`).</summary>
     public static Command BuildView(CliConsole console, CommonOptions common)
     {
         var file = new Argument<string>("file") { Description = "The log file." };
-        var cmd = new Command("view", "View a file (prints it whole until the interactive viewer exists).");
+        var lineNumbers = new Option<bool>("--line-numbers", "-N")
+        {
+            Description = "Show line numbers in the viewer (# toggles them).",
+        };
+        var cmd = new Command("view", "View a file in the interactive viewer (prints it when output is not a terminal).");
         cmd.Arguments.Add(file);
+        cmd.Options.Add(lineNumbers);
         common.AddTo(cmd);
-        cmd.SetAction((pr, ct) => RunAsync(console, common, pr, pr.GetValue(file)!, [], ct));
+        cmd.SetAction((pr, ct) =>
+        {
+            var path = pr.GetValue(file)!;
+            if (!console.IsInteractive) return RunAsync(console, common, pr, path, [], ct);
+            LogDocumentOptions options;
+            try
+            {
+                options = common.ToDocumentOptions(pr, monitorChanges: true);   // follow, deleted / modified notices
+            }
+            catch (Exception ex)
+            {
+                return Task.FromResult(CliApp.Report(console, ex, path));
+            }
+            return Task.FromResult(TuiViewer.Run(console, options, path, pr.GetValue(lineNumbers)));
+        });
         return cmd;
     }
 

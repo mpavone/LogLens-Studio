@@ -70,7 +70,7 @@ Options:
 
 Commands:
   lines <file> <ranges>    Print selected lines of a file.
-  view <file>              View a file (prints it whole until the interactive viewer exists).
+  view <file>              View a file in the interactive viewer (prints it when output is not a terminal).
   head <file>              Print the first lines of a file.
   tail <file>              Print the last lines of a file.
   search <pattern> <file>  Print the lines of files (or standard input) that match a pattern.
