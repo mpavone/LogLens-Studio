@@ -13,8 +13,12 @@ internal sealed class StatusLine : View
 
     public StatusLine(ViewerModel model) => _model = model ?? throw new ArgumentNullException(nameof(model));
 
+    /// <summary>Draws so far (test seam: progress alone redraws at a limited rate).</summary>
+    internal int DrawCount { get; private set; }
+
     protected override bool OnDrawingContent(DrawContext? context)
     {
+        DrawCount++;
         var normal = GetAttributeForRole(VisualRole.Normal);
         SetAttribute(new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Reverse));
         int width = Viewport.Width;

@@ -46,6 +46,14 @@ internal sealed class TuiHarness : IDisposable
         App.LayoutAndDraw(true);
     }
 
+    /// <summary>As the application's loop: runs what background threads queued, then draws only the views marked for
+    /// redraw (<see cref="Pump"/> redraws everything).</summary>
+    public void PumpChanged()
+    {
+        App.TimedEvents!.RunTimers();
+        App.LayoutAndDraw(false);
+    }
+
     public void Key(Key key)
     {
         App.InjectKey(key);
@@ -70,6 +78,19 @@ internal sealed class TuiHarness : IDisposable
         while (true)
         {
             Pump();
+            if (done()) return;
+            if (clock.Elapsed > WaitTimeout) Assert.Fail($"Timed out waiting for {what}. Screen:\n{Screen()}");
+            Thread.Sleep(10);
+        }
+    }
+
+    /// <summary><see cref="WaitUntil"/> with <see cref="PumpChanged"/>: draws only what was marked for redraw.</summary>
+    public void WaitUntilChanged(Func<bool> done, string what)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            PumpChanged();
             if (done()) return;
             if (clock.Elapsed > WaitTimeout) Assert.Fail($"Timed out waiting for {what}. Screen:\n{Screen()}");
             Thread.Sleep(10);

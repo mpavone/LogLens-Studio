@@ -363,6 +363,63 @@ public class ViewerWindowTests
     }
 
     [Fact]
+    public void Redraw_StatusOnlyChange_LeavesTheRows_AndNewRowsRedrawThem()
+    {
+        using var v = new Viewer(Numbered(100), width: 80, height: 10);
+        v.WaitForRow(0, "line 1 ");
+        v.Ui.PumpChanged();
+        int rowDraws = v.Window.LogView.DrawCount, statusDraws = v.Window.Status.DrawCount;
+
+        v.Model.Notice = "hello";   // the status alone changes
+        v.Ui.PumpChanged();
+
+        Assert.Contains("hello", v.Ui.Row(9));
+        Assert.Equal(rowDraws, v.Window.LogView.DrawCount);
+        Assert.Equal(statusDraws + 1, v.Window.Status.DrawCount);
+
+        v.Model.ScrollLines(1);     // the rows change
+        v.Ui.WaitUntilChanged(() => v.Ui.Row(0).StartsWith("line 2 ", StringComparison.Ordinal), "row 0 = line 2");
+
+        Assert.True(v.Window.LogView.DrawCount > rowDraws);
+    }
+
+    [Fact]
+    public void Redraw_ProgressNumbersOnly_DoNotRedrawTheRows_AndTheStatusAtMost4PerSecond()
+    {
+        // I3: while a big file is indexed (or grows below the screen), changes alter only numbers of the status line
+        // (indexing %, line count); over SSH a full-screen redraw for each wastes bandwidth. The rows are redrawn only
+        // when they change, the status at a limited rate. Lines appended below a full screen give such changes at a
+        // pace the test controls (the index of a test file is too quick to watch).
+        using var v = new Viewer(Numbered(100), width: 80, height: 10,
+            new LogDocumentOptions { PollInterval = TimeSpan.FromMilliseconds(10) });
+        v.WaitForRow(8, "line 9 ");
+        v.Ui.PumpChanged();
+        int changes = 0;
+        v.Model.Changed += (_, _) => Interlocked.Increment(ref changes);
+        int rowDraws = v.Window.LogView.DrawCount, statusDraws = v.Window.Status.DrawCount;
+
+        var clock = Stopwatch.StartNew();
+        for (int n = 101; clock.Elapsed < TimeSpan.FromSeconds(1.5); n++)
+        {
+            v.File.Append($"line {n}\n");
+            v.Ui.PumpChanged();
+            Thread.Sleep(20);
+        }
+        double seconds = clock.Elapsed.TotalSeconds;
+        int progress = Volatile.Read(ref changes);
+        int newRowDraws = v.Window.LogView.DrawCount - rowDraws, newStatusDraws = v.Window.Status.DrawCount - statusDraws;
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"{seconds:F2} s: {progress} changes, {newRowDraws} row draws, {newStatusDraws} status draws");
+
+        Assert.True(progress >= 10, $"premise: only {progress} changes");
+        Assert.Equal(0, newRowDraws);
+        Assert.InRange(newStatusDraws, 1, 2 + (int)Math.Ceiling(seconds / ViewerWindow.StatusProgressInterval.TotalSeconds));
+        // The last count still arrives (deferred redraw), without a further change.
+        long lines = v.Doc.LineCount;
+        v.Ui.WaitUntilChanged(() => v.Ui.Row(9).Contains($"/ {lines:N0}", StringComparison.Ordinal), $"the count {lines}");
+    }
+
+    [Fact]
     public void Resize_Tiny_DrawsStatusOnly()
     {
         // RF 5: one row, ten columns: no exception, the status line is still drawn.

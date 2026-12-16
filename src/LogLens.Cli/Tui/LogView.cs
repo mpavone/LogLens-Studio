@@ -20,9 +20,33 @@ internal sealed class LogView : View
 
     private const int MinGutterDigits = 6;
 
+    /// <summary>What a draw showed: when the model still gives the same, the view need not be drawn again.</summary>
+    private sealed record Shown(IReadOnlyList<ViewerRow> Rows, int Left, (long Line, int Start, int Length)? Match, bool LineNumbers,
+        object? Query, int Width, int Height)
+    {
+        public bool SameAs(Shown other) =>
+            Left == other.Left && Match == other.Match && LineNumbers == other.LineNumbers
+            && Equals(Query, other.Query) && Width == other.Width && Height == other.Height && SameRows(other.Rows);
+
+        private bool SameRows(IReadOnlyList<ViewerRow> rows)
+        {
+            if (rows.Count != Rows.Count) return false;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                ViewerRow a = Rows[i], b = rows[i];
+                // A cached line keeps its string: comparing by reference first makes this cheap.
+                if (a.Line != b.Line || a.Truncated != b.Truncated
+                    || !(ReferenceEquals(a.Text, b.Text) || string.Equals(a.Text, b.Text, StringComparison.Ordinal)))
+                    return false;
+            }
+            return true;
+        }
+    }
+
     private readonly ViewerModel _model;
     private readonly List<CellText.Glyph> _glyphs = [];
     private bool[] _marks = [];   // per char of the shown slice: inside a match of the current search
+    private Shown? _shown;        // the last draw
 
     public LogView(ViewerModel model)
     {
@@ -33,14 +57,27 @@ internal sealed class LogView : View
     /// <summary>Columns of the text area: the viewport less the gutter.</summary>
     public int TextWidth => Math.Max(0, Viewport.Width - GutterWidth(_model.VisibleRows()));
 
+    /// <summary>Draws so far (test seam: a status-only change must not redraw the rows).</summary>
+    internal int DrawCount { get; private set; }
+
+    /// <summary>The model now shows something else than the last draw (rows, their texts, scroll, current match,
+    /// search, line numbers or size): the view must be drawn again. UI thread.</summary>
+    public bool IsStale() => _shown is not { } shown || !shown.SameAs(Snapshot(_model.VisibleRows()));
+
+    private Shown Snapshot(IReadOnlyList<ViewerRow> rows) =>
+        new(rows, _model.LeftColumn, _model.CurrentMatch, _model.ShowLineNumbers, _model.CurrentQuery,
+            Viewport.Width, Viewport.Height);
+
     protected override bool OnDrawingContent(DrawContext? context)
     {
+        DrawCount++;
         var rows = _model.VisibleRows();
         var normal = GetAttributeForRole(VisualRole.Normal);
         var current = new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Reverse);
         var other = new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Underline);
-        var match = _model.CurrentMatch;
-        int gutter = GutterWidth(rows), left = _model.LeftColumn;
+        _shown = Snapshot(rows);
+        var match = _shown.Match;
+        int gutter = GutterWidth(rows), left = _shown.Left;
         int width = Math.Max(0, Viewport.Width - gutter);
 
         for (int y = 0; y < rows.Count && y < Viewport.Height; y++)

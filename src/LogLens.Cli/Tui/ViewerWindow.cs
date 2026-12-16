@@ -12,8 +12,14 @@ namespace LogLens.Cli.Tui;
 /// <see cref="PromptLine"/> over the status line while a prompt is open, and the key map (modeled on less; spec
 /// "Keys"). Keys only call <see cref="ViewerModel"/> commands.
 /// <para><b>Threading.</b> <see cref="ViewerModel.Changed"/> comes on any thread: it is marshalled to the UI loop with
-/// <see cref="IApplication.Invoke(Action)"/> (coalesced: one queued redraw at a time), where the views are marked for
-/// redraw and a new current match is scrolled into view horizontally. Views are touched on the UI thread only.</para>
+/// <see cref="IApplication.Invoke(Action)"/> (coalesced: one queued redraw at a time), where a new current match is
+/// scrolled into view horizontally and the views whose content changed are marked for redraw. Views are touched on the
+/// UI thread only.</para>
+/// <para><b>Redraw.</b> Over SSH every redraw costs bandwidth, and indexing a big file raises a change every few tens of
+/// milliseconds that alters only numbers of the status line. So the log rows are redrawn only when what they show
+/// changed (<see cref="LogView.IsStale"/>), and a status change in progress numbers alone (indexing %, line count,
+/// filter count) is drawn at most every <see cref="StatusProgressInterval"/>; any other status change, or one that
+/// comes with new rows, is drawn at once.</para>
 /// </summary>
 internal sealed class ViewerWindow : Runnable
 {
@@ -28,6 +34,9 @@ internal sealed class ViewerWindow : Runnable
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
     private int _redrawQueued;
     private bool _disposed;
+    private string? _statusText, _statusSteady;   // the status last marked for redraw
+    private long _statusAt;                       // when (Stopwatch timestamp)
+    private bool _statusTimer;                    // a deferred status redraw is scheduled
 
     public ViewerWindow(ViewerModel model, IApplication app)
     {
@@ -44,7 +53,13 @@ internal sealed class ViewerWindow : Runnable
         _model.Changed += OnModelChanged;
     }
 
+    /// <summary>Least time between two status redraws for progress numbers alone (4 per second).</summary>
+    public static readonly TimeSpan StatusProgressInterval = TimeSpan.FromMilliseconds(250);
+
     public LogView LogView { get; }
+
+    /// <summary>The status line (test seam).</summary>
+    internal StatusLine Status => _status;
 
     protected override bool OnKeyDown(Key key)
     {
@@ -231,9 +246,36 @@ internal sealed class ViewerWindow : Runnable
         Volatile.Write(ref _redrawQueued, 0);
         if (_disposed) return;
         RevealMatch();
-        LogView.SetNeedsDraw();
-        _status.SetNeedsDraw();
+        bool rows = LogView.IsStale();
+        if (rows) LogView.SetNeedsDraw();
+        RefreshStatus(force: rows);
         _list.Refresh();
+    }
+
+    /// <summary>UI thread: marks the status line for redraw when its text changed — at once, unless only progress
+    /// numbers changed within <see cref="StatusProgressInterval"/> of the last time; then once that has passed.</summary>
+    private void RefreshStatus(bool force)
+    {
+        var (text, steady) = _model.StatusLineFor(_status.Viewport.Width);
+        if (text == _statusText) return;
+        long now = Stopwatch.GetTimestamp();
+        var since = Stopwatch.GetElapsedTime(_statusAt, now);
+        if (force || steady != _statusSteady || since >= StatusProgressInterval)
+        {
+            _statusText = text;
+            _statusSteady = steady;
+            _statusAt = now;
+            _status.SetNeedsDraw();
+            return;
+        }
+        if (_statusTimer) return;
+        _statusTimer = true;
+        _app.AddTimeout(StatusProgressInterval - since, () =>
+        {
+            _statusTimer = false;
+            if (!_disposed) RefreshStatus(force: false);
+            return false;
+        });
     }
 
     /// <summary>Scrolls horizontally so that a new current match shows, once its row's text has arrived.</summary>

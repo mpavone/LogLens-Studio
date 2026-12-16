@@ -302,6 +302,14 @@ internal sealed partial class ViewerModel : IDisposable
         return StatusLayout.Fit(name, segments, width);
     }
 
+    /// <summary><see cref="StatusTextFor"/> and its steady part (<see cref="StatusLayout.Steady"/>): the window
+    /// redraws a change in progress parts only (indexing %, line count) at a limited rate.</summary>
+    internal (string Text, string Steady) StatusLineFor(int width)
+    {
+        var (name, segments) = StatusParts();
+        return (StatusLayout.Fit(name, segments, width), StatusLayout.Steady(segments));
+    }
+
     // Status priorities: lower is kept first when the line is narrow.
     private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, SearchingPriority = 3,
         IndexingPriority = 4, ReadModePriority = 5, DeletedPriority = 6, PositionPriority = 7;
@@ -315,7 +323,7 @@ internal sealed partial class ViewerModel : IDisposable
             if (_endMode)
             {
                 long end = _endPage?.EndOffset ?? _doc.ByteLength;
-                segments.Add(new(string.Create(c, $"line ? / ?  ({Percent(end, _doc.ByteLength, 100)}%)"), PositionPriority));
+                segments.Add(new(string.Create(c, $"line ? / ?  ({Percent(end, _doc.ByteLength, 100)}%)"), PositionPriority, true));
             }
             else
             {
@@ -323,12 +331,12 @@ internal sealed partial class ViewerModel : IDisposable
                 long shown = Math.Clamp(count - top, 0, Math.Max(1, _height));
                 long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
                 segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)"),
-                    PositionPriority));
+                    PositionPriority, true));
             }
             AddSearchStatus(segments);
             int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
-            if (_waitingGoTo) segments.Add(new(string.Create(c, $"Waiting for indexing… {indexed}%"), IndexingPriority));
-            else if (!_doc.IsIndexComplete) segments.Add(new(string.Create(c, $"indexing {indexed}%"), IndexingPriority));
+            if (_waitingGoTo) segments.Add(new(string.Create(c, $"Waiting for indexing… {indexed}%"), IndexingPriority, true));
+            else if (!_doc.IsIndexComplete) segments.Add(new(string.Create(c, $"indexing {indexed}%"), IndexingPriority, true));
             if (_follow) segments.Add(new("FOLLOW", FollowPriority));
             if (_doc.LockMode == LockMode.Detached) segments.Add(new("[Detached]", ReadModePriority));
             if (_doc.IsDeleted) segments.Add(new("file deleted", DeletedPriority));

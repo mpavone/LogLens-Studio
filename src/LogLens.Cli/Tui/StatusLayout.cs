@@ -4,8 +4,10 @@ using System.Text;
 namespace LogLens.Cli.Tui;
 
 /// <summary>One part of the status line after the file name; a lower <paramref name="Priority"/> is kept first when
-/// the line is too narrow for all of them.</summary>
-internal readonly record struct StatusSegment(string Text, int Priority);
+/// the line is too narrow for all of them. <paramref name="IsProgress"/> marks a part whose numbers change by
+/// themselves while the file is read (position, indexing, filter count): the window redraws a change in those numbers
+/// alone at a limited rate.</summary>
+internal readonly record struct StatusSegment(string Text, int Priority, bool IsProgress = false);
 
 /// <summary>
 /// Fits the status line into a width (pure: no view, no terminal). Parts show in their order — file name, then the
@@ -29,6 +31,21 @@ internal static class StatusLayout
         ArgumentNullException.ThrowIfNull(segments);
         var sb = new StringBuilder(name);
         foreach (var s in segments) sb.Append(Separator).Append(s.Text);
+        return sb.ToString();
+    }
+
+    /// <summary>The status with the numbers of its progress parts masked: when it is unchanged, only those numbers
+    /// changed (a progress part appearing or going, or a notice, changes it).</summary>
+    public static string Steady(IReadOnlyList<StatusSegment> segments)
+    {
+        ArgumentNullException.ThrowIfNull(segments);
+        var sb = new StringBuilder();
+        foreach (var s in segments)
+        {
+            sb.Append('\n');
+            foreach (char ch in s.Text)
+                if (!s.IsProgress || !char.IsAsciiDigit(ch)) sb.Append(ch);
+        }
         return sb.ToString();
     }
 

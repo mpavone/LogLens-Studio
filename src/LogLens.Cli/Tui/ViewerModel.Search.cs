@@ -78,6 +78,9 @@ internal sealed partial class ViewerModel
 
     public bool IsFiltered { get { lock (_gate) return _filter is not null; } }
 
+    /// <summary>The current search (what <see cref="MatchesIn"/> underlines); null when none.</summary>
+    internal SearchQuery? CurrentQuery { get { lock (_gate) return _query; } }
+
     /// <summary>A find-next, a find all or a filter's first run is in progress.</summary>
     public bool IsSearching { get { lock (_gate) return _findCts is not null || _findAll is not null || _filterRunning; } }
 
@@ -620,7 +623,7 @@ internal sealed partial class ViewerModel
             if (_filterRunning) sb.Append(c, $", {Math.Clamp((int)(_filterProgress * 100), 0, 100)}%");
             else if (_filterCapped) sb.Append(", capped");
             sb.Append(')');
-            segments.Add(new(sb.ToString(), FilterPriority));
+            segments.Add(new(sb.ToString(), FilterPriority, true));
         }
         if (_findCts is not null || _findAll is not null) segments.Add(new("searching…", SearchingPriority));
     }
