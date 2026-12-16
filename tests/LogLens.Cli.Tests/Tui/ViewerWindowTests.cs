@@ -316,12 +316,15 @@ public class ViewerWindowTests
         var search = v.Model.SearchAsync("a", backward: false, new SearchOptions(), CancellationToken.None);
         v.Ui.WaitUntil(() => search.IsCompleted && v.Ui.At(0, 1).Style.HasFlag(TextStyle.Underline),
             "the underlined matches");
-        v.Model.ScrollColumns(VisibleLineCache.MaxDisplayBytes - 100);   // near the end of the shown text
+        v.Ui.Pump();   // runs a redraw the search's last Changed may still have queued
+        int left = VisibleLineCache.MaxDisplayBytes - 100;   // near the end of the shown text
+        v.Model.ScrollColumns(left - v.Model.LeftColumn);
         v.Ui.Pump();
+        Assert.Equal(left, v.Model.LeftColumn);   // premise: the timed draws are of the scrolled view, not column 0
 
         long ms = FastestDrawMs(v.Ui);
 
-        Assert.True(ms < 200, $"draw took {ms} ms");
+        Assert.True(ms < TimeBudget.Ms(200), $"draw took {ms} ms (bound {TimeBudget.Ms(200)} ms)");
         Assert.True(v.Ui.At(0, 0).Style.HasFlag(TextStyle.Underline));
         Assert.True(v.Ui.At(0, 79).Style.HasFlag(TextStyle.Underline));
     }
@@ -335,7 +338,7 @@ public class ViewerWindowTests
 
         long ms = FastestDrawMs(v.Ui);
 
-        Assert.True(ms < 200, $"draw took {ms} ms");
+        Assert.True(ms < TimeBudget.Ms(200), $"draw took {ms} ms (bound {TimeBudget.Ms(200)} ms)");
         Assert.Equal(new string('a', 80), v.Ui.Row(0));
         Assert.Equal("", v.Ui.Row(1).Trim());   // cut at the right edge, not wrapped onto the next row
 

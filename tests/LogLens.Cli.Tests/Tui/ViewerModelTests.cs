@@ -191,8 +191,8 @@ public class ViewerModelTests
             {
                 rows = model.VisibleRows();
                 if (rows.Count == Height && rows[^1].Text == lastLine) break;
-                Assert.True(watch.ElapsedMilliseconds < 200,
-                    $"last line not shown after {watch.ElapsedMilliseconds} ms (last row: '{(rows.Count > 0 ? rows[^1].Text : "")}')");
+                Assert.True(watch.ElapsedMilliseconds < TimeBudget.Ms(200),
+                    $"last line not shown after {watch.ElapsedMilliseconds} ms (bound {TimeBudget.Ms(200)} ms; last row: '{(rows.Count > 0 ? rows[^1].Text : "")}')");
                 Thread.Sleep(1);
             }
             long shownAfter = watch.ElapsedMilliseconds;

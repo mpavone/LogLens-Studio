@@ -155,9 +155,10 @@ public class ByteLineReaderTests
             TestContext.Current.TestOutputHelper?.WriteLine(
                 $"{unindexedSteps} of {offsets.Count} steps read unindexed; complete after walk: {doc.IsIndexComplete}");
 
-            // The < 200 ms bound applies to the steps that really ran before the index got there.
+            // The 200 ms target (scaled: TimeBudget) applies to the steps that really ran before the index got there.
             double unindexedMs = unindexedTicks * 1000.0 / Stopwatch.Frequency;
-            Assert.True(unindexedMs < 200, $"{unindexedSteps} unindexed steps took {unindexedMs:F0} ms");
+            Assert.True(unindexedMs < TimeBudget.Ms(200),
+                $"{unindexedSteps} unindexed steps took {unindexedMs:F0} ms (bound {TimeBudget.Ms(200)} ms)");
 
             await doc.WaitForIndexAsync(Ct);
             long lines = doc.LineCount;
