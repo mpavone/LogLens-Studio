@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="LogLens.Cli.Tests" />
+    <InternalsVisibleTo Include="LogLens.Benchmarks" />
   </ItemGroup>
 
   <ItemGroup>
