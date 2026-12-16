@@ -18,7 +18,7 @@ Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato
   passati in `LogLens.Core.Viewing` (il comportamento di Studio non cambia; i suoi test passano ancora).
 - **Gestione del terminale**: ripristinato con `q`, SIGTERM, SIGHUP ed eccezioni non gestite; Ctrl+C ferma
   una ricerca e non esce mai; uscita 0, 2 in caso di errore.
-- **Test**: 975 nella soluzione, 971 ok, 4 saltati, 0 falliti (dopo le correzioni della revisione finale,
+- **Test**: 976 nella soluzione, 972 ok, 4 saltati, 0 falliti (dopo le correzioni della revisione finale,
   sotto).
 - **Prestazioni**: `docs/perf/phase4.md`. Headless, su 1 e 10 GiB: prima schermata 4,9 / 5,4 ms in media
   dopo l'apertura, `G` durante l'indicizzazione 3,7 / 2,9 ms, salto a una riga casuale 2,5 ms, con indice

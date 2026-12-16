@@ -6,6 +6,7 @@ using LogLens.Core.Documents;
 using LogLens.Core.Viewing;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
+using Terminal.Gui.Testing;
 
 namespace LogLens.Cli.Tests.Tui;
 
@@ -417,6 +418,35 @@ public class ViewerWindowTests
         // The last count still arrives (deferred redraw), without a further change.
         long lines = v.Doc.LineCount;
         v.Ui.WaitUntilChanged(() => v.Ui.Row(9).Contains($"/ {lines:N0}", StringComparison.Ordinal), $"the count {lines}");
+    }
+
+    [Fact]
+    public void Redraw_ClosingHelpListOrPrompt_ShowsTheRowsAgain()
+    {
+        // The rows are no longer redrawn on every model change: closing a full-screen overlay must bring them back
+        // through the normal (not forced) redraw of the loop.
+        using var v = new Viewer(Numbered(20), width: 80, height: 10);
+        v.WaitForRow(0, "line 1 ");
+        void Press(Key key)
+        {
+            v.Ui.App.InjectKey(key);
+            v.Ui.PumpChanged();
+        }
+
+        Press(new Key('h'));
+        Assert.Contains("Keys", v.Ui.Screen());
+        Press(new Key('x'));
+        v.Ui.WaitUntilChanged(() => v.Ui.Row(0).StartsWith("line 1 ", StringComparison.Ordinal), "rows after the help");
+
+        Press(new Key('/'));
+        foreach (char c in "line 3") Press(new Key(c));
+        Press(Key.Enter);
+        v.Ui.WaitUntilChanged(() => v.Model.CurrentMatch?.Line == 2, "the match");
+        Press(new Key('L'));
+        v.Ui.WaitUntilChanged(() => !v.Ui.Row(1).StartsWith("line 2 ", StringComparison.Ordinal), "the list");
+        Press(new Key('q'));
+        v.Ui.WaitUntilChanged(() => v.Ui.Row(1).StartsWith("line 2 ", StringComparison.Ordinal), "rows after the list");
+        Assert.Contains("line 1 /", v.Ui.Row(9));
     }
 
     [Fact]
