@@ -1,0 +1,351 @@
+using System.Diagnostics;
+using System.Text;
+using LogLens.Cli.Tests.TestSupport;
+using LogLens.Cli.Tui;
+using LogLens.Core.Documents;
+using Terminal.Gui.Drawing;
+using Terminal.Gui.Input;
+
+namespace LogLens.Cli.Tests.Tui;
+
+public class ViewerWindowTests
+{
+    private static string Numbered(int count) =>
+        string.Concat(Enumerable.Range(1, count).Select(i => $"line {i}\n"));
+
+    /// <summary>A file shown in a <see cref="ViewerWindow"/> on a headless screen; disposes everything in order.</summary>
+    private sealed class Viewer : IDisposable
+    {
+        public TempLog File { get; }
+        public LogDocument Doc { get; }
+        public ViewerModel Model { get; }
+        public ViewerWindow Window { get; }
+        public TuiHarness Ui { get; }
+
+        public Viewer(TempLog file, int width, int height)
+        {
+            File = file;
+            Ui = new TuiHarness(width, height);
+            Doc = LogDocument.Open(file.Path, new LogDocumentOptions { MonitorChanges = false });
+            Ui.WaitUntil(() => Doc.IsIndexComplete, "the index");
+            Model = new ViewerModel(Doc, Math.Max(0, height - 1), width);
+            Window = new ViewerWindow(Model, Ui.App);
+            Ui.Begin(Window);
+        }
+
+        public Viewer(string text, int width = 80, int height = 5) : this(new TempLog(text), width, height) { }
+
+        public void WaitForRow(int row, string startsWith) =>
+            Ui.WaitUntil(() => Ui.Row(row).StartsWith(startsWith, StringComparison.Ordinal), $"row {row} = {startsWith}");
+
+        public void Dispose()
+        {
+            Ui.Dispose();   // disposes the window first: it unsubscribes from the model
+            Model.Dispose();
+            Doc.Dispose();
+            File.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Draw_ShowsRowsAndStatus()
+    {
+        using var v = new Viewer(Numbered(20));
+
+        v.WaitForRow(3, "line 4 ");
+        Assert.StartsWith("line 1 ", v.Ui.Row(0));
+        Assert.StartsWith("line 2 ", v.Ui.Row(1));
+        Assert.StartsWith("line 3 ", v.Ui.Row(2));
+        Assert.Contains(Path.GetFileName(v.File.Path), v.Ui.Row(4));
+        Assert.Contains("line 1 / 20", v.Ui.Row(4));
+    }
+
+    [Fact]
+    public void Keys_ScrollAndJump()
+    {
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(Key.J);
+        v.WaitForRow(0, "line 2 ");
+        Assert.Equal(1, v.Model.TopLine);
+
+        v.Ui.Key(new Key('G'));
+        v.WaitForRow(3, "line 20 ");
+        Assert.Equal(16, v.Model.TopLine);
+
+        v.Ui.Key(Key.G);
+        v.WaitForRow(0, "line 1 ");
+        Assert.Equal(0, v.Model.TopLine);
+
+        v.Ui.Type(":3");
+        v.Ui.Key(Key.Enter);
+        v.WaitForRow(0, "line 3 ");
+        Assert.Equal(2, v.Model.TopLine);
+
+        v.Ui.Type("7g");
+        v.WaitForRow(0, "line 7 ");
+        Assert.Equal(6, v.Model.TopLine);
+    }
+
+    [Fact]
+    public void Key_Hash_TogglesLineNumbers()
+    {
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('#'));
+        v.Ui.WaitUntil(() => v.Ui.Row(1).TrimStart().StartsWith("2 line 2", StringComparison.Ordinal), "gutter");
+        Assert.True(v.Model.ShowLineNumbers);
+
+        v.Ui.Key(new Key('#'));
+        v.WaitForRow(1, "line 2 ");
+        Assert.False(v.Model.ShowLineNumbers);
+    }
+
+    [Fact]
+    public void Tabs_ExpandToEightColumns()
+    {
+        using var v = new Viewer("a\tb\nabcdefgh\tc\n");
+
+        v.WaitForRow(0, "a       b");
+        Assert.StartsWith("abcdefgh        c", v.Ui.Row(1));
+    }
+
+    [Fact]
+    public void ControlChars_ShownAsSymbols()
+    {
+        using var v = new Viewer("a\u0001b\u001bc\u007fd\n");
+
+        v.WaitForRow(0, "a␁b␛c␡d");
+    }
+
+    [Fact]
+    public void WideChars_TakeTwoCells()
+    {
+        using var v = new Viewer("日本x\ne\u0301y\n");
+
+        v.Ui.WaitUntil(() => v.Ui.Cell(0, 0) == "日", "the wide row");
+        Assert.Equal("本", v.Ui.Cell(0, 2));
+        Assert.Equal("x", v.Ui.Cell(0, 4));   // 日本 occupies 4 columns
+        // The combining mark stays in its base character's cell (the terminal buffer may compose it).
+        Assert.Equal("e\u0301".Normalize(), v.Ui.Cell(1, 0).Normalize());
+        Assert.Equal("y", v.Ui.Cell(1, 1));
+    }
+
+    [Fact]
+    public void Search_Slash_HighlightsTheMatchInReverse()
+    {
+        using var v = new Viewer("alpha\nbeta gamma\ngamma\n");
+        v.WaitForRow(1, "beta gamma");
+
+        v.Ui.Key(new Key('/'));
+        v.Ui.Type("gamma");
+        Assert.StartsWith("/gamma", v.Ui.Row(4));
+        v.Ui.Key(Key.Enter);
+
+        v.Ui.WaitUntil(() => v.Model.CurrentMatch is not null, "the match");
+        Assert.Equal((1L, 5, 5), v.Model.CurrentMatch);
+        v.Ui.WaitUntil(() => v.Ui.At(1, 5).Style.HasFlag(TextStyle.Reverse), "reverse video");
+        Assert.True(v.Ui.At(1, 9).Style.HasFlag(TextStyle.Reverse));
+        Assert.False(v.Ui.At(1, 4).Style.HasFlag(TextStyle.Reverse));
+        Assert.False(v.Ui.At(1, 10).Style.HasFlag(TextStyle.Reverse));
+        Assert.True(v.Ui.At(2, 0).Style.HasFlag(TextStyle.Underline));   // another match on screen
+        Assert.False(v.Ui.At(2, 0).Style.HasFlag(TextStyle.Reverse));
+        Assert.False(v.Ui.At(0, 0).Style.HasFlag(TextStyle.Underline));
+    }
+
+    [Fact]
+    public void Search_MatchBeyondTheRightEdge_ScrollsItIntoView()
+    {
+        using var v = new Viewer(new string('x', 200) + "needle\n", width: 40);
+        v.WaitForRow(0, "xxxx");
+
+        v.Ui.Key(new Key('/'));
+        v.Ui.Type("needle");
+        v.Ui.Key(Key.Enter);
+
+        v.Ui.WaitUntil(() => v.Ui.Row(0).Contains("needle", StringComparison.Ordinal), "the match on screen");
+        Assert.True(v.Model.LeftColumn > 0);
+    }
+
+    [Fact]
+    public void Prompt_CtrlR_TogglesRegexFlag()
+    {
+        using var v = new Viewer(Numbered(5));
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('/'));
+        Assert.DoesNotContain("[regex]", v.Ui.Row(4));
+
+        v.Ui.Key(Key.R.WithCtrl);
+        Assert.Contains("[regex]", v.Ui.Row(4));
+        v.Ui.Key(Key.E.WithCtrl);
+        v.Ui.Key(Key.W.WithCtrl);
+        Assert.Contains("[regex] [case] [word]", v.Ui.Row(4));
+
+        v.Ui.Key(Key.R.WithCtrl);
+        Assert.DoesNotContain("[regex]", v.Ui.Row(4));
+
+        v.Ui.Key(Key.Esc);   // closes the prompt, does not quit
+        Assert.Contains(Path.GetFileName(v.File.Path), v.Ui.Row(4));
+        Assert.False(v.Window.StopRequested);
+    }
+
+    [Fact]
+    public void Prompt_RegexSearch_FindsByPattern()
+    {
+        using var v = new Viewer("alpha\nid=42\n");
+        v.WaitForRow(1, "id=42");
+
+        v.Ui.Key(new Key('/'));
+        v.Ui.Key(Key.R.WithCtrl);
+        v.Ui.Type("[0-9]+");
+        v.Ui.Key(Key.Enter);
+
+        v.Ui.WaitUntil(() => v.Model.CurrentMatch is not null, "the match");
+        Assert.Equal((1L, 3, 2), v.Model.CurrentMatch);
+    }
+
+    [Fact]
+    public void Filter_Ampersand_ShowsMatchingLines_AndEmptyLeavesIt()
+    {
+        using var v = new Viewer("one\ntwo\nthree\ntwenty\n", width: 160);
+        v.WaitForRow(0, "one");
+
+        v.Ui.Key(new Key('&'));
+        v.Ui.Type("tw");
+        v.Ui.Key(Key.Enter);
+        v.WaitForRow(1, "twenty");
+        Assert.StartsWith("two", v.Ui.Row(0));
+        Assert.Contains("filter: tw", v.Ui.Row(4));
+
+        v.Ui.Key(new Key('&'));
+        v.Ui.Key(Key.Enter);
+        v.WaitForRow(1, "two");
+        Assert.False(v.Model.IsFiltered);
+    }
+
+    [Fact]
+    public void F_ThenAnyKey_StopsFollowing()
+    {
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('F'));
+        Assert.True(v.Model.Follow);
+        v.Ui.WaitUntil(() => v.Ui.Row(4).Contains("FOLLOW", StringComparison.Ordinal), "FOLLOW in the status");
+
+        v.Ui.Key(Key.X);
+        Assert.False(v.Model.Follow);
+        v.Ui.WaitUntil(() => !v.Ui.Row(4).Contains("FOLLOW", StringComparison.Ordinal), "FOLLOW gone");
+        Assert.False(v.Window.StopRequested);
+
+        v.Ui.Key(new Key('F'));
+        v.Ui.Key(Key.C.WithCtrl);   // Ctrl+C also stops following, and does not quit
+        Assert.False(v.Model.Follow);
+        Assert.False(v.Window.StopRequested);
+    }
+
+    [Fact]
+    public void Quit_QAndEsc_StopTheWindow()
+    {
+        using (var v = new Viewer(Numbered(5)))
+        {
+            v.Ui.Key(Key.Q);
+            Assert.True(v.Window.StopRequested);
+        }
+        using (var v = new Viewer(Numbered(5)))
+        {
+            v.Ui.Key(Key.Esc);
+            Assert.True(v.Window.StopRequested);
+        }
+    }
+
+    [Fact]
+    public void CtrlC_OutsidePromptsAndSearches_DoesNothing()
+    {
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+        v.Ui.Key(Key.J);
+
+        v.Ui.Key(Key.C.WithCtrl);
+
+        Assert.False(v.Window.StopRequested);
+        Assert.Equal(1, v.Model.TopLine);
+    }
+
+    [Fact]
+    public void LongLine_IsCutNotWrapped()
+    {
+        // RF 3: a 5 MB line without a newline: drawing reads only the display cap of it and is fast.
+        using var v = new Viewer(new string('a', 5 * 1024 * 1024 - 1) + "z", width: 80, height: 5);
+        v.WaitForRow(0, new string('a', 80));
+
+        var clock = Stopwatch.StartNew();
+        v.Ui.App.LayoutAndDraw(true);
+        clock.Stop();
+
+        Assert.True(clock.ElapsedMilliseconds < 200, $"draw took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(new string('a', 80), v.Ui.Row(0));
+        Assert.Equal("", v.Ui.Row(1).Trim());   // cut at the right edge, not wrapped onto the next row
+
+        v.Ui.Key(Key.CursorRight);   // half a screen
+        Assert.Equal(40, v.Model.LeftColumn);
+        Assert.Equal(new string('a', 80), v.Ui.Row(0));
+    }
+
+    [Fact]
+    public void Resize_Tiny_DrawsStatusOnly()
+    {
+        // RF 5: one row, ten columns: no exception, the status line is still drawn.
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+        string name = Path.GetFileName(v.File.Path);
+
+        v.Ui.Resize(10, 1);
+
+        Assert.Equal(1, v.Ui.Height);
+        Assert.Equal(name[..10], v.Ui.Row(0));
+        Assert.Equal(0, v.Model.Height);
+        v.Ui.Key(Key.J);
+        v.Ui.Key(new Key('G'));
+        v.Ui.Key(new Key('/'));
+        v.Ui.Type("line");
+        Assert.StartsWith("/line", v.Ui.Row(0));
+        v.Ui.Key(Key.Esc);
+        Assert.Equal(name[..10], v.Ui.Row(0));
+    }
+
+    [Fact]
+    public void Changed_FromABackgroundThread_RedrawsOnTheUiLoop()
+    {
+        using var v = new Viewer(Numbered(5));
+        v.WaitForRow(0, "line 1 ");
+
+        var t = new Thread(() => v.Model.Notice = "hello from the pool");
+        t.Start();
+        t.Join();
+
+        v.Ui.WaitUntil(() => v.Ui.Row(4).Contains("hello from", StringComparison.Ordinal), "the notice");
+    }
+
+    [Fact]
+    public void Mouse_Wheel_Scrolls()
+    {
+        using var v = new Viewer(Numbered(20));
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Mouse(MouseFlags.WheeledDown, 1, 1);
+
+        Assert.True(v.Model.TopLine > 0);
+    }
+
+    [Fact]
+    public void Utf8File_DrawsDecodedText()
+    {
+        using var v = new Viewer(new TempLog(Encoding.UTF8.GetBytes("café\n")), 80, 5);
+
+        v.WaitForRow(0, "café");
+    }
+}

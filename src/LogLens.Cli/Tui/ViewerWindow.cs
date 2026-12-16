@@ -1,0 +1,228 @@
+using System.Diagnostics;
+using System.Globalization;
+using Terminal.Gui.App;
+using Terminal.Gui.Input;
+using Terminal.Gui.ViewBase;
+using Terminal.Gui.Views;
+
+namespace LogLens.Cli.Tui;
+
+/// <summary>
+/// The terminal viewer screen: <see cref="LogView"/> rows above one <see cref="StatusLine"/>, the
+/// <see cref="PromptLine"/> over the status line while a prompt is open, and the key map (modeled on less; spec
+/// "Keys"). Keys only call <see cref="ViewerModel"/> commands.
+/// <para><b>Threading.</b> <see cref="ViewerModel.Changed"/> comes on any thread: it is marshalled to the UI loop with
+/// <see cref="IApplication.Invoke(Action)"/> (coalesced: one queued redraw at a time), where the views are marked for
+/// redraw and a new current match is scrolled into view horizontally. Views are touched on the UI thread only.</para>
+/// </summary>
+internal sealed class ViewerWindow : Runnable
+{
+    private readonly ViewerModel _model;
+    private readonly IApplication _app;
+    private readonly StatusLine _status;
+    private readonly PromptLine _prompt;
+    private long _count = -1;                       // N typed before a command (N g); -1 when none
+    private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
+    private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
+    private int _redrawQueued;
+    private bool _disposed;
+
+    public ViewerWindow(ViewerModel model, IApplication app)
+    {
+        _model = model ?? throw new ArgumentNullException(nameof(model));
+        _app = app ?? throw new ArgumentNullException(nameof(app));
+        Width = Dim.Fill();
+        Height = Dim.Fill();
+        LogView = new LogView(model) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
+        _status = new StatusLine(model) { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
+        _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
+        Add(LogView, _status, _prompt);
+        _model.Changed += OnModelChanged;
+    }
+
+    public LogView LogView { get; }
+
+    protected override bool OnKeyDown(Key key)
+    {
+        if (_prompt.IsOpen)
+        {
+            var kind = _prompt.Kind;
+            if (_prompt.HandleKey(key) == PromptResult.Submitted) Submit(kind, _prompt.Input, _prompt.Options);
+            _status.Visible = !_prompt.IsOpen;
+            return true;
+        }
+        if (_model.Follow)
+        {
+            _model.Follow = false;   // less: any key (Ctrl+C too) stops following, and does nothing else
+            return true;
+        }
+
+        long count = _count;
+        _count = -1;
+        if (key == Key.C.WithCtrl)
+        {
+            CancelWork();
+            return true;
+        }
+        var rune = key.AsRune;
+        if (!key.IsCtrl && !key.IsAlt && rune.Value is >= '0' and <= '9')
+        {
+            _count = Math.Max(0, count) * 10 + (rune.Value - '0');
+            if (_count > 1_000_000_000_000_000) _count = -1;   // nonsense: drop it
+            return true;
+        }
+        return Command(key, rune.Value, count);
+    }
+
+    /// <summary>Runs the command of a key outside prompts; false for keys without one.</summary>
+    private bool Command(Key key, int ch, long count)
+    {
+        if (key == Key.CursorDown || key == Key.Enter) _model.ScrollLines(1);
+        else if (key == Key.CursorUp) _model.ScrollLines(-1);
+        else if (key == Key.PageDown || key == Key.Space) _model.ScrollPages(1);
+        else if (key == Key.PageUp) _model.ScrollPages(-1);
+        else if (key == Key.Home) _model.GoToStart();
+        else if (key == Key.End) _model.GoToEnd();
+        else if (key == Key.CursorLeft) _model.ScrollColumns(-HalfWidth());
+        else if (key == Key.CursorRight) _model.ScrollColumns(HalfWidth());
+        else if (key == Key.Esc) RequestStop();
+        else if (key.IsCtrl || key.IsAlt) return false;
+        else
+        {
+            switch (ch)
+            {
+                case 'j': _model.ScrollLines(1); break;
+                case 'k': _model.ScrollLines(-1); break;
+                case 'f': _model.ScrollPages(1); break;
+                case 'b': _model.ScrollPages(-1); break;
+                case 'd': _model.ScrollPages(0.5); break;
+                case 'u': _model.ScrollPages(-0.5); break;
+                case 'g' when count >= 0: GoToLine(count); break;
+                case 'g': _model.GoToStart(); break;
+                case 'G': _model.GoToEnd(); break;
+                case ':': OpenPrompt(PromptKind.GoToLine); break;
+                case '/': OpenPrompt(PromptKind.SearchForward); break;
+                case '?': OpenPrompt(PromptKind.SearchBackward); break;
+                case '&': OpenPrompt(PromptKind.Filter); break;
+                case 'n': Search(() => _model.NextAsync(reverse: false, CancellationToken.None)); break;
+                case 'N': Search(() => _model.NextAsync(reverse: true, CancellationToken.None)); break;
+                case 'F': _model.Follow = true; break;
+                case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
+                case 'q': RequestStop(); break;
+                default: return false;
+            }
+        }
+        return true;
+    }
+
+    private int HalfWidth() => Math.Max(1, LogView.TextWidth / 2);
+
+    private void OpenPrompt(PromptKind kind)
+    {
+        _prompt.Open(kind);
+        _status.Visible = false;
+    }
+
+    private void Submit(PromptKind kind, string text, SearchOptions options)
+    {
+        switch (kind)
+        {
+            case PromptKind.GoToLine:
+                if (long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long line)) GoToLine(line);
+                break;
+            case PromptKind.SearchForward or PromptKind.SearchBackward:
+                Search(() => _model.SearchAsync(text, kind == PromptKind.SearchBackward, options, CancellationToken.None));
+                break;
+            case PromptKind.Filter:
+                Observe(_model.SetFilterAsync(text, options));
+                break;
+        }
+    }
+
+    private void GoToLine(long oneBased)
+    {
+        _goToCts?.Cancel();
+        _goToCts?.Dispose();
+        _goToCts = new CancellationTokenSource();
+        Observe(_model.GoToLineAsync(oneBased, _goToCts.Token));
+    }
+
+    /// <summary>A find-next started: its match is scrolled into view once found, even if it is the same as before.</summary>
+    private void Search(Func<Task> search)
+    {
+        _revealed = null;
+        Observe(search());
+    }
+
+    /// <summary>Ctrl+C outside a prompt: stops a running search and a go-to waiting for the index; else nothing.</summary>
+    private void CancelWork()
+    {
+        _goToCts?.Cancel();
+        _model.CancelSearch();
+    }
+
+    /// <summary>Model commands report problems in the notice; a cancelled wait is expected.</summary>
+    private static void Observe(Task task) => task.ContinueWith(
+        t => Trace.WriteLine($"ViewerWindow: command failed: {t.Exception}"),
+        CancellationToken.None,
+        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+        TaskScheduler.Default);
+
+    // ---- model changes → UI loop ----
+
+    private void OnModelChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _redrawQueued, 1) == 1) return;
+        try
+        {
+            _app.Invoke(Refresh);
+        }
+        catch (Exception ex) when (ex is NotInitializedException or ObjectDisposedException or InvalidOperationException)
+        {
+            Volatile.Write(ref _redrawQueued, 0);   // the application has ended: nothing to draw on
+        }
+    }
+
+    /// <summary>UI thread.</summary>
+    private void Refresh()
+    {
+        Volatile.Write(ref _redrawQueued, 0);
+        if (_disposed) return;
+        RevealMatch();
+        LogView.SetNeedsDraw();
+        _status.SetNeedsDraw();
+    }
+
+    /// <summary>Scrolls horizontally so that a new current match shows, once its row's text has arrived.</summary>
+    private void RevealMatch()
+    {
+        if (_model.CurrentMatch is not { } m || m == _revealed || m.Line < 0) return;
+        ViewerRow? shown = null;
+        foreach (var r in _model.VisibleRows())
+            if (r.Line == m.Line)
+            {
+                shown = r;
+                break;
+            }
+        if (shown is not { } row || (row.Text.Length == 0 && m.Length > 0)) return;   // not on screen, or loading
+        _revealed = m;
+        if (m.Start > row.Text.Length) return;   // beyond the display cap: nothing to show
+        int width = LogView.TextWidth, left = _model.LeftColumn;
+        int start = CellText.ColumnOf(row.Text, m.Start), end = CellText.ColumnOf(row.Text, m.Start + m.Length);
+        if (start >= left && end <= left + width) return;
+        int target = end - start >= width ? start : Math.Max(0, start - (width - (end - start)) / 2);
+        _model.ScrollColumns(target - left);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true;
+            _model.Changed -= OnModelChanged;
+            _goToCts?.Cancel();
+            _goToCts?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

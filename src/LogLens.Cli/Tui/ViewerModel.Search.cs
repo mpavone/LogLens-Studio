@@ -237,6 +237,43 @@ internal sealed partial class ViewerModel
         RaiseChanged();
     }
 
+    /// <summary>The matches of the current search in <paramref name="text"/> (a shown row's display text), for the view
+    /// to underline; empty when there is no search or the pattern fails.</summary>
+    public IReadOnlyList<SearchHit> MatchesIn(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        TextMatcher? matcher;
+        lock (_gate)
+        {
+            if (_query is null || text.Length == 0) return [];
+            if (_highlight?.Query != _query)
+            {
+                try
+                {
+                    _highlight = (_query, TextMatcher.Create(_query));
+                }
+                catch (InvalidSearchPatternException)
+                {
+                    _highlight = (_query, null);
+                }
+            }
+            matcher = _highlight.Value.Matcher;
+        }
+        if (matcher is null) return [];
+        var hits = new List<SearchHit>();
+        try
+        {
+            matcher.Matches(text, hits, 0);
+        }
+        catch (InvalidSearchPatternException)
+        {
+            return [];   // regex too slow on this text: no underline
+        }
+        return hits;
+    }
+
+    private (SearchQuery Query, TextMatcher? Matcher)? _highlight;   // guarded by _gate; used by MatchesIn
+
     // ---- find next ----
 
     private async Task FindAsync(bool backward, CancellationToken ct)
