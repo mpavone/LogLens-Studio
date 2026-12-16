@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LogLens.Core.Documents;
 using Terminal.Gui.App;
@@ -10,8 +11,8 @@ namespace LogLens.Cli.Tui;
 /// <list type="bullet">
 /// <item>Open errors are reported as by <c>lines</c> (<see cref="CliApp.Report"/>) before the screen starts.</item>
 /// <item>The document is not waited for: indexing runs in the background while the first screen draws.</item>
-/// <item>The application is disposed (terminal restored) in a <c>finally</c>; an exception is printed after that,
-/// exit 2.</item>
+/// <item>The application is disposed (terminal restored) whatever happened; an exception is printed after that,
+/// exit 2 (the first one, when restoring fails too).</item>
 /// <item>While the viewer runs, <see cref="InterruptHandler.Suspended"/> keeps Ctrl+C a key of the viewer.</item>
 /// </list>
 /// </summary>
@@ -32,30 +33,22 @@ internal static class TuiViewer
             return CliApp.Report(console, ex, path);
         }
 
-        Exception? failure = null;
+        Exception? failure;
         InterruptHandler.Suspended = true;
         try
         {
-            app ??= Application.Create();
+            var application = app ?? Application.Create();
             // Registered before the terminal is switched to raw mode and disposed after it is restored: a signal at
             // any moment in between ends the viewer through the same restore.
-            var signals = new StopSignals(app);
-            try
-            {
-                try
+            var signals = new StopSignals(application);
+            failure = RunThenRestore(
+                () =>
                 {
-                    if (!app.Initialized) app.Init();
-                    if (!signals.Requested) RunWindow(app, doc, lineNumbers);
-                }
-                finally
-                {
-                    app.Dispose();   // restores the terminal (raw mode, alternate screen, mouse, cursor)
-                }
-            }
-            finally
-            {
-                signals.Dispose();
-            }
+                    if (!application.Initialized) application.Init();
+                    if (!signals.Requested) RunWindow(application, doc, lineNumbers);
+                },
+                application.Dispose,   // restores the terminal (raw mode, alternate screen, mouse, cursor)
+                signals.Dispose);
         }
         catch (Exception ex)
         {
@@ -67,6 +60,33 @@ internal static class TuiViewer
             doc.Dispose();
         }
         return failure is null ? CliApp.ExitOk : CliApp.Report(console, failure, path);
+    }
+
+    /// <summary>Runs <paramref name="run"/>, then every <paramref name="restore"/> step in order whatever happened;
+    /// returns the first exception (a failure while restoring must not hide what went wrong), or null.</summary>
+    internal static Exception? RunThenRestore(Action run, params ReadOnlySpan<Action> restore)
+    {
+        Exception? failure = null;
+        try
+        {
+            run();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        foreach (var step in restore)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex;
+            }
+        }
+        return failure;
     }
 
     private static void RunWindow(IApplication app, LogDocument doc, bool lineNumbers)
@@ -113,16 +133,26 @@ internal static class TuiViewer
     }
 
     /// <summary>Runs on a runtime signal thread: asks the UI loop to stop (thread-safe), never terminates the process.</summary>
-    internal static void OnStopSignal(IApplication app, PosixSignalContext context)
+    internal static void OnStopSignal(IApplication app, PosixSignalContext context) =>
+        OnStopSignal(() => app.Invoke(a => a.RequestStop()), context);
+
+    /// <summary><see cref="OnStopSignal(IApplication, PosixSignalContext)"/> with the stop request as a delegate (tests:
+    /// one that fails). Nothing escapes: on the runtime's signal thread an exception would end the process with the
+    /// terminal still raw.</summary>
+    internal static void OnStopSignal(Action requestStop, PosixSignalContext context)
     {
         context.Cancel = true;
         try
         {
-            app.Invoke(a => a.RequestStop());
+            requestStop();
         }
         catch (Exception ex) when (ex is NotInitializedException or ObjectDisposedException or InvalidOperationException)
         {
             // The viewer has already ended: the process is about to exit normally.
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"TuiViewer: stop signal failed: {ex}");
         }
     }
 }

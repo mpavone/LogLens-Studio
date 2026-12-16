@@ -164,6 +164,34 @@ public class ViewCommandTests
         Assert.True(context.Cancel);
     }
 
+    [Fact]
+    public void StopSignal_UnexpectedFailure_DoesNotEscape()
+    {
+        // The handler runs on a runtime thread: anything escaping it would end the process with the terminal raw.
+        var context = new PosixSignalContext(PosixSignal.SIGHUP);
+
+        TuiViewer.OnStopSignal(() => throw new NotSupportedException("unexpected"), context);
+
+        Assert.True(context.Cancel);
+    }
+
+    [Fact]
+    public void RunThenRestore_RestoreFailsToo_KeepsTheFirstFailure_AndRunsEveryStep()
+    {
+        var steps = new List<string>();
+
+        var failure = TuiViewer.RunThenRestore(
+            () => throw new InvalidOperationException("viewer failed"),
+            () => { steps.Add("app"); throw new InvalidOperationException("restore failed"); },
+            () => steps.Add("signals"));
+
+        Assert.Equal("viewer failed", failure?.Message);
+        Assert.Equal(["app", "signals"], steps);
+        Assert.Equal("restore failed",
+            TuiViewer.RunThenRestore(() => { }, () => throw new InvalidOperationException("restore failed"))?.Message);
+        Assert.Null(TuiViewer.RunThenRestore(() => { }, () => { }));
+    }
+
     /// <summary>A writer that records, at the first write, whether the terminal was already restored.</summary>
     private sealed class ReportProbe(StringWriter inner, Action onFirstWrite) : StringWriter
     {

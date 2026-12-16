@@ -294,6 +294,31 @@ public class ViewerModelTests
     }
 
     [Fact]
+    public async Task GoToEnd_ReadFails_ShowsANotice()
+    {
+        // A failed end-of-file read (an I/O error) must not leave a blank screen without a word.
+        string path = DataDirectory.NewFilePath("viewer-model");
+        try
+        {
+            LogGenerator.GenerateFile(new LogGenOptions { SizeBytes = 20L << 20, Seed = 3 }, path);
+            using var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false, ScanBufferSize = 4096 });
+            using var model = new ViewerModel(doc, Height, Width)
+            {
+                BeforeEndPageRead = () => throw new IOException("disk on fire"),
+            };
+            doc.Dispose();   // stops the index before the end: GoToEnd takes end mode, deterministically
+            Assert.False(doc.IsIndexComplete, "premise: the index stopped before the end");
+
+            model.GoToEnd();
+
+            Assert.True(model.IsEndMode);
+            await Poll.UntilAsync(() => model.Notice == ViewerModel.ReadFailedNotice + "disk on fire", "the read failure notice");
+            Assert.Contains(ViewerModel.ReadFailedNotice + "disk on fire", model.StatusText);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Follow_AtTheEnd_StaysAtTheEnd()
     {
         using var f = new TempLog(Numbered(100));

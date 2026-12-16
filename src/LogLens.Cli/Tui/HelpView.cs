@@ -22,7 +22,7 @@ internal sealed class HelpView : View
         "  L                  Find all: list of the matching lines (Enter goes to a line)",
         "  F                  follow the end of the file (any key stops)",
         "  #                  line numbers on / off",
-        "  Ctrl+C             stop a search",
+        "  Ctrl+C             stop a search or close a prompt",
         "  Mouse wheel        scroll 3 lines",
         "  q  Esc             quit (close the list)",
         "  h  F1              this help",

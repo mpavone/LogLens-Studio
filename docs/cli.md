@@ -146,8 +146,9 @@ when the file cannot be opened (the same message as `lines`, printed before the 
 
 When output is **not** a terminal (a pipe or a file) or standard input is not one, `view` prints the whole
 file, like `lines <file>`; so does `LOGLENS_NO_TUI=1`, an escape hatch for terminals the viewer does not
-work well in. A sub-command name wins over a file of the same name: use `loglens view lines` for a file
-called `lines`.
+work well in. Over SSH, ask for a terminal with `ssh -t host loglens view big.log`: a command given to
+`ssh host …` runs without a TTY, so without `-t` the file is printed instead. A sub-command name wins over a
+file of the same name: use `loglens view lines` for a file called `lines`.
 
 ```
 $ loglens app.log | wc -l
@@ -168,7 +169,11 @@ Options of `view` (global options work too, `loglens --lock detached app.log`):
 
 The screen has the lines of the file and, on the last row, a status line: file name, position
 (`line N / M (P%)`), the indexing progress while the file is being indexed, `FOLLOW`, `[Detached]`,
-`file deleted` and a notice such as `Pattern not found` or `search hit BOTTOM, continuing at TOP`. Press
+`file deleted` and a notice such as `Pattern not found` or `search hit BOTTOM, continuing at TOP`. When the
+terminal is too narrow for all of it (an 80-column window often is), the notice and the modes (`FOLLOW`,
+the filter, indexing, `[Detached]`, `file deleted`) are kept first, then the position, and the file name is
+shortened in the middle with `…`. While a file is indexed, the log rows are redrawn only when they change
+and the status line at most about 4 times a second, which keeps the traffic low over SSH. Press
 `h` for the key list. Long lines are cut at the right edge (`Left` / `Right` scroll sideways); control
 characters are shown as visible symbols, tabs are expanded to 8 columns, and at most the first 64 KiB of a
 line are read, so a file with a line of many MB and no line break does not slow the viewer down.
@@ -219,7 +224,7 @@ The viewer is tested with a headless terminal and with a pseudo-terminal on Linu
 test: `q`, Ctrl+C, SIGTERM and SIGHUP restore the terminal). These have **not** been done yet; please check
 and report:
 
-- A real SSH session (`ssh host loglens view big.log`), including closing the connection while the viewer
+- A real SSH session (`ssh -t host loglens view big.log`), including closing the connection while the viewer
   runs (the remote process must end and leave no terminal in a bad state).
 - `TERM=xterm-256color` in a real terminal emulator, and a 16-colour terminal (`TERM=xterm`, or the Linux
   console).
@@ -548,10 +553,10 @@ itself prints its first line in under a millisecond). Files are never loaded who
 ## Known limitations
 
 - The terminal viewer is only verified on Linux (headless tests and a pseudo-terminal); Windows, macOS and
-  real SSH sessions are not (see "Manual checks"). On a narrow terminal the status line is cut at the right
-  edge (the file name comes first, so `FOLLOW`, the filter or a notice can be hidden), the help screen is
-  not paginated (on fewer than 20 rows its end is cut), and a line longer than the viewer reads is shown
-  without a marker that it was cut. The viewer starts in about 0.3 s (see [perf/phase4.md](perf/phase4.md)).
+  real SSH sessions are not (see "Manual checks"). On a very narrow terminal parts of the status line are
+  left out (lowest priority first: the file name, then the position), the help screen is not paginated
+  (on fewer than 20 rows its end is cut), and a line longer than the viewer reads is shown without a marker
+  that it was cut. The viewer starts in about 0.3 s (see [perf/phase4.md](perf/phase4.md)).
 - No `filter` command, log profiles (`--profile`, `profiles list`), level or time-range filtering, and
   `stats` shows no time range or counts per level: these come with profiles in Phase 5. So do colours and
   highlighting.

@@ -18,7 +18,8 @@ Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato
   passati in `LogLens.Core.Viewing` (il comportamento di Studio non cambia; i suoi test passano ancora).
 - **Gestione del terminale**: ripristinato con `q`, SIGTERM, SIGHUP ed eccezioni non gestite; Ctrl+C ferma
   una ricerca e non esce mai; uscita 0, 2 in caso di errore.
-- **Test**: 949 nella soluzione, 945 ok, 4 saltati, 0 falliti.
+- **Test**: 975 nella soluzione, 971 ok, 4 saltati, 0 falliti (dopo le correzioni della revisione finale,
+  sotto).
 - **Prestazioni**: `docs/perf/phase4.md`. Headless, su 1 e 10 GiB: prima schermata 4,9 / 5,4 ms in media
   dopo l'apertura, `G` durante l'indicizzazione 3,7 / 2,9 ms, salto a una riga casuale 2,5 ms, con indice
   incompleto dove conta (registrato nel benchmark). Avvio del processo `loglens view` pubblicato (file
@@ -27,6 +28,27 @@ Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato
 - **Benchmark**: `-- tui [--sizes 1,10] [--startup <loglens>]` in `benchmarks/LogLens.Benchmarks`.
 - **Pubblicazione**: `dotnet publish src/LogLens.Cli -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true`
   produce un `loglens` da 83 MB (copiato in `publish/`, ignorata da git).
+
+## Correzioni della revisione finale
+
+- **Riga di stato su terminali stretti**: le parti vanno per priorità entro la larghezza: prima l'avviso, poi
+  `FOLLOW`, filtro, ricerca, indicizzazione, `[Detached]`, file cancellato, poi la posizione; il nome del file
+  prende lo spazio che resta, accorciato al centro con `…`. A 80x24 `FOLLOW` e gli avvisi ("Pattern not
+  found", "search hit BOTTOM…") non spariscono più (test a 80 colonne e a ogni larghezza da 0 a 140).
+- **Ridisegno durante l'indicizzazione**: le righe del log si ridisegnano solo quando cambia ciò che mostrano;
+  un cambiamento della riga di stato fatto solo di numeri di avanzamento (percentuale di indicizzazione,
+  numero di righe, conteggio del filtro) si ridisegna al massimo ogni 250 ms. Misurato sotto uno
+  pseudo-terminale 200x50 su un file da 2 GB in cache (indicizzazione finita in circa 0,85 s), 3 s di
+  output: prima 62,7–73,1 KB (6–7 schermate intere da circa 10 KB), dopo 11,3–11,5 KB (la prima schermata
+  più 2–3 righe di stato da 229 byte). Non misurato su una vera connessione SSH.
+- **Test con limiti di tempo**: il disegno di una riga lunga scorsa a destra non percorre più tutte le colonne
+  a sinistra (percorso rapido per l'ASCII stampabile: da circa 11 ms a meno di 1 ms per disegno in quel test);
+  i limiti di 200 ms nei test (disegno, prima schermata in modalità fine file, passi di `ByteLineReader`) sono
+  moltiplicati per `LOGLENS_TEST_TIME_SCALE` (predefinito 5; 1 per verificare l'obiettivo vero).
+- **Minori**: `docs/cli.md` indica `ssh -t` (senza `-t` non c'è TTY e il file viene stampato); il gestore dei
+  segnali non lascia sfuggire eccezioni; se il ripristino del terminale fallisce, viene riportata la prima
+  eccezione; una lettura fallita della fine del file mostra un avviso invece di uno schermo vuoto; l'help dice
+  "stop a search or close a prompt" per Ctrl+C.
 
 ## Decisioni prese (rulings)
 
@@ -47,15 +69,12 @@ Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato
 - **Non verificato su sistemi reali**: sessione SSH vera, PuTTY, Windows Terminal, Terminal di macOS,
   terminali a 16 colori, ridimensionamento in un terminale vero, selezione con Shift+trascinamento. L'elenco
   è in `docs/cli.md` ("Manual checks"). Windows e macOS non sono mai stati eseguiti.
-- `LongLine_WithAOneCharSearch_StillDrawsFast` (limite di tempo reale sul disegno) è fallito circa una volta
-  su 25 sotto carico; va reso robusto prima dell'unione.
 
 ## Limiti noti (visibili all'utente)
 
-- Su un terminale stretto la riga di stato è tagliata a destra: `FOLLOW`, il filtro o un avviso possono
-  restare nascosti dietro un nome di file lungo.
-- La schermata di help non è paginata: con meno di 20 righe la fine è tagliata. La riga di Ctrl+C dice solo
-  "stop a search".
+- Su un terminale molto stretto alcune parti della riga di stato vengono omesse (prima il nome del file, poi la
+  posizione).
+- La schermata di help non è paginata: con meno di 20 righe la fine è tagliata.
 - Una riga più lunga dei 64 KiB letti dal viewer è tagliata senza alcun segno.
 - Le corrispondenze sono sottolineate sul testo visualizzato, quindi una regex su caratteri di controllo non
   è sottolineata.
@@ -71,11 +90,10 @@ Data: 2026-12-16. Ramo `phase4-tui` (da `phase3-gui`). Non unito, non pubblicato
 Rilievi di revisione rimasti aperti, soprattutto in test e commenti: un passaggio di ricerca live fallito
 aspetta la crescita successiva; una riga finale senza newline può lasciare una corrispondenza regex parziale;
 test mancanti sui casi limite (finestre UTF-16, CRLF a cavallo di una finestra, ricerca dalla modalità fine
-file, sostituzione della sorgente con l'elenco aperto); helper di test duplicati; un controllo da 200 ms di
-tempo reale in un test di Core che può essere instabile su una macchina carica. L'elenco completo è nel
+file, sostituzione della sorgente con l'elenco aperto); helper di test duplicati. L'elenco completo è nel
 registro di esecuzione (`.superpowers/sdd/2026-12-11-tui-viewer/progress.md`).
 
 ## Prossimo passo
 
 Fase 5 (profili di formato ed evidenziazione) o fase 7 (eseguibili autonomi, tempo di avvio), secondo la
-specifica §15. Prima di unire la fase 4: le verifiche manuali sopra e il test instabile.
+specifica §15. Prima di unire la fase 4: le verifiche manuali sopra.

@@ -34,6 +34,9 @@ internal sealed partial class ViewerModel : IDisposable
     public const string ReloadedNotice = "File was truncated or replaced — reloaded";
     public const string RotatedNotice = "File rotated — now showing the new file";
 
+    /// <summary>Start of the notice when the end of the file could not be read (followed by the error).</summary>
+    public const string ReadFailedNotice = "Read failed: ";
+
     /// <summary>A page of end mode: rows read from bytes at <paramref name="Offsets"/> (line starts) of one document
     /// generation; <paramref name="EndOffset"/> is where the page ends; <paramref name="AtEnd"/> when it shows the
     /// last line of the file.</summary>
@@ -78,6 +81,9 @@ internal sealed partial class ViewerModel : IDisposable
         _doc.Changed += OnDocumentChanged;
         lock (_gate) Prefetch();
     }
+
+    /// <summary>Test seam: runs on the end-page worker before each read (a test makes the read fail).</summary>
+    internal Action? BeforeEndPageRead { get; init; }
 
     /// <summary>The viewed document (the find-all list reads its previews from it).</summary>
     internal LogDocument Document => _doc;
@@ -481,27 +487,39 @@ internal sealed partial class ViewerModel : IDisposable
                 epoch = _endEpoch;
             }
 
-            long gen = _doc.Generation;
             EndPage? page = null;
+            Exception? failure = null;
+            long gen = 0;
             try
             {
+                gen = _doc.Generation;
+                BeforeEndPageRead?.Invoke();
                 page = LoadEndPage(request, current?.Generation == gen ? current : null, rows, gen);
             }
             catch (Exception ex)
             {
+                failure = ex;
                 if (!_disposed) Trace.WriteLine($"ViewerModel: end page read failed: {ex}");
             }
 
             lock (_gate)
             {
-                if (epoch != _endEpoch || !_endMode || page is null) continue;
-                if (_doc.Generation != gen)
+                if (epoch != _endEpoch || !_endMode || _disposed) continue;
+                if (page is null)
+                {
+                    if (failure is null) continue;
+                    _notice = ReadFailedNotice + failure.Message;   // not a blank screen without a word
+                }
+                else if (_doc.Generation != gen)
                 {
                     _endPending ??= new EndRequest(true, 0);   // the content was replaced: read the new end
                     continue;
                 }
-                _endPage = page;
-                TrySwitchToRows();
+                else
+                {
+                    _endPage = page;
+                    TrySwitchToRows();
+                }
             }
             RaiseChanged();
         }

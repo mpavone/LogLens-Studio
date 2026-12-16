@@ -548,6 +548,7 @@ public class ViewerWindowTests
 
         Assert.Contains("Keys", v.Ui.Screen());
         Assert.Contains("Find all", v.Ui.Screen());
+        Assert.Contains("stop a search or close a prompt", v.Ui.Screen());
         v.Ui.Key(new Key('x'));
         v.WaitForRow(0, "line 1 ");
         Assert.DoesNotContain("Find all", v.Ui.Screen());
