@@ -1,4 +1,4 @@
-namespace LogLens.Gui.TextView;
+namespace LogLens.Core.Viewing;
 
 /// <summary>Maps the rows shown by the text view to 0-based document lines.</summary>
 /// <remarks>

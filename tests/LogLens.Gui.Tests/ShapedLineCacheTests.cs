@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using Avalonia.Media;
 using LogLens.Gui.Tests.TestSupport;
 using LogLens.Gui.TextView;

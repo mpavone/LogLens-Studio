@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;

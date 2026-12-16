@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Threading;

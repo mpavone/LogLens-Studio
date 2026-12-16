@@ -1,8 +1,8 @@
 using LogLens.Core.Documents;
-using LogLens.Gui.Tests.TestSupport;
-using LogLens.Gui.TextView;
+using LogLens.Core.Tests.TestSupport;
+using LogLens.Core.Viewing;
 
-namespace LogLens.Gui.Tests;
+namespace LogLens.Core.Tests.Viewing;
 
 public sealed class RowSourceTests
 {

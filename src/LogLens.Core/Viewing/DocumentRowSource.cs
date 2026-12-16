@@ -1,6 +1,6 @@
 using LogLens.Core.Documents;
 
-namespace LogLens.Gui.TextView;
+namespace LogLens.Core.Viewing;
 
 /// <summary>Identity rows over a whole <see cref="LogDocument"/>: row n is line n. <see cref="Version"/> is
 /// the document <see cref="LogDocument.Generation"/>, so it changes on every reload or rotation.</summary>

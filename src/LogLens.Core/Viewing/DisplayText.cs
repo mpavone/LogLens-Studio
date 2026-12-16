@@ -1,4 +1,4 @@
-namespace LogLens.Gui.TextView;
+namespace LogLens.Core.Viewing;
 
 /// <summary>One row as the text view shows it. <see cref="Text"/> is the display text (see
 /// <see cref="DisplayText.ForDisplay"/>), cut to the display cap when <see cref="Truncated"/>;

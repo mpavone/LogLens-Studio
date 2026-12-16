@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LogLens.Gui.TextView;

@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Collections;
 using System.Collections.Specialized;
 using LogLens.Gui.TextView;

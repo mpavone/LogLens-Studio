@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 namespace LogLens.Gui.TextView;
 
 /// <summary>A caret or selection end: a row of the view's <see cref="IRowSource"/> and a char index into that row's

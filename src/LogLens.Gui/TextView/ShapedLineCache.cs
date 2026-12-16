@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;

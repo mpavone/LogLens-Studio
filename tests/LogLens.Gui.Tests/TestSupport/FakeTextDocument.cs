@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Text;
 using LogLens.Core.Documents;
 using LogLens.Core.Text;
@@ -7,13 +8,9 @@ namespace LogLens.Gui.Tests.TestSupport;
 
 /// <summary>In-memory <see cref="ITextDocument"/> of generated lines ("line {n}"), each terminated by LF.
 /// Counts <see cref="TryGetLine"/> calls; reads wait for <paramref name="readGate"/> when given. With
-/// <paramref name="lineChars"/> &gt; 0 every line is that many 'x' chars instead. After <see cref="Disposed"/> is set,
-/// reads throw <see cref="ObjectDisposedException"/>.</summary>
+/// <paramref name="lineChars"/> &gt; 0 every line is that many 'x' chars instead.</summary>
 internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? readGate = null, int lineChars = 0) : ITextDocument
 {
-    public const string DisposedMessage = "FakeTextDocument-disposed-marker";
-    public volatile bool Disposed;
-
     /// <summary>When set, reads (after the gate) throw the exception it returns.</summary>
     public volatile Func<Exception>? FailWith;
 
@@ -39,7 +36,6 @@ internal sealed class FakeTextDocument(long lineCount, ManualResetEventSlim? rea
     {
         Interlocked.Increment(ref _reads);
         readGate?.Wait(TimeSpan.FromSeconds(30));
-        if (Disposed) throw new ObjectDisposedException(DisposedMessage);
         if (FailWith is { } fail) throw fail();
         if (line < 0 || line >= lineCount) { text = default; return false; }
         string s = lineChars > 0 ? new string('x', lineChars) : TextOf(line);

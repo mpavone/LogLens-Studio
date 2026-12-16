@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Text;
 using Avalonia.Controls;
 using Avalonia.Media;

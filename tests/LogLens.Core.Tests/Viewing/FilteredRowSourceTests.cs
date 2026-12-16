@@ -1,6 +1,6 @@
-using LogLens.Gui.TextView;
+using LogLens.Core.Viewing;
 
-namespace LogLens.Gui.Tests;
+namespace LogLens.Core.Tests.Viewing;
 
 /// <summary>The rows of the filtered view: matching lines in order, chunked storage, growth while a find-all runs.</summary>
 public sealed class FilteredRowSourceTests
