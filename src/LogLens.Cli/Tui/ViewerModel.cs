@@ -10,14 +10,16 @@ namespace LogLens.Cli.Tui;
 /// <summary>
 /// UI-free state of the terminal viewer: position, scrolling, go to line, end mode, follow and the status text.
 /// Terminal.Gui views only draw <see cref="VisibleRows"/> / <see cref="StatusText"/> and map keys to the commands.
-/// <para><b>Rows.</b> In row mode the rows come from the visible <see cref="IRowSource"/> (the whole document for
-/// now; a filter replaces it later) through a <see cref="VisibleLineCache"/>, so <see cref="VisibleRows"/> never
-/// does I/O: a row not loaded yet comes back with empty text and arrives with a later <see cref="Changed"/>.</para>
+/// <para><b>Rows.</b> In row mode the rows come from the visible <see cref="IRowSource"/> (the whole document, or the
+/// filter's matching lines: see ViewerModel.Search.cs) through a <see cref="VisibleLineCache"/>, so
+/// <see cref="VisibleRows"/> never does I/O: a row not loaded yet comes back with empty text and arrives with a later
+/// <see cref="Changed"/>.</para>
 /// <para><b>End mode.</b> <see cref="GoToEnd"/> (and turning <see cref="Follow"/> on) while the index is incomplete
 /// shows the last page at once, found from byte offsets (<see cref="ByteLineReader"/>,
 /// <see cref="ITextDocument.ReadLineAt"/>) on the thread pool; scrolling there walks neighbouring lines from bytes.
 /// Once the index covers the whole page (top and bottom rows) the model switches to row mode with the same top line,
-/// handing the page's texts over so nothing blinks while the line cache loads.</para>
+/// handing the page's texts over so nothing blinks while the line cache loads. End mode shows unfiltered bytes, so it
+/// is used only with the document rows; with a filter the end is the last filtered row.</para>
 /// <para><b>Follow.</b> Sets <see cref="LogDocument.Follow"/>; while the view is at the end it stays at the end as
 /// the file grows (row mode: the top is computed from the row count on every read; end mode: the page is reloaded
 /// on <see cref="DocumentChangeKind.Appended"/>). Scrolling up detaches; scrolling back to the end sticks again.</para>
@@ -299,6 +301,7 @@ internal sealed partial class ViewerModel : IDisposable
                     long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
                     sb.Append(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)");
                 }
+                AppendSearchStatus(sb);
                 int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
                 if (_waitingGoTo) sb.Append(c, $"  Waiting for indexing… {indexed}%");
                 else if (!_doc.IsIndexComplete) sb.Append(c, $"  indexing {indexed}%");
@@ -321,6 +324,7 @@ internal sealed partial class ViewerModel : IDisposable
             _endPending = null;
             _docSignal.TrySetResult();
         }
+        DisposeSearches();
         _doc.Changed -= OnDocumentChanged;
         _rows.Changed -= OnBackgroundChange;
         _cache.LinesArrived -= OnBackgroundChange;
@@ -387,7 +391,7 @@ internal sealed partial class ViewerModel : IDisposable
 
     private void GoToEndCore()
     {
-        if (_doc.IsIndexComplete)
+        if (_doc.IsIndexComplete || _rows != _docRows)
         {
             LeaveEndMode();
             SetTop(long.MaxValue);
@@ -573,6 +577,7 @@ internal sealed partial class ViewerModel : IDisposable
 
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
     {
+        Action? afterLock = null;
         lock (_gate)
         {
             if (_disposed) return;
@@ -581,6 +586,7 @@ internal sealed partial class ViewerModel : IDisposable
                 case DocumentChangeKind.Reloaded or DocumentChangeKind.Rotated:
                     _notice = e.Kind == DocumentChangeKind.Reloaded ? ReloadedNotice : RotatedNotice;
                     _carry = null;
+                    afterLock = SearchesOnContentReplaced();
                     if (_endMode) GoToEndCore();
                     break;
                 case DocumentChangeKind.Appended when _endMode && _follow && (_endPage?.AtEnd ?? true):
@@ -592,6 +598,7 @@ internal sealed partial class ViewerModel : IDisposable
             _docSignal = NewSignal();
             signal.TrySetResult();
         }
+        afterLock?.Invoke();
         RaiseChanged();
     }
 
