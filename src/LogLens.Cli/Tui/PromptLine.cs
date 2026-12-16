@@ -87,7 +87,8 @@ internal sealed class PromptLine : View
         }
         if (key.IsCtrl || key.IsAlt) return PromptResult.Editing;
         var rune = key.AsRune;
-        bool printable = rune.Value >= 0x20 && rune.Value != 0x7F && (key.KeyCode & KeyCode.SpecialMask) == 0;
+        // Shift is part of a printable key (an upper-case letter arrives with ShiftMask); Ctrl/Alt were handled above.
+        bool printable = rune.Value >= 0x20 && rune.Value != 0x7F && (key.KeyCode & ~KeyCode.ShiftMask & KeyCode.SpecialMask) == 0;
         if (printable && (Kind != PromptKind.GoToLine || Rune.IsDigit(rune))) _text.Append(rune.ToString());
         return PromptResult.Editing;
     }

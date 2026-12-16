@@ -3,6 +3,7 @@ using System.Text;
 using LogLens.Cli.Tests.TestSupport;
 using LogLens.Cli.Tui;
 using LogLens.Core.Documents;
+using LogLens.Core.Viewing;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
 
@@ -45,6 +46,19 @@ public class ViewerWindowTests
             Doc.Dispose();
             File.Dispose();
         }
+    }
+
+    /// <summary>The fastest of three full draws: the draw's own cost, not a GC pause of a parallel test.</summary>
+    private static long FastestDrawMs(TuiHarness ui)
+    {
+        long best = long.MaxValue;
+        for (int i = 0; i < 3; i++)
+        {
+            var clock = Stopwatch.StartNew();
+            ui.App.LayoutAndDraw(true);
+            best = Math.Min(best, clock.ElapsedMilliseconds);
+        }
+        return best;
     }
 
     [Fact]
@@ -276,17 +290,51 @@ public class ViewerWindowTests
     }
 
     [Fact]
+    public void Prompt_UpperCaseText_IsKept_AndSmartCaseMatchesExactly()
+    {
+        using var v = new Viewer("an error here\nan ERROR here\n");
+        v.WaitForRow(1, "an ERROR");
+
+        v.Ui.Key(new Key('/'));
+        v.Ui.Type("ERROR");
+        Assert.StartsWith("/ERROR", v.Ui.Row(4));
+        v.Ui.Key(Key.Enter);
+
+        v.Ui.WaitUntil(() => v.Model.CurrentMatch is not null, "the match");
+        Assert.Equal((1L, 3, 5), v.Model.CurrentMatch);   // upper case in the text: exact case, "error" skipped
+    }
+
+    [Fact]
+    public void LongLine_WithAOneCharSearch_StillDrawsFast()
+    {
+        // RF 3 with an active search: every char of the 5 MB line matches; underlining must stay bounded.
+        using var v = new Viewer(new string('a', 5 * 1024 * 1024 - 1) + "z", width: 80, height: 5);
+        v.WaitForRow(0, new string('a', 80));
+        // The model's task (not the prompt): once it has completed, its last redraw (which brings the match into
+        // view) is queued, and WaitUntil runs it before the horizontal scroll below; nothing moves the view after that.
+        var search = v.Model.SearchAsync("a", backward: false, new SearchOptions(), CancellationToken.None);
+        v.Ui.WaitUntil(() => search.IsCompleted && v.Ui.At(0, 1).Style.HasFlag(TextStyle.Underline),
+            "the underlined matches");
+        v.Model.ScrollColumns(VisibleLineCache.MaxDisplayBytes - 100);   // near the end of the shown text
+        v.Ui.Pump();
+
+        long ms = FastestDrawMs(v.Ui);
+
+        Assert.True(ms < 200, $"draw took {ms} ms");
+        Assert.True(v.Ui.At(0, 0).Style.HasFlag(TextStyle.Underline));
+        Assert.True(v.Ui.At(0, 79).Style.HasFlag(TextStyle.Underline));
+    }
+
+    [Fact]
     public void LongLine_IsCutNotWrapped()
     {
         // RF 3: a 5 MB line without a newline: drawing reads only the display cap of it and is fast.
         using var v = new Viewer(new string('a', 5 * 1024 * 1024 - 1) + "z", width: 80, height: 5);
         v.WaitForRow(0, new string('a', 80));
 
-        var clock = Stopwatch.StartNew();
-        v.Ui.App.LayoutAndDraw(true);
-        clock.Stop();
+        long ms = FastestDrawMs(v.Ui);
 
-        Assert.True(clock.ElapsedMilliseconds < 200, $"draw took {clock.ElapsedMilliseconds} ms");
+        Assert.True(ms < 200, $"draw took {ms} ms");
         Assert.Equal(new string('a', 80), v.Ui.Row(0));
         Assert.Equal("", v.Ui.Row(1).Trim());   // cut at the right edge, not wrapped onto the next row
 

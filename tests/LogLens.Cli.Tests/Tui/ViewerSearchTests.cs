@@ -38,6 +38,23 @@ public class ViewerSearchTests
     }
 
     [Fact]
+    public async Task MatchesIn_MatchesOnlyAroundTheShownSlice()
+    {
+        using var f = new TempLog("x\n");
+        using var doc = await OpenIndexed(f.Path);
+        using var model = new ViewerModel(doc, Height, Width);
+        Assert.Empty(model.MatchesIn("abab", 0, 4));   // no search yet
+
+        await model.SearchAsync("ab", backward: false, Plain, Ct);
+        string text = string.Concat(Enumerable.Repeat("ab", 10_000));
+
+        var hits = model.MatchesIn(text, 1000, 1010);
+
+        Assert.Equal([1000, 1002, 1004, 1006, 1008], hits.Select(h => h.MatchStart));
+        Assert.Equal([1000], model.MatchesIn(text, 1001, 1002).Select(h => h.MatchStart));   // crosses the left edge
+    }
+
+    [Fact]
     public async Task Search_Forward_SelectsTheNextMatchAndScrollsToIt()
     {
         using var f = new TempLog(TwoErrors());

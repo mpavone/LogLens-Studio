@@ -22,6 +22,7 @@ internal sealed class LogView : View
 
     private readonly ViewerModel _model;
     private readonly List<CellText.Glyph> _glyphs = [];
+    private bool[] _marks = [];   // per char of the shown slice: inside a match of the current search
 
     public LogView(ViewerModel model)
     {
@@ -56,12 +57,13 @@ internal sealed class LogView : View
             if (_glyphs.Count == 0) continue;
             (int Start, int Length)? currentHere = match is { } m && m.Line == row.Line && row.Line >= 0
                 ? (m.Start, m.Length) : null;
-            var others = _model.MatchesIn(row.Text);
+            int first = _glyphs[0].CharStart, last = _glyphs[^1].CharStart + _glyphs[^1].CharLength;
+            MarkMatches(row.Text, first, last);
             foreach (var g in _glyphs)
             {
                 Attribute a = normal;
                 if (currentHere is { } c && Overlaps(g, c.Start, c.Length)) a = current;
-                else if (others.Any(h => Overlaps(g, h.MatchStart, h.MatchLength))) a = other;
+                else if (IsMarked(g, first)) a = other;
                 SetAttribute(a);
                 AddStr(gutter + g.Column, y, g.Text);
             }
@@ -85,6 +87,27 @@ internal sealed class LogView : View
         long max = rows.Count == 0 ? 0 : rows.Max(r => r.Line + 1);
         int digits = max.ToString(CultureInfo.InvariantCulture).Length;
         return Math.Max(MinGutterDigits, digits) + 1;
+    }
+
+    /// <summary>Marks the chars <c>[first, last)</c> of <paramref name="text"/> covered by a match of the current
+    /// search (the model matches only around that slice).</summary>
+    private void MarkMatches(string text, int first, int last)
+    {
+        int n = Math.Max(0, last - first);
+        if (_marks.Length < n) _marks = new bool[n];
+        Array.Clear(_marks, 0, n);
+        foreach (var h in _model.MatchesIn(text, first, last))
+        {
+            int s = Math.Max(first, h.MatchStart), e = Math.Min(last, h.MatchStart + Math.Max(1, h.MatchLength));
+            for (int i = s; i < e; i++) _marks[i - first] = true;
+        }
+    }
+
+    private bool IsMarked(CellText.Glyph g, int first)
+    {
+        for (int i = g.CharStart; i < g.CharStart + g.CharLength; i++)
+            if (_marks[i - first]) return true;
+        return false;
     }
 
     private static bool Overlaps(CellText.Glyph g, int start, int length) =>

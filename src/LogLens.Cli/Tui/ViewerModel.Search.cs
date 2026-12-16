@@ -237,39 +237,59 @@ internal sealed partial class ViewerModel
         RaiseChanged();
     }
 
-    /// <summary>The matches of the current search in <paramref name="text"/> (a shown row's display text), for the view
-    /// to underline; empty when there is no search or the pattern fails.</summary>
-    public IReadOnlyList<SearchHit> MatchesIn(string text)
+    /// <summary>Chars matched around the shown slice in <see cref="MatchesIn"/>, so that a match crossing an edge of
+    /// the screen (or needing context, such as a word boundary) is still found.</summary>
+    public const int HighlightMargin = 256;
+
+    /// <summary>The matches of the current search that touch chars <c>[start, end)</c> of <paramref name="text"/> (a
+    /// shown row's display text), for the view to underline; char offsets are in <paramref name="text"/>. Only the
+    /// slice plus <see cref="HighlightMargin"/> on each side is matched, so the cost per row is bounded by the screen
+    /// width, not the line length. Empty when there is no search; a pattern that fails or times out once is not
+    /// tried again for underlining (a slow regex must not stall every redraw).</summary>
+    public IReadOnlyList<SearchHit> MatchesIn(string text, int start, int end)
     {
         ArgumentNullException.ThrowIfNull(text);
+        start = Math.Clamp(start, 0, text.Length);
+        end = Math.Clamp(end, start, text.Length);
+        SearchQuery query;
         TextMatcher? matcher;
         lock (_gate)
         {
-            if (_query is null || text.Length == 0) return [];
-            if (_highlight?.Query != _query)
+            if (_query is null || end <= start) return [];
+            query = _query;
+            if (_highlight?.Query != query)
             {
                 try
                 {
-                    _highlight = (_query, TextMatcher.Create(_query));
+                    _highlight = (query, TextMatcher.Create(query));
                 }
                 catch (InvalidSearchPatternException)
                 {
-                    _highlight = (_query, null);
+                    _highlight = (query, null);
                 }
             }
             matcher = _highlight.Value.Matcher;
         }
         if (matcher is null) return [];
+        int from = Math.Max(0, start - HighlightMargin), to = Math.Min(text.Length, end + HighlightMargin);
         var hits = new List<SearchHit>();
         try
         {
-            matcher.Matches(text, hits, 0);
+            matcher.Matches(text.AsSpan(from, to - from), hits, 0);
         }
         catch (InvalidSearchPatternException)
         {
-            return [];   // regex too slow on this text: no underline
+            lock (_gate)
+                if (_highlight?.Query == query) _highlight = (query, null);   // timed out: no more underlining
+            return [];
         }
-        return hits;
+        var shown = new List<SearchHit>(hits.Count);
+        foreach (var h in hits)
+        {
+            int s0 = from + h.MatchStart;
+            if (s0 < end && s0 + Math.Max(1, h.MatchLength) > start) shown.Add(h with { MatchStart = s0 });
+        }
+        return shown;
     }
 
     private (SearchQuery Query, TextMatcher? Matcher)? _highlight;   // guarded by _gate; used by MatchesIn
