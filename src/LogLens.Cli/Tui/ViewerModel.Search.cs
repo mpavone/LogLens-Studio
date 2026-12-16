@@ -609,18 +609,20 @@ internal sealed partial class ViewerModel
     }
 
     /// <summary>Under _gate: the status part of the filter and of a running search.</summary>
-    private void AppendSearchStatus(StringBuilder sb)
+    private void AddSearchStatus(List<StatusSegment> segments)
     {
         var c = CultureInfo.InvariantCulture;
         if (_filter is { } filter)
         {
             long n = filter.Results.RowCount;
-            sb.Append(c, $"  filter: {_filterText} ({n:N0} {(n == 1 ? "line" : "lines")}");
+            var sb = new StringBuilder();
+            sb.Append(c, $"filter: {_filterText} ({n:N0} {(n == 1 ? "line" : "lines")}");
             if (_filterRunning) sb.Append(c, $", {Math.Clamp((int)(_filterProgress * 100), 0, 100)}%");
             else if (_filterCapped) sb.Append(", capped");
             sb.Append(')');
+            segments.Add(new(sb.ToString(), FilterPriority));
         }
-        if (_findCts is not null || _findAll is not null) sb.Append("  searching…");
+        if (_findCts is not null || _findAll is not null) segments.Add(new("searching…", SearchingPriority));
     }
 
     /// <summary>Stops every search (model disposal).</summary>

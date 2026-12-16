@@ -348,17 +348,32 @@ public class ViewerWindowTests
     }
 
     [Fact]
+    public void StatusLine_At80x24_ShowsFollowAndTheNotice()
+    {
+        using var v = new Viewer(Numbered(100), width: 80, height: 24);
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('F'));
+        v.Model.Notice = ViewerModel.WrappedBottomNotice;
+        v.Ui.Pump();
+
+        string status = v.Ui.Row(23);
+        Assert.Contains("FOLLOW", status);
+        Assert.Contains(ViewerModel.WrappedBottomNotice, status);
+    }
+
+    [Fact]
     public void Resize_Tiny_DrawsStatusOnly()
     {
         // RF 5: one row, ten columns: no exception, the status line is still drawn.
         using var v = new Viewer(Numbered(20));
         v.WaitForRow(0, "line 1 ");
-        string name = Path.GetFileName(v.File.Path);
 
         v.Ui.Resize(10, 1);
 
         Assert.Equal(1, v.Ui.Height);
-        Assert.Equal(name[..10], v.Ui.Row(0));
+        Assert.Equal(v.Model.StatusTextFor(10), v.Ui.Row(0).TrimEnd());
+        Assert.Equal("line 1 / …", v.Ui.Row(0));   // the position outranks the file name; cut to the width
         Assert.Equal(0, v.Model.Height);
         v.Ui.Key(Key.J);
         v.Ui.Key(new Key('G'));
@@ -366,7 +381,8 @@ public class ViewerWindowTests
         v.Ui.Type("line");
         Assert.StartsWith("/line", v.Ui.Row(0));
         v.Ui.Key(Key.Esc);
-        Assert.Equal(name[..10], v.Ui.Row(0));
+        Assert.NotEqual("", v.Ui.Row(0).Trim());   // the status line is back
+        Assert.Equal(v.Model.StatusTextFor(10), v.Ui.Row(0).TrimEnd());
     }
 
     [Fact]

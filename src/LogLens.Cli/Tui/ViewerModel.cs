@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using LogLens.Core.Documents;
 using LogLens.Core.IO;
 using LogLens.Core.Viewing;
@@ -283,38 +282,59 @@ internal sealed partial class ViewerModel : IDisposable
     }
 
     /// <summary>File name, position (<c>line N / M (P%)</c>, or <c>line ? / ?  (P%)</c> by bytes in end mode),
-    /// indexing progress, go-to wait, FOLLOW, read mode, deleted state and the notice.</summary>
+    /// filter, search, indexing progress or go-to wait, FOLLOW, read mode, deleted state and the notice — all of
+    /// them, whatever the width (see <see cref="StatusTextFor"/>).</summary>
     public string StatusText
     {
         get
         {
-            var c = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder(Path.GetFileName(_doc.Path)).Append("  ");
-            lock (_gate)
-            {
-                if (_endMode)
-                {
-                    long end = _endPage?.EndOffset ?? _doc.ByteLength;
-                    sb.Append(c, $"line ? / ?  ({Percent(end, _doc.ByteLength, 100)}%)");
-                }
-                else
-                {
-                    long count = _rows.RowCount, top = EffectiveTop();
-                    long shown = Math.Clamp(count - top, 0, Math.Max(1, _height));
-                    long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
-                    sb.Append(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)");
-                }
-                AppendSearchStatus(sb);
-                int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
-                if (_waitingGoTo) sb.Append(c, $"  Waiting for indexing… {indexed}%");
-                else if (!_doc.IsIndexComplete) sb.Append(c, $"  indexing {indexed}%");
-                if (_follow) sb.Append("  FOLLOW");
-                if (_doc.LockMode == LockMode.Detached) sb.Append("  [Detached]");
-                if (_doc.IsDeleted) sb.Append("  file deleted");
-                if (_notice is not null) sb.Append("  ").Append(_notice);
-            }
-            return sb.ToString();
+            var (name, segments) = StatusParts();
+            return StatusLayout.Join(name, segments);
         }
+    }
+
+    /// <summary>The status line for a screen <paramref name="width"/> columns wide: what does not fit goes by
+    /// priority — the notice and the modes (FOLLOW, filter, indexing…) stay, then the position, and the file name is
+    /// shortened first (<see cref="StatusLayout"/>).</summary>
+    public string StatusTextFor(int width)
+    {
+        var (name, segments) = StatusParts();
+        return StatusLayout.Fit(name, segments, width);
+    }
+
+    // Status priorities: lower is kept first when the line is narrow.
+    private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, SearchingPriority = 3,
+        IndexingPriority = 4, ReadModePriority = 5, DeletedPriority = 6, PositionPriority = 7;
+
+    private (string Name, List<StatusSegment> Segments) StatusParts()
+    {
+        var c = CultureInfo.InvariantCulture;
+        var segments = new List<StatusSegment>(8);
+        lock (_gate)
+        {
+            if (_endMode)
+            {
+                long end = _endPage?.EndOffset ?? _doc.ByteLength;
+                segments.Add(new(string.Create(c, $"line ? / ?  ({Percent(end, _doc.ByteLength, 100)}%)"), PositionPriority));
+            }
+            else
+            {
+                long count = _rows.RowCount, top = EffectiveTop();
+                long shown = Math.Clamp(count - top, 0, Math.Max(1, _height));
+                long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
+                segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)"),
+                    PositionPriority));
+            }
+            AddSearchStatus(segments);
+            int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
+            if (_waitingGoTo) segments.Add(new(string.Create(c, $"Waiting for indexing… {indexed}%"), IndexingPriority));
+            else if (!_doc.IsIndexComplete) segments.Add(new(string.Create(c, $"indexing {indexed}%"), IndexingPriority));
+            if (_follow) segments.Add(new("FOLLOW", FollowPriority));
+            if (_doc.LockMode == LockMode.Detached) segments.Add(new("[Detached]", ReadModePriority));
+            if (_doc.IsDeleted) segments.Add(new("file deleted", DeletedPriority));
+            if (_notice is not null) segments.Add(new(_notice, NoticePriority));
+        }
+        return (Path.GetFileName(_doc.Path), segments);
     }
 
     public void Dispose()
