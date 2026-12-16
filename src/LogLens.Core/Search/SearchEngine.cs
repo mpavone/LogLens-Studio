@@ -62,11 +62,21 @@ public sealed class SearchEngine
     /// </summary>
     /// <exception cref="InvalidSearchPatternException">The pattern is not usable.</exception>
     public IAsyncEnumerable<SearchHit> FindAllAsync(ITextDocument doc, SearchQuery query,
+        IProgress<double>? progress = null, CancellationToken ct = default) =>
+        FindAllAsync(doc, query, 0, progress, ct);
+
+    /// <summary>
+    /// The hits on lines <paramref name="fromLine"/> and later, in file order; none when the document has no such
+    /// line. Progress is the fraction of the searched range.
+    /// </summary>
+    /// <exception cref="InvalidSearchPatternException">The pattern is not usable.</exception>
+    public IAsyncEnumerable<SearchHit> FindAllAsync(ITextDocument doc, SearchQuery query, long fromLine,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(doc);
+        ArgumentOutOfRangeException.ThrowIfNegative(fromLine);
         var matcher = LineMatcher.Create(query);
-        return FindAllCoreAsync(doc, matcher, progress, ct);
+        return FindAllCoreAsync(doc, matcher, fromLine, progress, ct);
     }
 
     /// <summary>
@@ -136,13 +146,16 @@ public sealed class SearchEngine
         return count;
     }
 
-    private async IAsyncEnumerable<SearchHit> FindAllCoreAsync(ITextDocument doc, LineMatcher matcher,
+    private async IAsyncEnumerable<SearchHit> FindAllCoreAsync(ITextDocument doc, LineMatcher matcher, long fromLine,
         IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
     {
         await LeaveCallerThread();
         await doc.WaitForIndexAsync(ct).ConfigureAwait(false);
         var context = new Context(doc, matcher, _chunkBytes);
-        var chunks = PlanChunks(doc, context.DocumentStart, context.DocumentEnd);
+        long start = context.DocumentStart;
+        if (fromLine > 0)
+            start = fromLine < doc.LineCount ? doc.GetLine(fromLine, 1).StartOffset : context.DocumentEnd;
+        var chunks = PlanChunks(doc, start, context.DocumentEnd);
         await foreach (var result in ScanAsync(context, chunks, backward: false, HitMode.All, _maxBufferedHits, progress, ct)
                            .ConfigureAwait(false))
         {
