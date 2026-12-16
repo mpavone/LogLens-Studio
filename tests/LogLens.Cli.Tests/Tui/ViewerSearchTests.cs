@@ -199,6 +199,30 @@ public class ViewerSearchTests
         Assert.Equal(ViewerModel.WrappedTopNotice, model.Notice);
     }
 
+    /// <summary>Review fix: in the filtered view a search walks the filtered rows; it never runs the engine over the
+    /// lines the filter hides (one engine pass per hidden hit made a term common on hidden lines take minutes).</summary>
+    [Fact]
+    public async Task Search_InFilter_WalksTheRows_NotTheHiddenLines()
+    {
+        // 20,000 lines: every second one ERROR (shown), the others INFO (hidden); one shown line also holds INFO.
+        using var f = new TempLog(string.Concat(Enumerable.Range(0, 20_000)
+            .Select(i => i % 2 == 0 ? (i == 10_000 ? $"ERROR {i} INFO\n" : $"ERROR {i}\n") : $"INFO {i}\n")));
+        using var doc = await OpenIndexed(f.Path);
+        using var model = new ViewerModel(doc, Height, Width);
+        await model.SetFilterAsync("ERROR", Plain);
+        Assert.Equal(10_000, model.FindAllResults?.RowCount);
+
+        await model.SearchAsync("INFO", backward: true, Plain, Ct);        // nothing above the top: wraps to the bottom
+        Assert.Equal(10_000L, model.CurrentMatch?.Line);
+        Assert.Equal(ViewerModel.WrappedTopNotice, model.Notice);
+        await model.NextAsync(reverse: false, Ct);                           // the only shown INFO: wraps onto itself
+        Assert.Equal(10_000L, model.CurrentMatch?.Line);
+        await model.SearchAsync("INFO 1", backward: false, Plain, Ct);     // only on hidden lines
+        Assert.Equal(ViewerModel.NotFoundNotice, model.Notice);
+
+        Assert.Equal(0, model.EngineSearches);
+    }
+
     [Fact]
     public async Task Filter_ShowsOnlyMatchingLines_StatusCount()
     {

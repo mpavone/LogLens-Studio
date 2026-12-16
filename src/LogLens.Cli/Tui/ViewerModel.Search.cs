@@ -290,7 +290,7 @@ internal sealed partial class ViewerModel
             {
                 _findCts = null;
                 if (cancelled) _notice = SearchCancelledNotice;
-                else if (error is not null) _notice = error;
+                else if (error is not null && _doc.Generation == generation) _notice = error;
                 else if (!_disposed && _rows == rows && rows.Version == version && _doc.Generation == generation)
                     ApplyMatch(found.Hit, found.Wrapped, backward);
                 // else: the rows changed under the search (filter set or left, file replaced): its result is stale.
@@ -339,29 +339,60 @@ internal sealed partial class ViewerModel
         return (hit, hit is not null);
     }
 
-    /// <summary>The next hit on a line the rows show. Hits on hidden lines (filtered view) are skipped by going on from
-    /// the nearest shown line beyond them.</summary>
-    private async Task<SearchHit?> NextShownAsync(SearchQuery query, IRowSource rows, long line, int ch, bool backward,
+    /// <summary>The next hit on a line the rows show. The document rows search the file with the engine; the filtered
+    /// rows are walked one by one (only the lines they hold are read and matched, with one matcher), so lines the filter
+    /// hides are never scanned and rows a running filter has not reached yet are not searched.</summary>
+    private Task<SearchHit?> NextShownAsync(SearchQuery query, IRowSource rows, long line, int ch, bool backward,
         CancellationToken ct)
     {
-        while (true)
+        if (rows is DocumentRowSource)
         {
-            var hit = await _engine.FindNextAsync(_doc, query, line, ch, backward, ct).ConfigureAwait(false);
-            if (hit is not { } h || rows is DocumentRowSource) return hit;
-            long row = rows.RowOfLine(h.Line);   // the first shown line at or after the hit's
-            if (row >= 0 && rows.DocumentLine(row) == h.Line) return h;
-            if (backward)
-            {
-                long previous = (row < 0 ? rows.RowCount : row) - 1;
-                if (previous < 0) return null;
-                (line, ch) = (rows.DocumentLine(previous) + 1, 0);   // hits before that line's end
-            }
-            else
-            {
-                if (row < 0) return null;
-                (line, ch) = (rows.DocumentLine(row), 0);
-            }
+            Interlocked.Increment(ref _engineSearches);
+            return _engine.FindNextAsync(_doc, query, line, ch, backward, ct);
         }
+        return Task.FromResult(NextFilteredHit(TextMatcher.Create(query), rows, line, ch, backward, ct));
+    }
+
+    /// <summary>Engine searches started by find-next (test seam: the filtered view must not use the engine).</summary>
+    internal int EngineSearches => Volatile.Read(ref _engineSearches);
+
+    private int _engineSearches;
+
+    /// <summary>Thread pool: forward, the first hit at or after (<paramref name="line"/>, <paramref name="ch"/>) on a
+    /// filtered row; backward, the last hit starting before it.</summary>
+    private SearchHit? NextFilteredHit(TextMatcher matcher, IRowSource rows, long line, int ch, bool backward,
+        CancellationToken ct)
+    {
+        var hits = new List<SearchHit>();
+        long count = rows.RowCount;
+        long row = rows.RowOfLine(line);   // the first row at or after the line; -1 when none
+        if (backward)
+        {
+            for (long r = (row < 0 ? count : row); r >= 0; r--)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (r >= count) continue;
+                long l = rows.DocumentLine(r);
+                if (l < 0 || l > line) continue;
+                hits.Clear();
+                matcher.Matches(_doc.GetLine(l, int.MaxValue).Text, hits, l);
+                for (int i = hits.Count - 1; i >= 0; i--)
+                    if (l < line || hits[i].MatchStart < ch) return hits[i];
+            }
+            return null;
+        }
+        if (row < 0) return null;
+        for (long r = row; r < count; r++)
+        {
+            ct.ThrowIfCancellationRequested();
+            long l = rows.DocumentLine(r);
+            if (l < 0) return null;
+            hits.Clear();
+            matcher.Matches(_doc.GetLine(l, int.MaxValue).Text, hits, l);
+            foreach (var hit in hits)
+                if (l > line || hit.MatchStart >= ch) return hit;
+        }
+        return null;
     }
 
     /// <summary>Under _gate: selects the hit (or says none) and scrolls it to the top when it is not on screen.</summary>
