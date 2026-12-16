@@ -23,18 +23,19 @@ public class ViewerWindowTests
         public ViewerWindow Window { get; }
         public TuiHarness Ui { get; }
 
-        public Viewer(TempLog file, int width, int height)
+        public Viewer(TempLog file, int width, int height, LogDocumentOptions? options = null)
         {
             File = file;
             Ui = new TuiHarness(width, height);
-            Doc = LogDocument.Open(file.Path, new LogDocumentOptions { MonitorChanges = false });
+            Doc = LogDocument.Open(file.Path, options ?? new LogDocumentOptions { MonitorChanges = false });
             Ui.WaitUntil(() => Doc.IsIndexComplete, "the index");
             Model = new ViewerModel(Doc, Math.Max(0, height - 1), width);
             Window = new ViewerWindow(Model, Ui.App);
             Ui.Begin(Window);
         }
 
-        public Viewer(string text, int width = 80, int height = 5) : this(new TempLog(text), width, height) { }
+        public Viewer(string text, int width = 80, int height = 5, LogDocumentOptions? options = null)
+            : this(new TempLog(text), width, height, options) { }
 
         public void WaitForRow(int row, string startsWith) =>
             Ui.WaitUntil(() => Ui.Row(row).StartsWith(startsWith, StringComparison.Ordinal), $"row {row} = {startsWith}");
@@ -379,14 +380,108 @@ public class ViewerWindowTests
     }
 
     [Fact]
-    public void Mouse_Wheel_Scrolls()
+    public void Wheel_ScrollsThreeLines()
     {
         using var v = new Viewer(Numbered(20));
         v.WaitForRow(0, "line 1 ");
 
         v.Ui.Mouse(MouseFlags.WheeledDown, 1, 1);
 
-        Assert.True(v.Model.TopLine > 0);
+        Assert.Equal(3, v.Model.TopLine);
+        v.WaitForRow(0, "line 4 ");
+        v.Ui.Mouse(MouseFlags.WheeledUp, 1, 1);
+        Assert.Equal(0, v.Model.TopLine);
+    }
+
+    /// <summary>100 lines "line N"; lines 2 and 51 also hold "err".</summary>
+    private static string TwoErrors() => string.Concat(Enumerable.Range(1, 100)
+        .Select(i => i is 2 or 51 ? $"line {i} err\n" : $"line {i}\n"));
+
+    private static void Search(Viewer v, string text)
+    {
+        v.Ui.Key(new Key('/'));
+        v.Ui.Type(text);
+        v.Ui.Key(Key.Enter);
+    }
+
+    [Fact]
+    public void L_OpensTheList_EnterJumps()
+    {
+        using var v = new Viewer(TwoErrors(), 60, 6);
+        v.WaitForRow(0, "line 1 ");
+        Search(v, "err");
+        v.Ui.WaitUntil(() => v.Model.CurrentMatch is not null, "the first match");
+
+        v.Ui.Key(new Key('L'));
+
+        v.Ui.WaitUntil(() => v.Ui.Row(1).StartsWith("51: line 51 err", StringComparison.Ordinal), "the list");
+        Assert.StartsWith("2: line 2 err", v.Ui.Row(0));
+        Assert.Contains("2 lines", v.Ui.Row(5));
+
+        v.Ui.Key(Key.CursorDown);
+        v.Ui.Key(Key.Enter);
+
+        Assert.Equal(50, v.Model.TopLine);
+        v.WaitForRow(0, "line 51 err");   // the list is closed again
+        Assert.DoesNotContain("2 lines", v.Ui.Row(5));
+    }
+
+    [Fact]
+    public void L_WithoutASearch_ShowsTheNotice()
+    {
+        using var v = new Viewer(TwoErrors(), 60, 6);
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('L'));
+
+        v.Ui.WaitUntil(() => v.Model.Notice == ViewerModel.NoSearchNotice, "the notice");
+        Assert.StartsWith("line 1 ", v.Ui.Row(0));
+    }
+
+    [Fact]
+    public void List_GrowsWhileSearching()
+    {
+        static string Lines(int from, int to) =>
+            string.Concat(Enumerable.Range(from, to - from + 1).Select(i => i % 2 == 0 ? $"err {i}\n" : $"ok {i}\n"));
+        var monitored = new LogDocumentOptions { PollInterval = TimeSpan.FromMilliseconds(20) };
+        using var v = new Viewer(Lines(1, 10), 60, 8, monitored);   // err 2, 4, 6, 8, 10
+        v.WaitForRow(0, "ok 1");
+        Observe(v.Model.SetFilterAsync("err", new SearchOptions(Regex: false, MatchCase: null, WholeWord: false)));
+        v.Ui.WaitUntil(() => v.Model.IsFiltered && !v.Model.IsSearching, "the filter");
+        v.Ui.Key(new Key('L'));
+        v.Ui.WaitUntil(() => v.Ui.Row(7).Contains("5 lines", StringComparison.Ordinal), "5 rows in the list");
+        Assert.StartsWith("2: err 2", v.Ui.Row(0));
+
+        v.File.Append(Lines(11, 20));
+        _ = v.Doc.CheckForChangesAsync();
+
+        v.Ui.WaitUntil(() => v.Ui.Row(7).Contains("10 lines", StringComparison.Ordinal), "10 rows in the list");
+        v.Ui.Key(new Key('G'));
+        v.Ui.WaitUntil(() => v.Ui.Row(6).StartsWith("20: err 20", StringComparison.Ordinal), "the last row");
+    }
+
+    private static void Observe(Task t) => t.ContinueWith(_ => { }, TaskScheduler.Default);
+
+    [Fact]
+    public void H_ShowsHelp_AnyKeyCloses()
+    {
+        using var v = new Viewer(Numbered(20), 80, 24);
+        v.WaitForRow(0, "line 1 ");
+
+        v.Ui.Key(new Key('h'));
+
+        Assert.Contains("Keys", v.Ui.Screen());
+        Assert.Contains("Find all", v.Ui.Screen());
+        v.Ui.Key(new Key('x'));
+        v.WaitForRow(0, "line 1 ");
+        Assert.DoesNotContain("Find all", v.Ui.Screen());
+
+        v.Ui.Key(Key.F1);
+        Assert.Contains("Keys", v.Ui.Screen());
+        v.Ui.Key(Key.Esc);
+        v.WaitForRow(0, "line 1 ");
+        Assert.NotNull(v.Window);   // Esc closed the help only: the viewer is still running
+        Assert.DoesNotContain("Keys", v.Ui.Screen());
     }
 
     [Fact]

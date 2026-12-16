@@ -80,6 +80,9 @@ internal sealed partial class ViewerModel : IDisposable
         lock (_gate) Prefetch();
     }
 
+    /// <summary>The viewed document (the find-all list reads its previews from it).</summary>
+    internal LogDocument Document => _doc;
+
     /// <summary>Raised on any thread when rows, position or status may have changed.</summary>
     public event EventHandler? Changed;
 

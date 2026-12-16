@@ -21,6 +21,8 @@ internal sealed class ViewerWindow : Runnable
     private readonly IApplication _app;
     private readonly StatusLine _status;
     private readonly PromptLine _prompt;
+    private readonly FindAllList _list;
+    private readonly HelpView _help;
     private long _count = -1;                       // N typed before a command (N g); -1 when none
     private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
@@ -36,7 +38,9 @@ internal sealed class ViewerWindow : Runnable
         LogView = new LogView(model) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
         _status = new StatusLine(model) { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
-        Add(LogView, _status, _prompt);
+        _list = new FindAllList(model, app) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        _help = new HelpView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        Add(LogView, _status, _prompt, _list, _help);
         _model.Changed += OnModelChanged;
     }
 
@@ -44,6 +48,12 @@ internal sealed class ViewerWindow : Runnable
 
     protected override bool OnKeyDown(Key key)
     {
+        if (_help.IsOpen)
+        {
+            _help.Close();   // any key
+            return true;
+        }
+        if (_list.IsOpen) return ListKey(key);
         if (_prompt.IsOpen)
         {
             var kind = _prompt.Kind;
@@ -74,6 +84,35 @@ internal sealed class ViewerWindow : Runnable
         return Command(key, rune.Value, count);
     }
 
+    private bool ListKey(Key key)
+    {
+        if (key == Key.C.WithCtrl)
+        {
+            _model.CancelSearch();
+            return true;
+        }
+        switch (_list.HandleKey(key))
+        {
+            case ListResult.Close:
+                _list.Close();
+                break;
+            case ListResult.Go:
+                long line = _list.SelectedLine;
+                _list.Close();
+                if (line >= 0) GoToLine(line + 1);
+                break;
+        }
+        return true;
+    }
+
+    /// <summary><c>L</c>: starts (or, when filtered, takes) the find all of the current search and shows its growing
+    /// rows; without a search the model's notice shows instead.</summary>
+    private void OpenList()
+    {
+        Observe(_model.FindAllAsync(CancellationToken.None));   // sets FindAllResults before its first await
+        if (_model.FindAllResults is not null) _list.Open();
+    }
+
     /// <summary>Runs the command of a key outside prompts; false for keys without one.</summary>
     private bool Command(Key key, int ch, long count)
     {
@@ -85,6 +124,7 @@ internal sealed class ViewerWindow : Runnable
         else if (key == Key.End) _model.GoToEnd();
         else if (key == Key.CursorLeft) _model.ScrollColumns(-HalfWidth());
         else if (key == Key.CursorRight) _model.ScrollColumns(HalfWidth());
+        else if (key == Key.F1) _help.Open();
         else if (key == Key.Esc) RequestStop();
         else if (key.IsCtrl || key.IsAlt) return false;
         else
@@ -108,6 +148,8 @@ internal sealed class ViewerWindow : Runnable
                 case 'N': Search(() => _model.NextAsync(reverse: true, CancellationToken.None)); break;
                 case 'F': _model.Follow = true; break;
                 case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
+                case 'L': OpenList(); break;
+                case 'h': _help.Open(); break;
                 case 'q': RequestStop(); break;
                 default: return false;
             }
@@ -191,6 +233,7 @@ internal sealed class ViewerWindow : Runnable
         RevealMatch();
         LogView.SetNeedsDraw();
         _status.SetNeedsDraw();
+        _list.Refresh();
     }
 
     /// <summary>Scrolls horizontally so that a new current match shows, once its row's text has arrived.</summary>
