@@ -33,6 +33,7 @@ public sealed class MatchingLineSearch : IDisposable
     private bool _pumping;              // live: a pass is running or queued (guarded by _gate)
     private bool _dirty;                // live: the document grew since the pass started (guarded by _gate)
     private bool _stopped;              // reset raised or disposed (guarded by _gate)
+    private bool _capped;               // live: the cap was reached, no more lines are searched (guarded by _gate)
 
     /// <param name="doc">The document searched.</param>
     /// <param name="query">The query.</param>
@@ -156,7 +157,7 @@ public sealed class MatchingLineSearch : IDisposable
     {
         lock (_gate)
         {
-            if (_pumping || !_liveReady || _stopped) return;
+            if (_pumping || !_liveReady || _stopped || _capped) return;
             _pumping = true;
         }
         _ = Task.Run(PumpAsync);
@@ -170,7 +171,7 @@ public sealed class MatchingLineSearch : IDisposable
         {
             lock (_gate)
             {
-                if (!_dirty || _stopped)
+                if (!_dirty || _stopped || _capped)
                 {
                     _pumping = false;
                     return;
@@ -184,7 +185,7 @@ public sealed class MatchingLineSearch : IDisposable
                 if (complete <= _nextLine) continue;
                 if (await SearchAsync(_nextLine, complete, null, ct).ConfigureAwait(false))
                 {
-                    lock (_gate) _stopped = true;   // capped: no more lines
+                    lock (_gate) _capped = true;   // no more lines
                     continue;
                 }
                 _nextLine = complete;

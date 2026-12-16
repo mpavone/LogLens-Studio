@@ -119,6 +119,27 @@ public class MatchingLineSearchTests
     }
 
     [Fact]
+    public async Task Live_Truncation_AfterTheCapWasReached_StillRaisesReset()
+    {
+        using var f = new TempLog("err\n");
+        using var doc = await OpenIndexed(f.Path, Follow);
+        using var search = new MatchingLineSearch(doc, new SearchQuery("err"), live: true, maxMatchingLines: 2);
+        var reset = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        search.Reset += (_, _) => reset.TrySetResult();
+        Assert.False(await search.RunAsync(null, Ct));
+
+        f.Append("err\nerr\nerr\n");
+        await Poll.UntilAsync(() => doc.LineCount == 4, "the appended lines");
+        await Poll.UntilAsync(() => search.Results.RowCount == 2, "the cap");
+        await Task.Delay(100, Ct);
+        Assert.Equal(2, search.Results.RowCount);
+
+        f.Write("x\n");
+
+        await reset.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+    }
+
+    [Fact]
     public async Task NotLive_IgnoresAppends()
     {
         using var f = new TempLog("err\n");
