@@ -104,4 +104,27 @@ public class FormatDetectorTests
     [Fact]
     public void ThreeFieldContentInTxt_IsCsv() =>
         Assert.Equal(DocumentFormat.Csv, Detect("a,b,c\n1,2,3\n4,5,6\n", "x.txt").Format);
+    [Fact]
+    public void ThreeFieldContentInLog_IsText() =>
+        Assert.Equal(DocumentFormat.Text, Detect("a,b,c\n1,2,3\n4,5,6\n", "x.log").Format);
+
+    [Fact]
+    public void JsonDeeperThan64Levels_IsJson() =>
+        Assert.Equal(DocumentFormat.Json, Detect(new string('[', 100) + "1" + new string(']', 100), "x.log").Format);
+
+    [Fact]
+    public void LogFile_IsNeverYamlByContent()
+    {
+        const string trace = "System.Exception: boom\n   at X\n   at Y\n";
+        Assert.Equal(DocumentFormat.Text, Detect(trace, "x.log").Format);
+        Assert.Equal(DocumentFormat.Text, Detect("a: 1\nb:\n  - x\n", "x.log").Format);
+    }
+
+    [Fact]
+    public void NullPath_Throws()
+    {
+        using var file = TempFile.WithText("{}");
+        using var doc = LogDocument.Open(file.Path);
+        Assert.Throws<ArgumentNullException>(() => FormatDetector.Detect(doc, null!));
+    }
 }

@@ -18,11 +18,12 @@ public static class FormatDetector
     private static readonly char[] CsvDelimiters = [',', ';', '\t', '|'];
 
     private static readonly JsonReaderOptions JsonOptions =
-        new() { CommentHandling = JsonCommentHandling.Allow, AllowTrailingCommas = true };
+        new() { CommentHandling = JsonCommentHandling.Allow, AllowTrailingCommas = true, MaxDepth = SampleBytes };
 
     public static FormatDetection Detect(ITextDocument doc, string path)
     {
         ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(path);
 
         int length = (int)Math.Min(SampleBytes, Math.Max(0, doc.ByteLength));
         var buffer = new byte[length];
@@ -56,9 +57,10 @@ public static class FormatDetector
             }
         }
 
-        if (IsYaml(sample)) return new FormatDetection(DocumentFormat.Yaml);
-        // Content-only CSV/TSV needs 3+ fields (log lines often hold one comma) and never applies to .log files.
+        // A .log file is never YAML or CSV/TSV by content: stack traces look like YAML, log lines hold commas.
         if (ext == ".log") return new FormatDetection(DocumentFormat.Text);
+        if (IsYaml(sample)) return new FormatDetection(DocumentFormat.Yaml);
+        // Content-only CSV/TSV needs 3+ fields (log lines often hold one comma).
         return DetectCsv(sample, truncated, '\0', byExtension: false) ?? new FormatDetection(DocumentFormat.Text);
     }
 
