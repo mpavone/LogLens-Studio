@@ -17,6 +17,13 @@ public partial class MainWindowViewModel
     {
         bool enabled = !IsFormattedViewEnabled;
         UpdateSettings(Settings with { FormattedView = Settings.FormattedView with { Enabled = enabled } });
+        // Switched off: no Format Line panel either.
+        if (!enabled)
+            foreach (var tab in Tabs)
+            {
+                tab.FormatLine.CloseCommand.Execute(null);
+                tab.FormattedFrom?.FormatLine.CloseCommand.Execute(null);
+            }
         // Switched off: every formatted tab shows its source again (the copies are disposed after).
         List<Task> switching = enabled ? [] : Tabs.Where(t => t.FormattedFrom is not null).ToList().Select(t => SwitchToSourceAsync(t)).ToList();
         foreach (var tab in Tabs) ConfigureFormat(tab);
@@ -65,10 +72,12 @@ public partial class MainWindowViewModel
 
     private bool CanViewAs() => IsFormattedViewEnabled && SelectedTab is { FormattedFrom: null };
 
-    /// <summary>View › Format Line (Ctrl+Shift+J).</summary>
+    /// <summary>View › Format Line (Ctrl+Shift+J, the text's context menu): opens the selected tab's Format Line panel on
+    /// the current line, in any view (plain or formatted) and any format.</summary>
     [RelayCommand(CanExecute = nameof(CanFormatLine))]
     private void FormatLine()
     {
+        if (CanFormatLine()) SelectedTab!.FormatLine.Open(new FormatOptions(Settings.FormattedView.Indent));
     }
 
     private bool CanFormatLine() => IsFormattedViewEnabled && SelectedTab is not null;

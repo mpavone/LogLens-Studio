@@ -74,6 +74,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         Path = formattedFrom?.Path ?? doc.Path;   // the source's: overrides, recent files, the Save As name
         Title = formattedFrom is null ? System.IO.Path.GetFileName(doc.Path) : formattedFrom.Title + FormattedTitleSuffix;
         _documentRows = new DocumentRowSource(doc);
+        FormatLine = new FormatLineViewModel(doc, CurrentFormatLine);   // before Rows: a rows change refreshes it
         Rows = _documentRows;
         Notification = looksBinary ? BinaryWarning : null;
         Search = new SearchViewModel(doc, () => Rows, () => (SelectionAnchor, SelectionCaret), SelectMatch, Status);
@@ -225,6 +226,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = caret;
         UpdateCanExport();
         UpdateTextCommands(searchText);
+        FormatLine.CaretMoved();
     }
 
     /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
@@ -245,6 +247,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = caret;
         UpdateCanExport();
         UpdateTextCommands(null);   // until the view reports the new selection's text
+        FormatLine.CaretMoved();
         SelectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -259,6 +262,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Search.Cancel();
         FindAll.Cancel();
+        FormatLine.Cancel();
         CancelExport();
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
@@ -373,6 +377,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = default;
         UpdateCanExport();
         UpdateTextCommands(null);
+        FormatLine.Refresh();   // other rows or new content
     }
 
     private void RequestScrollToEnd()

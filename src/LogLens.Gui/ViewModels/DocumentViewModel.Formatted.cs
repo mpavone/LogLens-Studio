@@ -69,7 +69,7 @@ public partial class DocumentViewModel
     private static readonly XmlColorizer XmlColors = new();
 
     /// <summary>The colorizer of a formatted <paramref name="format"/> (colorizers are stateless: shared).</summary>
-    private static ISyntaxColorizer? ColorizerFor(DocumentFormat? format) => format switch
+    internal static ISyntaxColorizer? ColorizerFor(DocumentFormat? format) => format switch
     {
         DocumentFormat.Json or DocumentFormat.JsonLines => JsonColors,
         DocumentFormat.Xml => XmlColors,

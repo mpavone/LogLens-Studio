@@ -197,9 +197,11 @@ public sealed class TextCommandsTests
             menu.Open(view);
             Dispatcher.UIThread.RunJobs();
             var items = Items(menu);
-            Assert.Equal(["_Copy", "Select _All", "Find \"beta\"", "Find All \"beta\"", "_Export Selection…", "Toggle _Bookmark"],
-                items.Select(i => i.Header as string));
+            Assert.Equal(["_Copy", "Select _All", "Find \"beta\"", "Find All \"beta\"", "_Export Selection…", "_Format Line",
+                "Toggle _Bookmark"], items.Select(i => i.Header as string));
             Assert.Same(main.ExportCommand, items[4].Command);
+            Assert.Same(main.FormatLineCommand, items[5].Command);
+            Assert.True(items[5].IsVisible);   // the formatted-view feature is on by default
             Assert.DoesNotContain(items, i => i.Header is string h && (h.Contains("Cut") || h.Contains("Paste") || h.Contains("Delete")));
             menu.Close();
         }

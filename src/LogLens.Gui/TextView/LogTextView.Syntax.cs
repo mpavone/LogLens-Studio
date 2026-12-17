@@ -18,8 +18,6 @@ public sealed partial class LogTextView
     public static readonly StyledProperty<ISyntaxColorizer?> ColorizerProperty =
         AvaloniaProperty.Register<LogTextView, ISyntaxColorizer?>(nameof(Colorizer));
 
-    private static readonly TokenClass[] TokenClasses = Enum.GetValues<TokenClass>();
-
     public ISyntaxColorizer? Colorizer
     {
         get => GetValue(ColorizerProperty);
@@ -27,6 +25,5 @@ public sealed partial class LogTextView
     }
 
     /// <summary>The theme brush of each <see cref="TokenClass"/>, indexed by class (the text brush when missing).</summary>
-    private IBrush[] SyntaxBrushes(IBrush foreground) =>
-        [.. TokenClasses.Select(c => Brush("LogLens.Syntax." + c, foreground))];
+    private IBrush[] SyntaxBrushes(IBrush foreground) => global::LogLens.Gui.TextView.SyntaxBrushes.Resolve(this, foreground);
 }

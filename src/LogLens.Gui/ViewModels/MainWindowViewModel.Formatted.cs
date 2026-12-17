@@ -96,12 +96,18 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Puts <paramref name="tab"/> at <paramref name="old"/>'s index in <see cref="Tabs"/>, selected when
-    /// <paramref name="old"/> was. False when <paramref name="old"/> is no longer a tab.</summary>
+    /// <paramref name="old"/> was, with <paramref name="old"/>'s Format Line panel open or closed. False when
+    /// <paramref name="old"/> is no longer a tab.</summary>
     private bool Replace(DocumentViewModel old, DocumentViewModel tab)
     {
         int index = Tabs.IndexOf(old);
         if (index < 0) return false;
         bool selected = ReferenceEquals(SelectedTab, old);
+        // The Format Line panel goes with the switch (open: on the current line of the view shown).
+        bool formatLineOpen = old.FormatLine.IsOpen;
+        old.FormatLine.CloseCommand.Execute(null);
+        if (formatLineOpen) tab.FormatLine.Open(old.FormatLine.Options);
+        else tab.FormatLine.CloseCommand.Execute(null);
         Tabs[index] = tab;
         if (selected || SelectedTab is null) SelectedTab = tab;
         return true;
