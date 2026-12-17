@@ -160,6 +160,10 @@ public class PayloadFormatterTests
     [InlineData("<a x=\"")]
     [InlineData("{/*")]
     [InlineData("{\"[}\"")]
+    [InlineData("<!-- <a> -->")]
+    [InlineData("<![CDATA[<a>]]>")]
+    [InlineData("<?p <a> ?>")]
+    [InlineData("<b c=\"<a>\">")]
     public void Payload_OneMiBOfBraces_WithinTarget(string unit)
     {
         var text = new StringBuilder();
