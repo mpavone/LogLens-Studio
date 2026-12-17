@@ -67,17 +67,20 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         }
     }
 
-    public void CopyRaw(ReadOnlySpan<byte> utf8)
+    public void CopyRaw(ReadOnlySpan<byte> utf8, long sourceOffset)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            long position = sourceOffset;
             while (!utf8.IsEmpty)
             {
                 int lf = utf8.IndexOf((byte)'\n');
                 ReadOnlySpan<byte> line = lf < 0 ? utf8 : utf8[..lf];
-                AppendLine(line, 0, 0);
-                utf8 = lf < 0 ? default : utf8[(lf + 1)..];
+                AppendLine(line, 0, position);
+                int consumed = lf < 0 ? utf8.Length : lf + 1;
+                position += consumed;
+                utf8 = utf8[consumed..];
             }
             FlushIfNeeded();
         }

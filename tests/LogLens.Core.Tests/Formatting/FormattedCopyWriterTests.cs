@@ -58,7 +58,7 @@ public class FormattedCopyWriterTests
         string path = Path.Combine(dir.Path, "c.txt");
         using (var w = new FormattedCopyWriter(path, trackRecords: false))
         {
-            w.CopyRaw(B("x\ny"));
+            w.CopyRaw(B("x\ny"), 0);
             w.Complete();
             Assert.Equal(2, w.LinesWritten);
         }
@@ -75,5 +75,22 @@ public class FormattedCopyWriterTests
         Assert.Equal(2, w.Records!.Count);
         Assert.Equal((0L, 2L), w.Records.RangeOf(0));
         Assert.Equal((2L, 1L), w.Records.RangeOf(1));
+    }
+
+    [Fact]
+    public void CopyRaw_MapsCheckpointOffsets()
+    {
+        using var dir = new TempFolder();
+        using var w = new FormattedCopyWriter(Path.Combine(dir.Path, "c.txt"), trackRecords: false);
+        var raw = new StringBuilder();
+        long expected = 5000;
+        for (int i = 0; i < 1100; i++)
+        {
+            if (i == 1024) expected = 5000 + raw.Length;
+            raw.Append("line").Append(i).Append('\n');
+        }
+        w.CopyRaw(B(raw.ToString()), 5000);
+        Assert.Equal(1100, w.LinesWritten);
+        Assert.Equal(expected, w.Positions.SourceOffsetOf(1024));
     }
 }

@@ -15,6 +15,6 @@ public interface IFormatSink
     /// <summary>Writes the error line (depth 0) and remembers the error.</summary>
     void WriteError(FormatError error, string formatName);
 
-    /// <summary>Appends raw source text, splitting it at LF into lines of depth 0.</summary>
-    void CopyRaw(ReadOnlySpan<byte> utf8);
+    /// <summary>Appends raw source text, splitting it at LF into lines of depth 0; <paramref name="sourceOffset"/> is the source byte offset of <c>utf8[0]</c>.</summary>
+    void CopyRaw(ReadOnlySpan<byte> utf8, long sourceOffset);
 }
