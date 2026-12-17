@@ -47,7 +47,8 @@ internal sealed class XmlTokenizer
     private const ulong FnvBasis = 14695981039346656037;
     private const ulong FnvPrime = 1099511628211;
 
-    private static readonly SearchValues<byte> Whitespace = SearchValues.Create(" \t\r\n"u8);
+    /// <summary>XML whitespace: space, tab, CR, LF.</summary>
+    internal static readonly SearchValues<byte> Whitespace = SearchValues.Create(" \t\r\n"u8);
     private static readonly SearchValues<byte> NameBytes = SearchValues.Create(
         [.. "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_:-."u8, .. Enumerable.Range(0x80, 0x80).Select(b => (byte)b)]);
     private static readonly byte[] XmlSpace = "xml:space"u8.ToArray();
@@ -120,6 +121,9 @@ internal sealed class XmlTokenizer
         ArgumentNullException.ThrowIfNull(handler);
         _handler = handler;
     }
+
+    /// <summary>True once an element (start or empty tag) has been read.</summary>
+    public bool RootSeen => _rootSeen;
 
     /// <summary>True when the input read so far stops inside markup (a tag, comment, …), not in text.</summary>
     public bool InMarkup => _state != State.Text;

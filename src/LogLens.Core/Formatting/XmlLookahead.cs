@@ -1,5 +1,3 @@
-using System.Buffers;
-
 namespace LogLens.Core.Formatting;
 
 /// <summary>
@@ -26,7 +24,6 @@ internal sealed class XmlLookahead : IXmlTokenHandler
     /// <summary>The most tokens buffered, bounding the bookkeeping memory (16 bytes per token).</summary>
     public const int MaxRecords = 1 << 16;
 
-    private static readonly SearchValues<byte> Whitespace = SearchValues.Create(" \t\r\n"u8);
 
     private enum Decision : byte { None, Structural, Copy }
 
@@ -105,7 +102,7 @@ internal sealed class XmlLookahead : IXmlTokenHandler
         if (piece.Kind == XmlTokenKind.Text && _chainCount > 0)
         {
             ref Open top = ref _chain[_chainCount - 1];
-            if (!top.HasText && bytes.ContainsAnyExcept(Whitespace)) top.HasText = true;
+            if (!top.HasText && bytes.ContainsAnyExcept(XmlTokenizer.Whitespace)) top.HasText = true;
             if (!top.HasLf && bytes.Contains((byte)'\n')) top.HasLf = true;
         }
         if (_length + bytes.Length > _buffer.Length)

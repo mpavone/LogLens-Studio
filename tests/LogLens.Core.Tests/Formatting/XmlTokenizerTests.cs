@@ -227,4 +227,22 @@ public class XmlTokenizerTests
         Assert.True(tokenizer.Feed("1'>text"u8, 9, true));
         Assert.False(tokenizer.InMarkup);
     }
+
+    [Fact]
+    public void DocTypeSystemLiteral_MayHoldAGreaterThan()
+    {
+        var result = Tokenize("<!DOCTYPE x SYSTEM \"a>b\"><x/>");
+        Assert.Null(result.Error);
+        Assert.Equal(["<!DOCTYPE x SYSTEM \"a>b\">", "<x/>"], result.Tokens.Select(t => t.Raw));
+    }
+
+    [Fact]
+    public void RootSeen_TellsWhetherAnElementWasRead()
+    {
+        var tokenizer = new XmlTokenizer(new Collector());
+        Assert.True(tokenizer.Feed("<?xml version='1.0'?><!--c-->"u8, 0, true));
+        Assert.False(tokenizer.RootSeen);
+        Assert.True(tokenizer.Feed("<a>"u8, 29, true));
+        Assert.True(tokenizer.RootSeen);
+    }
 }

@@ -1,5 +1,3 @@
-using System.Buffers;
-
 namespace LogLens.Core.Formatting;
 
 /// <summary>
@@ -23,7 +21,6 @@ internal sealed class XmlLayout
     private const int LinePartBytes = 64 * 1024;
     private const int MaxHeldWhitespace = 64 * 1024;
 
-    private static readonly SearchValues<byte> Whitespace = SearchValues.Create(" \t\r\n"u8);
     private static readonly byte[] Spaces = Enumerable.Repeat((byte)' ', 4096).ToArray();
 
     private readonly IFormatSink _sink;
@@ -118,7 +115,7 @@ internal sealed class XmlLayout
     {
         if (!_textLine)
         {
-            int start = bytes.IndexOfAnyExcept(Whitespace);
+            int start = bytes.IndexOfAnyExcept(XmlTokenizer.Whitespace);
             if (start >= 0)
             {
                 offset = Advance(offset, start);
@@ -130,7 +127,7 @@ internal sealed class XmlLayout
         }
         if (_textLine && !bytes.IsEmpty)
         {
-            int end = bytes.LastIndexOfAnyExcept(Whitespace) + 1;
+            int end = bytes.LastIndexOfAnyExcept(XmlTokenizer.Whitespace) + 1;
             if (end > 0)
             {
                 FlushWhitespace();

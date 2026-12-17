@@ -48,6 +48,8 @@ public class FormatDetectorTests
     [InlineData("<!DOCTYPE r [<!ENTITY x \"a]>b\">]>\n<r>&x;</r>", DocumentFormat.Xml)]
     [InlineData("<?xml version=\"1.0\"?><a/>\n<?xml version=\"1.0\"?><b/>\n", DocumentFormat.Xml)]
     [InlineData("<a x=1/>", DocumentFormat.Text)]
+    [InlineData("<!-- only a comment -->\n", DocumentFormat.Text)]
+    [InlineData("<?xml version=\"1.0\"?>\n<!-- c -->\n<a/>", DocumentFormat.Xml)]
     public void Xml(string text, DocumentFormat expected) => Assert.Equal(expected, Detect(text).Format);
 
     [Fact]
@@ -132,4 +134,10 @@ public class FormatDetectorTests
         using var doc = LogDocument.Open(file.Path);
         Assert.Throws<ArgumentNullException>(() => FormatDetector.Detect(doc, null!));
     }
+
+    [Theory]
+    [InlineData("x.txt")]
+    [InlineData("x.log")]
+    public void PhpProcessingInstruction_IsText(string name) =>
+        Assert.Equal(DocumentFormat.Text, Detect("<?php echo 1; ?>\n", name).Format);
 }

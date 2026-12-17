@@ -120,14 +120,19 @@ public static class FormatDetector
 
     // ---- XML ----
 
-    /// <summary>Well-formed as far as the sample goes (unclosed elements are fine; markup cut off by the end of the
-    /// sample only when the sample is truncated), checked by the formatter's own tokenizer: no DTD processing, no entity
-    /// lookup.</summary>
+    /// <summary>Starts with <c>&lt;?xml</c>, <c>&lt;!</c> or <c>&lt;</c> and a name, and is well-formed as far as the
+    /// sample goes (unclosed elements are fine), checked by the formatter's own tokenizer: no DTD processing, no entity
+    /// lookup. When the sample is the whole file, it must hold an element and not end inside markup.</summary>
     private static bool IsXml(string text, bool truncated)
     {
+        // text starts with '<'
+        if (text.Length < 2) return truncated;
+        if (!(text.StartsWith("<?xml", StringComparison.Ordinal) || text[1] == '!' ||
+              char.IsLetter(text[1]) || text[1] is '_' or ':' || text[1] > 0x7F)) return false;
+
         var tokenizer = new XmlTokenizer(IgnoreTokens.Instance);
         if (!tokenizer.Feed(Encoding.UTF8.GetBytes(text), 0, exactOffsets: true)) return false;
-        return truncated || !tokenizer.InMarkup;
+        return truncated || (tokenizer.RootSeen && !tokenizer.InMarkup);
     }
 
     private sealed class IgnoreTokens : IXmlTokenHandler
