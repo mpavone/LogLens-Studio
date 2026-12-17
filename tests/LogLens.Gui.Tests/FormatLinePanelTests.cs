@@ -223,6 +223,175 @@ public sealed class FormatLinePanelTests : IDisposable
         Assert.Null(hooked.ReadFailure);
         vm.CloseCommand.Execute(null);
     });
+
+    /// <summary>An XML file: <paramref name="filler"/> one-line elements, then the payload lines.</summary>
+    private string XmlFile(int filler)
+    {
+        var sb = new StringBuilder("<root>\n");
+        for (int i = 0; i < filler; i++) sb.Append("  <a>").Append(i).Append("</a>\n");
+        sb.Append("  <e k=\"v\">hello</e>\n  <z>2</z>\n</root>\n");
+        return NewFile("a.xml", sb.ToString());
+    }
+
+    /// <summary>Records every message the panel shows.</summary>
+    private static List<string?> Messages(FormatLineViewModel vm)
+    {
+        var seen = new List<string?> { vm.Message };
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FormatLineViewModel.Message)) seen.Add(vm.Message);
+        };
+        return seen;
+    }
+
+    private static Task ShownAsync(FormatLineViewModel vm, string firstLine) =>
+        Poll.UntilAsync(() => vm.Lines.Count > 0 && vm.Lines[0] == firstLine, "the panel showing " + firstLine);
+
+    [Fact]
+    public void FormatLine_SwitchToFormatted_FreshCopy_FollowsMappedLine() => HeadlessApp.RunAsync(async () =>
+    {
+        const int filler = 300_000;
+        var (main, source) = await OpenAsync(XmlFile(filler));
+        Assert.Equal(DocumentFormat.Xml, source.Format!.Format);
+        Caret(source, filler + 1, 4);   // the <e> line
+        main.FormatLineCommand.Execute(null);
+        await source.FormatLine.Pending;
+        Assert.Equal(["<e k=\"v\">hello</e>"], source.FormatLine.Lines);
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        var formatted = main.SelectedTab!;
+        Assert.NotNull(formatted.Session);
+        var seen = Messages(formatted.FormatLine);
+        Assert.True(formatted.FormatLine.IsOpen);
+        Assert.False(source.FormatLine.IsOpen);
+        // The copy is new: the line is not there yet.
+        Assert.Equal(FormatLineViewModel.FormattingMessage, formatted.FormatLine.Message);
+
+        await ShownAsync(formatted.FormatLine, "<e k=\"v\">hello</e>");
+        await formatted.FormatLine.Pending;
+        Assert.DoesNotContain(FormatLineViewModel.NothingFoundMessage, seen);
+        Assert.Equal("  <e k=\"v\">hello</e>", formatted.Document.GetLine(formatted.FormatLine.Line).Text);
+        Assert.Equal(filler + 1, formatted.SourceLineOf(formatted.FormatLine.Line));
+
+        await formatted.Session.Completion;
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FormatLine_SwitchBackAndAgain_ReusedCopy_FollowsMappedLine() => HeadlessApp.RunAsync(async () =>
+    {
+        const int filler = 1_000;
+        var (main, source) = await OpenAsync(XmlFile(filler));
+        Caret(source, filler + 1);
+        main.FormatLineCommand.Execute(null);
+        await source.FormatLine.Pending;
+
+        var formatted = await SyntaxColouringTests.FormatAsync(main);
+        await ShownAsync(formatted.FormatLine, "<e k=\"v\">hello</e>");
+        // Formatted → plain, from the line the caret moved to in the formatted view.
+        long zLine = formatted.FormatLine.Line + 1;
+        Caret(formatted, zLine, 2);
+        await formatted.FormatLine.Pending;
+        Assert.Equal(["<z>2</z>"], formatted.FormatLine.Lines);
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Same(source, main.SelectedTab);
+        var seenPlain = Messages(source.FormatLine);
+        await ShownAsync(source.FormatLine, "<z>2</z>");
+        await source.FormatLine.Pending;
+        Assert.Equal(filler + 2, source.FormatLine.Line);
+        Assert.DoesNotContain(FormatLineViewModel.NothingFoundMessage, seenPlain);
+
+        // Plain → formatted again: the complete copy is reused.
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        var again = main.SelectedTab!;
+        Assert.NotNull(again.Session);
+        Assert.True(again.Session.IsComplete);
+        var seen = Messages(again.FormatLine);
+        await ShownAsync(again.FormatLine, "<z>2</z>");
+        await again.FormatLine.Pending;
+        Assert.Equal(zLine, again.FormatLine.Line);
+        Assert.DoesNotContain(FormatLineViewModel.NothingFoundMessage, seen);
+
+        // The user moves the caret: the panel follows it again.
+        Caret(again, 0, 1);
+        await again.FormatLine.Pending;
+        Assert.Equal(FormatLineViewModel.NothingFoundMessage, again.FormatLine.Message);   // "<root>" alone
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FormatLine_HeldKey_OneJobRunsOneWaits() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("a.log", string.Concat(Enumerable.Range(0, 20).Select(i => $"l{i} {{\"n\":{i}}}\n")));
+        using var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+        await doc.WaitForIndexAsync(Ct);
+        using var gate = new ManualResetEventSlim(false);
+        int reading = 0, maxReading = 0, reads = 0;
+        var hooked = new HookedTextDocument(doc, n =>
+        {
+            int now = Interlocked.Increment(ref reading);
+            int max;
+            while ((max = Volatile.Read(ref maxReading)) < now && Interlocked.CompareExchange(ref maxReading, now, max) != max) { }
+            Interlocked.Increment(ref reads);
+            if (n == 1) gate.Wait(TimeSpan.FromSeconds(30));
+            Interlocked.Decrement(ref reading);
+        });
+        long line = 0;
+        var vm = new FormatLineViewModel(hooked, () => line);
+        vm.Open(new FormatOptions());
+        var first = vm.Pending;
+        for (line = 1; line < 20; line++) vm.CaretMoved();   // a held arrow key
+        line = 19;
+        var last = vm.Pending;
+        gate.Set();
+        await first;
+        await last;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(["{", "  \"n\": 19", "}"], vm.Lines);
+        Assert.Equal(1, Volatile.Read(ref maxReading));
+        Assert.Equal(2, Volatile.Read(ref reads));   // the first line and the latest one: the others never ran
+        vm.CloseCommand.Execute(null);
+    });
+
+    [Fact]
+    public void FormatLine_Copy_OverClipboardLimit_ShowsNotice() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab) = await OpenAsync(NewFile("a.log", "x {\"id\":5}\n"));
+        var window = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = tab } };
+        window.Show();
+        Caret(tab, 0);
+        main.FormatLineCommand.Execute(null);
+        await tab.FormatLine.Pending;
+        Dispatcher.UIThread.RunJobs();
+        var copy = window.GetVisualDescendants().OfType<FormatLinePanel>().Single().FindControl<Button>("CopyButton")!;
+
+        tab.FormatLine.MaxCopyChars = tab.FormatLine.CopyText.Length - 1;
+        Assert.False(tab.FormatLine.FitsClipboard);
+        copy.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(DocumentViewModel.CopyTooLargeNotice, tab.Notification);
+
+        tab.FormatLine.MaxCopyChars = tab.FormatLine.CopyText.Length;
+        Assert.True(tab.FormatLine.FitsClipboard);
+        window.Close();
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FormatLine_ReadFailure_ShowsTheError() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("a.log", "x {\"id\":5}\n");
+        using var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+        await doc.WaitForIndexAsync(Ct);
+        var failing = new HookedTextDocument(doc, _ => throw new NotSupportedException("boom"));
+        var vm = new FormatLineViewModel(failing, () => 0);
+        vm.Open(new FormatOptions());
+        await vm.Pending;
+        Assert.True(vm.Pending.IsCompletedSuccessfully);
+        Assert.Equal("boom", vm.Message);
+        Assert.Empty(vm.Lines);
+    });
 }
 
 /// <summary>Format Line timing: a line holding a 1 MB JSON payload is shown within the spec's 100 ms.</summary>

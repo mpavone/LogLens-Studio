@@ -222,11 +222,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public void ReportSelection(TextPosition anchor, TextPosition caret, string? searchText = null)
     {
         if (Rows.Version != _rowsVersion) return;
+        bool moved = anchor != SelectionAnchor || caret != SelectionCaret;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
         UpdateCanExport();
         UpdateTextCommands(searchText);
-        FormatLine.CaretMoved();
+        if (moved) FormatLine.CaretMoved();   // not a view restoring the selection it was given
     }
 
     /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
@@ -336,6 +337,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         RestoreTopRow(final: e.Kind == DocumentChangeKind.IndexCompleted);
         ContinueGoToLine();
         ContinuePendingTop();   // only checks a line already known (no .offsets read)
+        FormatLine.Retry(resolve: false);   // likewise for a Format Line panel waiting for its line
 
         long count = Rows.RowCount;
         bool grew = count > _lastRowCount;

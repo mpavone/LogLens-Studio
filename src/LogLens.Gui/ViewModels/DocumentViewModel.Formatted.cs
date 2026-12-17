@@ -147,6 +147,7 @@ public partial class DocumentViewModel
         UpdateRecordStatus();
         ContinueGoToLine();   // a go-to waiting for its record
         ContinuePendingTop(resolve: true);
+        FormatLine.Retry(resolve: true);   // a Format Line panel waiting for its line
         FormattedStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -164,7 +165,7 @@ public partial class DocumentViewModel
     }
 
     /// <summary>Formatting ended: complete, stopped or failed.</summary>
-    private static bool FormattingEnded(FormattingSession session) =>
+    internal static bool FormattingEnded(FormattingSession session) =>
         session.IsComplete || session.StopReason is not null || session.Completion.IsCompleted;
 
     /// <summary>Shows the line <paramref name="resolve"/> gives at the top, as soon as it gives one and the copy document
@@ -201,10 +202,16 @@ public partial class DocumentViewModel
     /// (or ended). Exact: through the copy's offsets file.</summary>
     internal Func<long?> LineAtSourceOffset(long sourceOffset)
     {
-        var session = Session!;
-        var positions = CopyPositions!;
         _pendingSourceOffset = sourceOffset;
         _pendingSourceLine = null;
+        return MapSourceOffset(sourceOffset);
+    }
+
+    /// <summary><see cref="LineAtSourceOffset"/> without awaiting it for the top line.</summary>
+    private Func<long?> MapSourceOffset(long sourceOffset)
+    {
+        var session = Session!;
+        var positions = CopyPositions!;
         return () =>
         {
             if (sourceOffset <= 0) return 0;
@@ -219,10 +226,16 @@ public partial class DocumentViewModel
     /// pass ended without it).</summary>
     internal Func<long?> RecordOfSourceLine(long sourceLine)
     {
-        var session = Session!;
-        var records = CopyRecords;
         _pendingSourceLine = sourceLine;
         _pendingSourceOffset = null;
+        return MapRecordOfSourceLine(sourceLine);
+    }
+
+    /// <summary><see cref="RecordOfSourceLine"/> without awaiting it for the top line.</summary>
+    private Func<long?> MapRecordOfSourceLine(long sourceLine)
+    {
+        var session = Session!;
+        var records = CopyRecords;
         return () =>
         {
             if (sourceLine < 0 || records is null) return 0;
@@ -276,10 +289,16 @@ public partial class DocumentViewModel
         if (_pendingTop is not null && _pendingSourceLine is { } pendingLine) return Math.Max(0, pendingLine);
         if (_pendingTop is not null && _pendingSourceOffset is { } pendingOffset)
             return Math.Max(0, FormattedFrom!.Document.LineAtOffset(pendingOffset));
-        long top = TopLine;
-        if (CopyRecords?.SourceLineOf(top) is >= 0 and var record) return record;
-        long line = FormattedFrom!.Document.LineAtOffset(TopSourceOffset());
-        return line < 0 ? 0 : line;
+        return SourceLineOf(TopLine);
+    }
+
+    /// <summary>Formatted tab: the source line of formatted <paramref name="line"/> (JSON Lines through the records,
+    /// exact; else through the offsets file).</summary>
+    internal long SourceLineOf(long line)
+    {
+        if (CopyRecords?.SourceLineOf(line) is >= 0 and var record) return record;
+        long sourceLine = FormattedFrom!.Document.LineAtOffset(CopyPositions?.ExactSourceOffsetOf(line) ?? 0);
+        return sourceLine < 0 ? 0 : sourceLine;
     }
 
     /// <summary>Go › Next Format Error (F8): the next line starting with "⚠ " after the caret's line, wrapping around;

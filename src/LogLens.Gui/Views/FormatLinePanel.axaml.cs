@@ -11,7 +11,7 @@ namespace LogLens.Gui.Views;
 
 /// <summary>Format Line panel of a tab (bound to its <see cref="DocumentViewModel"/>): the payload of the current line,
 /// one virtualized row per formatted line, coloured with the theme's syntax brushes; Copy puts all the lines on the
-/// clipboard.</summary>
+/// clipboard, up to the app's clipboard limit (over it, the tab shows the copy-too-large notice).</summary>
 public partial class FormatLinePanel : UserControl
 {
     public FormatLinePanel()
@@ -54,8 +54,13 @@ public partial class FormatLinePanel : UserControl
 
     private async void OnCopyClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not DocumentViewModel vm || !vm.FormatLine.CanCopy
-            || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        if (DataContext is not DocumentViewModel vm || !vm.FormatLine.CanCopy) return;
+        if (!vm.FormatLine.FitsClipboard)
+        {
+            vm.OnCopyTooLarge();   // the clipboard limit of the text view's copy
+            return;
+        }
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
         try
         {
             await clipboard.SetTextAsync(vm.FormatLine.CopyText);
