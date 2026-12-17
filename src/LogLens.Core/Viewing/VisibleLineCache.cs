@@ -19,7 +19,8 @@ namespace LogLens.Core.Viewing;
 /// <para>With a <see cref="Colorizer"/>, each batch also colours its lines on the pool (<see cref="DisplayLine.Colors"/>),
 /// one <see cref="ISyntaxColorizer.ColorizeRange(ITextDocument, long, IReadOnlyList{string}, IReadOnlyList{bool}, SyntaxState?)"/>
 /// call per run of consecutive document lines; a run that follows a stored line of the previous document line starts
-/// from that line's end state, with no look-back. Changing the colorizer invalidates the cache.</para>
+/// from that line's end state, with no look-back (not when that line was still growing). A colorizer that throws leaves
+/// the lines uncoloured. Changing the colorizer invalidates the cache.</para>
 /// </summary>
 public sealed class VisibleLineCache : IDisposable
 {
@@ -301,9 +302,10 @@ public sealed class VisibleLineCache : IDisposable
         SyntaxState? startState = null;
         lock (_gate)
         {
-            // The stored row before the run shows the previous document line: carry its end state.
+            // The stored row before the run shows the previous document line, complete: carry its end state (a line
+            // read while it was still growing may have grown since).
             if (_map.TryGetValue(first.Key with { Row = first.Key.Row - 1 }, out var before)
-                && before.Value.Line.DocumentLine == first.Line.DocumentLine - 1)
+                && before.Value.Line.DocumentLine == first.Line.DocumentLine - 1 && !before.Value.Open)
                 startState = before.Value.EndState;
         }
         int count = end - start;
@@ -322,6 +324,12 @@ public sealed class VisibleLineCache : IDisposable
         catch (Exception e) when (e is IOException or ObjectDisposedException or UnauthorizedAccessException)
         {
             range = null;   // the look-back could not read the document: shown uncoloured
+        }
+        catch (Exception e)
+        {
+            // A colorizer bug: the lines are still stored, uncoloured, rather than dropped and fetched again forever.
+            Trace.WriteLine($"VisibleLineCache: colouring failed: {e}");
+            range = null;
         }
         for (int k = 0; k < count; k++)
         {

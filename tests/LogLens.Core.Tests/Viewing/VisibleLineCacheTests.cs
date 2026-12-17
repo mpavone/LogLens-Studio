@@ -438,4 +438,95 @@ public sealed class VisibleLineCacheTests
         Assert.True(cache.TryGet(2, out var after));
         Assert.DoesNotContain(after.Colors!, s => s.Class == TokenClass.Comment);
     }
+    /// <summary>Delegates to a <see cref="LogDocument"/>, showing only its first <see cref="VisibleLines"/> lines (a
+    /// document still growing, without a change event yet).</summary>
+    private sealed class GrowingDocument(LogDocument inner) : ITextDocument
+    {
+        public long VisibleLines { get; set; } = inner.LineCount;
+        public DetectedEncoding Encoding => inner.Encoding;
+        public long ByteLength => inner.ByteLength;
+        public long LineCount => VisibleLines;
+        public long IndexedBytes => inner.IndexedBytes;
+        public bool IsIndexComplete => inner.IsIndexComplete;
+        public LineEnding DominantLineEnding => inner.DominantLineEnding;
+        public long LfCount => inner.LfCount;
+        public long CrLfCount => inner.CrLfCount;
+        public (long Line, long Bytes) LongestLine => inner.LongestLine;
+        public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes) => inner.GetLine(line, maxBytes);
+        public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes) =>
+            inner.TryGetLine(line, out text, maxBytes);
+        public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes) => inner.ReadLineAt(startOffset, maxBytes);
+        public long FindNextLineStart(long byteOffset) => inner.FindNextLineStart(byteOffset);
+        public long LineAtOffset(long byteOffset) => inner.LineAtOffset(byteOffset);
+        public int ReadBytes(long offset, Span<byte> destination) => inner.ReadBytes(offset, destination);
+        public Task WaitForIndexAsync(CancellationToken ct = default) => inner.WaitForIndexAsync(ct);
+        public event EventHandler<DocumentChangedEventArgs>? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+    }
+
+    /// <summary>Records the start state of every range call; throws <see cref="Failure"/> when set.</summary>
+    private sealed class ProbeColorizer(ISyntaxColorizer inner) : ISyntaxColorizer
+    {
+        public List<(long FirstLine, SyntaxState? Start)> Calls { get; } = [];
+        public Exception? Failure { get; set; }
+        public IReadOnlyList<ColorSpan> Colorize(ITextDocument doc, long line, string text) => inner.Colorize(doc, line, text);
+        public IReadOnlyList<ColorSpan> Colorize(IReadOnlyList<string> lines, int index) => inner.Colorize(lines, index);
+        public IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts) =>
+            inner.ColorizeRange(doc, firstLine, texts);
+        public IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(IReadOnlyList<string> lines, int first, int count) =>
+            inner.ColorizeRange(lines, first, count);
+
+        public SyntaxRange ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts,
+            IReadOnlyList<bool>? truncated, SyntaxState? startState)
+        {
+            lock (Calls) Calls.Add((firstLine, startState));
+            if (Failure is { } failure) throw failure;
+            return inner.ColorizeRange(doc, firstLine, texts, truncated, startState);
+        }
+    }
+
+    [Fact]
+    public async Task Colorizer_PreviousRowStillGrowing_ItsEndStateIsNotCarried()
+    {
+        using var f = new TempLog("{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n");
+        using var inner = LogDocument.Open(f.Path, Manual);
+        await inner.WaitForIndexAsync(Ct);
+        var doc = new GrowingDocument(inner) { VisibleLines = 2 };   // line 1 is the last one: still growing
+        var colorizer = new ProbeColorizer(new JsonColorizer());
+        using var cache = new VisibleLineCache(doc, new FakeRowSource(5)) { Colorizer = colorizer };
+        cache.Prefetch(0, 2);
+        await Poll.UntilAsync(() => cache.TryGet(1, out _), "rows 0-1");
+
+        doc.VisibleLines = 5;   // grown; the stored row 1 was read while it was open
+        cache.Prefetch(2, 3);
+        await Poll.UntilAsync(() => cache.TryGet(4, out _), "rows 2-4");
+
+        var (firstLine, start) = Assert.Single(colorizer.Calls, c => c.FirstLine == 2);
+        Assert.Null(start);   // looked back instead
+        Assert.True(cache.TryGet(2, out var row2));
+        Assert.Equal(TokenClass.Key, row2.Colors![0].Class);
+    }
+
+    [Fact]
+    public async Task Colorizer_Throwing_RowsShowUncolouredText()
+    {
+        using var f = new TempLog("{\n  \"a\": 1\n}\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        var colorizer = new ProbeColorizer(new JsonColorizer()) { Failure = new InvalidOperationException("colorizer bug") };
+        using var cache = new VisibleLineCache(doc, new DocumentRowSource(doc)) { Colorizer = colorizer };
+
+        cache.Prefetch(0, 3);
+        await Poll.UntilAsync(() => cache.TryGet(2, out _), "rows 0-2");
+        Assert.True(cache.TryGet(1, out var row1));
+        Assert.Equal("  \"a\": 1", row1.Text);
+        Assert.Empty(row1.Colors!);
+        int batches = cache.BatchesFetched;
+        await Task.Delay(100, Ct);
+        Assert.True(cache.TryGet(1, out _));
+        Assert.Equal(batches, cache.BatchesFetched);   // stored: not fetched again
+    }
 }
