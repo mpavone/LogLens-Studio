@@ -61,6 +61,26 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         }
     }
 
+    public void WriteLinePart(ReadOnlySpan<byte> utf8)
+    {
+        lock (_gate)
+        {
+            ThrowIfUnusable();
+            _textBuffer.Write(utf8);
+            FlushIfNeeded();
+        }
+    }
+
+    public void EndLine(int depth, long sourceOffset)
+    {
+        lock (_gate)
+        {
+            ThrowIfUnusable();
+            AppendLine([], depth, sourceOffset);
+            FlushIfNeeded();
+        }
+    }
+
     public void BeginRecord(long sourceLine)
     {
         lock (_gate) Records?.Add(sourceLine, _linesWritten);

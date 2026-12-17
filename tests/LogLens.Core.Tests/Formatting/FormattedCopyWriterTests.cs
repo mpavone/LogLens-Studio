@@ -109,6 +109,56 @@ public class FormattedCopyWriterTests
         Assert.Equal("x\ny\n\nz\n", File.ReadAllText(path));
     }
 
+    [Fact]
+    public void LineParts_FormOneLine_WithDepthAndCheckpoint()
+    {
+        using var dir = new TempFolder();
+        string path = Path.Combine(dir.Path, "c.txt");
+        using (var w = new FormattedCopyWriter(path, trackRecords: false))
+        {
+            w.WriteLinePart(B("  \"s\": \"ab"));
+            w.WriteLinePart(B("cd\""));
+            w.EndLine(1, 42);
+            w.WriteLine(B("}"), 0, 50);
+            w.Complete();
+            Assert.Equal(2, w.LinesWritten);
+            Assert.Equal(42, w.Positions.SourceOffsetOf(0));
+        }
+        Assert.Equal("  \"s\": \"abcd\"\n}\n", File.ReadAllText(path));
+        Assert.Equal(new byte[] { 1, 0 }, File.ReadAllBytes(path + ".depth"));
+    }
+
+    [Fact]
+    public void LineParts_LargerThanFlushSize_AreWrittenOut_BeforeTheLineEnds()
+    {
+        using var dir = new TempFolder();
+        string path = Path.Combine(dir.Path, "c.txt");
+        using var w = new FormattedCopyWriter(path, trackRecords: false);
+        var part = new byte[100_000];
+        Array.Fill(part, (byte)'x');
+        w.WriteLinePart(part);
+        Assert.True(new FileInfo(path).Length >= part.Length);   // flushed without waiting for EndLine
+        Assert.Equal(0, w.LinesWritten);
+        w.EndLine(0, 0);
+        w.Complete();
+        Assert.Equal(1, w.LinesWritten);
+        Assert.Equal(part.Length + 1, new FileInfo(path).Length);
+    }
+
+    [Fact]
+    public void EndLine_WithoutParts_WritesAnEmptyLine()
+    {
+        using var dir = new TempFolder();
+        string path = Path.Combine(dir.Path, "c.txt");
+        using (var w = new FormattedCopyWriter(path, trackRecords: false))
+        {
+            w.EndLine(2, 0);
+            w.Complete();
+        }
+        Assert.Equal("\n", File.ReadAllText(path));
+        Assert.Equal(new byte[] { 2 }, File.ReadAllBytes(path + ".depth"));
+    }
+
     private sealed class FailingStream : MemoryStream
     {
         public override void Write(byte[] buffer, int offset, int count) => throw new IOException("disk full");

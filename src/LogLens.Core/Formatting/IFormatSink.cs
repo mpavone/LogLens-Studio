@@ -9,6 +9,13 @@ public interface IFormatSink
     /// <summary>Appends one line (UTF-8, without the line terminator) at the given nesting depth.</summary>
     void WriteLine(ReadOnlySpan<byte> utf8, int depth, long sourceOffset);
 
+    /// <summary>Appends a piece of a line too long to hold whole (UTF-8, no line terminator); the line ends with
+    /// <see cref="EndLine"/>. No other write may come between the pieces and <see cref="EndLine"/>.</summary>
+    void WriteLinePart(ReadOnlySpan<byte> utf8);
+
+    /// <summary>Ends the line built from <see cref="WriteLinePart"/> pieces (an empty line when there were none).</summary>
+    void EndLine(int depth, long sourceOffset);
+
     /// <summary>Marks the next written line as the first line of the record starting at the 0-based source line.</summary>
     void BeginRecord(long sourceLine);
 
