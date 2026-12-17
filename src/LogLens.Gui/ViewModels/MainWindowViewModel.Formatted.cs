@@ -9,8 +9,8 @@ namespace LogLens.Gui.ViewModels;
 /// tab takes the source tab's place in <see cref="Tabs"/>; the source tab stays alive meanwhile (follow, search and
 /// bookmarks go on) and comes back on the way out. Both ways keep the top line through the copy's exact position
 /// map; when the formatter has not reached the line yet, the formatted view scrolls there as soon as the copy has it.
-/// Switching off keeps a complete copy for reuse; closing the tab, a restart of the formatting and the app's shutdown
-/// delete it.
+/// Switching off keeps a complete copy for reuse within the open tab; closing the tab, switching the feature off, a
+/// restart of the formatting and the app's shutdown delete it.
 /// </summary>
 public partial class MainWindowViewModel
 {
@@ -116,7 +116,8 @@ public partial class MainWindowViewModel
         if (session && formatted.Session is { } s) await s.DisposeAsync(keepForReuse);
     }
 
-    /// <summary>Disposes a closed tab: a formatted tab with its session (the copy is deleted) and its source tab.</summary>
+    /// <summary>Disposes a closed tab: a formatted tab with its session (the copy is deleted) and its source tab. A copy
+    /// kept for reuse of the tab's file is deleted too (reuse is for switching within an open tab).</summary>
     private async Task DisposeTabAsync(DocumentViewModel tab)
     {
         if (tab.FormattedFrom is { } source)
@@ -125,6 +126,7 @@ public partial class MainWindowViewModel
             await source.DisposeAsync();
         }
         else await tab.DisposeAsync();
+        FormattingSession.DiscardKeptCopy(tab.Path);
     }
 
     /// <summary>App shutdown: every formatted tab shows its source again, its formatting stops and its copy is deleted

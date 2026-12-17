@@ -462,6 +462,51 @@ public sealed class FormattingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task DiscardKeptCopy_DeletesTheSourcesCopyOnly()
+    {
+        string a = _sources.Write("a.json", "[1]");
+        string b = _sources.Write("b.json", "[2]");
+        using var sourceA = LogDocument.Open(a, Monitored);
+        using var sourceB = LogDocument.Open(b, Monitored);
+        var first = Start(sourceA, Json);
+        var second = Start(sourceB, Json);
+        await Task.WhenAll(first.Completion, second.Completion);
+        string copyA = first.Copy.Path, copyB = second.Copy.Path;
+        await first.DisposeAsync(keepForReuse: true);
+        await second.DisposeAsync(keepForReuse: true);
+
+        FormattingSession.DiscardKeptCopy(a);
+        Assert.False(File.Exists(copyA));
+        Assert.False(File.Exists(copyA + ".depth"));
+        Assert.False(File.Exists(copyA + ".offsets"));
+        Assert.True(File.Exists(copyB));
+
+        await using var again = Start(sourceA, Json);   // formats again
+        await again.Completion;
+        Assert.NotEqual(copyA, again.Copy.Path);
+    }
+
+    [Fact]
+    public async Task DiscardKeptCopies_DeletesEveryKeptCopy()
+    {
+        string a = _sources.Write("a.json", "[1]");
+        string b = _sources.Write("b.json", "[2]");
+        using var sourceA = LogDocument.Open(a, Monitored);
+        using var sourceB = LogDocument.Open(b, Monitored);
+        var first = Start(sourceA, Json);
+        var second = Start(sourceB, Json);
+        await Task.WhenAll(first.Completion, second.Completion);
+        string copyA = first.Copy.Path, copyB = second.Copy.Path;
+        await first.DisposeAsync(keepForReuse: true);
+        await second.DisposeAsync(keepForReuse: true);
+
+        FormattingSession.DiscardKeptCopies();
+        Assert.Empty(CacheFiles());
+        Assert.False(File.Exists(copyA));
+        Assert.False(File.Exists(copyB));
+    }
+
+    [Fact]
     public async Task Reuse_OtherIndent_Reformats()
     {
         string path = _sources.Write("a.json", "{\"a\":1}");

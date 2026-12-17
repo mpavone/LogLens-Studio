@@ -298,8 +298,8 @@ copies the formatted payload (not over 64 MB); ✕ closes the panel. A line with
 - The formatted text is written to a **temporary copy** in the cache directory: `%LOCALAPPDATA%\LogLens\formatted`
   on Windows, `$XDG_CACHE_HOME/loglens/formatted` (or `~/.cache/loglens/formatted`) on Linux,
   `~/Library/Caches/LogLens/formatted` on macOS. The copy and its two small side files (`.depth`, `.offsets`) are
-  deleted when you switch back to the source, close the tab or exit; copies of a crashed session are removed at
-  the next start, after 24 hours.
+  deleted when the tab closes, the feature is switched off or the app exits; copies of a crashed session are
+  removed at the next start, after 24 hours.
 - **Space check.** The copy is estimated at 3 times the size of the source. LogLens Studio refuses to format when
   the free space minus that estimate would be under 1 GiB, or when the estimate is over `formattedView.maxTempGiB`
   (0, the default, means no limit besides the free space), and tells you the numbers. If the disk fills while
@@ -307,7 +307,8 @@ copies the formatted payload (not over 64 MB); ✕ closes the panel. A line with
 - **Staleness.** A JSON or XML file is formatted once. If it changes afterwards, the status bar says
   *"Source changed — reformat (F5)"*; **View › Reformat** (F5) formats it again. JSON Lines follows the file and is
   never stale.
-- A finished copy of an unchanged JSON or XML file is reused when you switch the formatted view off and on again.
+- A finished copy of an unchanged JSON or XML file is kept only while you toggle within the open tab: switching
+  the formatted view off and on again reuses it instead of formatting again.
 - Format Line reads at most 16 Mi characters of a line.
 
 ## Settings

@@ -24,11 +24,14 @@ public partial class MainWindowViewModel
                 tab.FormatLine.CloseCommand.Execute(null);
                 tab.FormattedFrom?.FormatLine.CloseCommand.Execute(null);
             }
-        // Switched off: every formatted tab shows its source again (the copies are disposed after).
-        List<Task> switching = enabled ? [] : Tabs.Where(t => t.FormattedFrom is not null).ToList().Select(t => SwitchToSourceAsync(t)).ToList();
+        // Switched off: every formatted tab shows its source again; its copy and every kept one are deleted.
+        List<Task> switching = enabled
+            ? []
+            : Tabs.Where(t => t.FormattedFrom is not null).ToList().Select(t => SwitchToSourceAsync(t, keepForReuse: false)).ToList();
         foreach (var tab in Tabs) ConfigureFormat(tab);
         NotifyFormatCommands();
         await Task.WhenAll(switching);
+        if (!enabled) FormattingSession.DiscardKeptCopies();
     }
 
     /// <summary>Starts (or, when the feature is off, clears) the format detection of <paramref name="tab"/>.</summary>

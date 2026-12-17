@@ -34,8 +34,9 @@ internal sealed record CachedCopy(CopyKey Key, string CopyPath, PositionMap Posi
 
 /// <summary>
 /// Finished JSON and XML copies kept after their formatted view closed, so that switching it on again reuses them.
-/// At most one copy per source path (the latest); process-wide and thread-safe. Every kept file is deleted when the
-/// process exits.
+/// At most one copy per source path (the latest); process-wide and thread-safe. A kept copy is deleted when its tab
+/// closes, when the feature is switched off (<see cref="FormattingSession.DiscardKeptCopy"/>,
+/// <see cref="FormattingSession.DiscardKeptCopies"/>) and when the process exits.
 /// </summary>
 internal static class FormattedCopyCache
 {
@@ -70,7 +71,18 @@ internal static class FormattedCopyCache
         return null;
     }
 
-    /// <summary>Forgets every kept copy and deletes its files (process exit; tests).</summary>
+    /// <summary>Forgets the copy kept for <paramref name="sourcePath"/> (a full path) and deletes its files.</summary>
+    public static void Remove(string sourcePath)
+    {
+        CachedCopy? copy;
+        lock (Gate)
+        {
+            if (!Copies.Remove(sourcePath, out copy)) return;
+        }
+        DeleteFiles(copy.CopyPath);
+    }
+
+    /// <summary>Forgets every kept copy and deletes its files (feature off, process exit; tests).</summary>
     internal static void Clear()
     {
         CachedCopy[] all;

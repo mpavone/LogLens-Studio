@@ -26,7 +26,9 @@ namespace LogLens.Core.Formatting;
 /// <see cref="Completion"/>.</para>
 /// <para><b>Reuse.</b> A JSON or XML session that completed and whose source did not change can be kept with
 /// <see cref="DisposeAsync(bool)"/>; <see cref="Start"/> on the same source file (same length and modification time,
-/// format and indent) then returns a complete session over the kept copy without formatting again.</para>
+/// format and indent) then returns a complete session over the kept copy without formatting again. A kept copy lives
+/// until <see cref="DiscardKeptCopy"/> or <see cref="DiscardKeptCopies"/> (its tab closed, the feature switched
+/// off), a newer copy of the same source, or the process exit.</para>
 /// </remarks>
 public sealed class FormattingSession : IAsyncDisposable
 {
@@ -208,6 +210,16 @@ public sealed class FormattingSession : IAsyncDisposable
         CheckSpace(Math.Max(source.ByteLength, key.Length), limits, freeSpace);
         return new FormattingSession(source, format.Format, options, key, createWriter, createFormatter, cached: null);
     }
+
+    /// <summary>Deletes the copy kept for reuse of <paramref name="sourcePath"/>, if any (its tab closed).</summary>
+    public static void DiscardKeptCopy(string sourcePath)
+    {
+        ArgumentNullException.ThrowIfNull(sourcePath);
+        FormattedCopyCache.Remove(Path.GetFullPath(sourcePath));
+    }
+
+    /// <summary>Deletes every copy kept for reuse (the feature was switched off).</summary>
+    public static void DiscardKeptCopies() => FormattedCopyCache.Clear();
 
     /// <summary>Deletes copies older than 24 h left behind by a crash.</summary>
     public static void RemoveStaleCopies() => CacheDirectory.RemoveStale(TimeSpan.FromHours(24));

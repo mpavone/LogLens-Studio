@@ -210,6 +210,43 @@ public sealed class FormattedViewToggleTests : IDisposable
     });
 
     [Fact]
+    public void CloseTab_AfterToggleOff_DeletesTheKeptCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, source) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        string copy = formatted.Session!.Copy.Path;
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.True(File.Exists(copy));   // kept while the tab is open
+
+        await main.CloseTabCommand.ExecuteAsync(source);
+        Assert.Empty(main.Tabs);
+        AssertDeleted(copy);
+    });
+
+    [Fact]
+    public void FeatureTurnedOff_DeletesTheCopies() => HeadlessApp.RunAsync(async () =>
+    {
+        string other = NewFile("y.json", "[1]\n");
+        var (main, _) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));
+        var formatted = await ToggleOnAsync(main);   // shown when the feature goes off
+        await WaitForCopyAsync(formatted);
+        string shown = formatted.Session!.Copy.Path;
+        var second = await main.OpenFileAsync(other, ct: Ct);
+        await second!.FormatReady;
+        var kept = await ToggleOnAsync(main);   // toggled off before: kept
+        await WaitForCopyAsync(kept);
+        string keptCopy = kept.Session!.Copy.Path;
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.True(File.Exists(keptCopy));
+
+        await main.ToggleFormattedViewEnabledCommand.ExecuteAsync(null);
+        AssertDeleted(shown);
+        AssertDeleted(keptCopy);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void CloseTab_DeletesCopy() => HeadlessApp.RunAsync(async () =>
     {
         var (main, source) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));
