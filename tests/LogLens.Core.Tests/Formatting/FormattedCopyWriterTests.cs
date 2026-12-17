@@ -49,6 +49,7 @@ public class FormattedCopyWriterTests
             Assert.Single(w.Errors);
         }
         Assert.Equal("⚠ JSON error at line 1, byte 5,321,004: unexpected '}'\n", File.ReadAllText(path));
+        Assert.Equal(new byte[] { 0 }, File.ReadAllBytes(path + ".depth"));
     }
 
     [Fact]
@@ -92,5 +93,49 @@ public class FormattedCopyWriterTests
         w.CopyRaw(B(raw.ToString()), 5000);
         Assert.Equal(1100, w.LinesWritten);
         Assert.Equal(expected, w.Positions.SourceOffsetOf(1024));
+    }
+
+    [Fact]
+    public void CopyRaw_StripsCarriageReturnBeforeLf()
+    {
+        using var dir = new TempFolder();
+        string path = Path.Combine(dir.Path, "c.txt");
+        using (var w = new FormattedCopyWriter(path, trackRecords: false))
+        {
+            w.CopyRaw(B("x\r\ny\r\n\r\nz"), 0);
+            w.Complete();
+            Assert.Equal(4, w.LinesWritten);
+        }
+        Assert.Equal("x\ny\n\nz\n", File.ReadAllText(path));
+    }
+
+    private sealed class FailingStream : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException("disk full");
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("disk full");
+    }
+
+    [Fact]
+    public void TimerFlushFailure_IsLatched_AndRethrownToTheFormatterThread()
+    {
+        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), trackRecords: false);
+        try
+        {
+            w.WriteLine(B("x"), 0, 0);
+            Thread.Sleep(300);   // the timer flushes (and fails) without crashing the process
+            var ex = Assert.Throws<IOException>(() => w.WriteLine(B("y"), 0, 1));
+            Assert.Equal("disk full", ex.Message);
+            Assert.Throws<IOException>(() => w.Complete());
+        }
+        finally { w.Dispose(); }   // must not throw
+    }
+
+    [Fact]
+    public void Dispose_DoesNotThrow_AfterFailureOnCompletePath()
+    {
+        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), trackRecords: false);
+        w.WriteLine(B("x"), 0, 0);
+        Assert.Throws<IOException>(() => w.Complete());
+        w.Dispose();
     }
 }

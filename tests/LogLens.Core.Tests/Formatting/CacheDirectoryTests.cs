@@ -23,6 +23,7 @@ public class CacheDirectoryTests
 
             Assert.Equal(2, CacheDirectory.RemoveStale(TimeSpan.FromDays(1)));
             Assert.False(File.Exists(old));
+            Assert.False(File.Exists(old + ".depth"));
             Assert.True(File.Exists(fresh));
         }
         finally { Environment.SetEnvironmentVariable(CacheDirectory.EnvironmentVariable, previous); }

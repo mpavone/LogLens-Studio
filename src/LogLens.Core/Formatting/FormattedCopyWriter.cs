@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace LogLens.Core.Formatting;
@@ -12,8 +13,8 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     private const int FlushMilliseconds = 50;
 
     private readonly object _gate = new();
-    private readonly FileStream _text;
-    private readonly FileStream _depths;
+    private readonly Stream _text;
+    private readonly Stream _depths;
     private readonly MemoryStream _textBuffer = new();
     private readonly MemoryStream _depthBuffer = new();
     private readonly List<FormatError> _errors = [];
@@ -21,11 +22,21 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     private long _linesWritten;
     private long _lastFlushTicks = Environment.TickCount64;
     private bool _disposed;
+    private Exception? _failure;   // first I/O failure; once set nothing more is written
 
     public FormattedCopyWriter(string copyPath, bool trackRecords)
+        : this(
+            () => new FileStream(copyPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            () => new FileStream(copyPath + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            trackRecords)
     {
-        _text = new FileStream(copyPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-        _depths = new FileStream(copyPath + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+    }
+
+    internal FormattedCopyWriter(Func<Stream> openText, Func<Stream> openDepths, bool trackRecords)
+    {
+        _text = openText();
+        try { _depths = openDepths(); }
+        catch { _text.Dispose(); throw; }
         Records = trackRecords ? new RecordMap() : null;
         _timer = new Timer(_ => FlushIfDue(), null, FlushMilliseconds, FlushMilliseconds);
     }
@@ -44,7 +55,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     {
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable();
             AppendLine(utf8, depth, sourceOffset);
             FlushIfNeeded();
         }
@@ -60,7 +71,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(error.ToLineText(formatName));
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable();
             _errors.Add(error);
             AppendLine(bytes, 0, error.SourceOffset);
             FlushIfNeeded();
@@ -71,12 +82,13 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     {
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable();
             long position = sourceOffset;
             while (!utf8.IsEmpty)
             {
                 int lf = utf8.IndexOf((byte)'\n');
                 ReadOnlySpan<byte> line = lf < 0 ? utf8 : utf8[..lf];
+                if (lf >= 0 && !line.IsEmpty && line[^1] == (byte)'\r') line = line[..^1];
                 AppendLine(line, 0, position);
                 int consumed = lf < 0 ? utf8.Length : lf + 1;
                 position += consumed;
@@ -91,6 +103,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             if (!_disposed) Flush();
+            ThrowIfFailed();
         }
     }
 
@@ -100,13 +113,10 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            try { Flush(); }
-            finally
-            {
-                _disposed = true;
-                _text.Dispose();
-                _depths.Dispose();
-            }
+            _disposed = true;
+            Flush();
+            try { _text.Dispose(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { _depths.Dispose(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -133,16 +143,41 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         }
     }
 
+    private void ThrowIfUnusable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfFailed();
+    }
+
+    private void ThrowIfFailed()
+    {
+        if (_failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>Writes the buffers out. An I/O failure is latched (rethrown by the next write or Complete) and the
+    /// buffers are dropped, so no buffer is ever written twice and the .depth file stays in step.</summary>
     private void Flush()
     {
         _lastFlushTicks = Environment.TickCount64;
         if (_textBuffer.Length == 0) return;
-        _depthBuffer.Position = 0;
-        _depths.Write(_depthBuffer.GetBuffer(), 0, (int)_depthBuffer.Length);
-        _depths.Flush();
-        _text.Write(_textBuffer.GetBuffer(), 0, (int)_textBuffer.Length);
-        _text.Flush();
-        _textBuffer.SetLength(0);
-        _depthBuffer.SetLength(0);
+        try
+        {
+            if (_failure is null)
+            {
+                _depths.Write(_depthBuffer.GetBuffer(), 0, (int)_depthBuffer.Length);
+                _depths.Flush();
+                _text.Write(_textBuffer.GetBuffer(), 0, (int)_textBuffer.Length);
+                _text.Flush();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _failure = ex;
+        }
+        finally
+        {
+            _textBuffer.SetLength(0);
+            _depthBuffer.SetLength(0);
+        }
     }
 }
