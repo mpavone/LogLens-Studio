@@ -270,8 +270,8 @@ again in every tab that was formatted. The choice is saved in the settings.
 In a JSON Lines file a record is one source line, which is several lines once formatted, separated by a blank
 line. In the formatted view everything that numbers or selects lines works on whole records:
 
-- The gutter shows the **source line number** on the first line of each record; its other lines show a marker
-  instead of a number. The status bar shows **"record N / M"** (N is the source line).
+- The gutter shows the **source line number** on the first line of each record; its other lines have no number
+  (the gutter is blank there). The status bar shows **"record N / M"** (N is the source line).
 - **Go to Line** (Ctrl+G) takes a source line number and shows that record.
 - **Find All** lists one entry per matching record and counts **"N matching lines in M records"**. In the filtered
   view every kept record is shown complete.
@@ -297,7 +297,8 @@ copies the formatted payload (not over 64 MB); ✕ closes the panel. A line with
 
 - The formatted text is written to a **temporary copy** in the cache directory: `%LOCALAPPDATA%\LogLens\formatted`
   on Windows, `$XDG_CACHE_HOME/loglens/formatted` (or `~/.cache/loglens/formatted`) on Linux,
-  `~/Library/Caches/LogLens/formatted` on macOS. The copy and its two small side files (`.depth`, `.offsets`) are
+  `~/Library/Caches/LogLens/formatted` on macOS. The environment variable `LOGLENS_CACHE_DIR` replaces it: its
+  value is the folder of the copies itself (no `formatted` subfolder is added). The copy and its two small side files (`.depth`, `.offsets`) are
   deleted when the tab closes, the feature is switched off or the app exits; copies of a crashed session are
   removed at the next start, after 24 hours.
 - **Space check.** The copy is estimated at 3 times the size of the source. LogLens Studio refuses to format when
@@ -346,6 +347,7 @@ left in place.
 | `formattedView.enabled` | The [formatted view](#formatted-view) is available | `true` | `true`, `false` |
 | `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
 | `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
+| `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
 The file is written by LogLens Studio when you change the font or open a file (recent files). A missing file
