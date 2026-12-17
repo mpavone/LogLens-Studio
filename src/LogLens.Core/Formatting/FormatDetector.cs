@@ -118,117 +118,26 @@ public static class FormatDetector
         return lines;
     }
 
-    // ---- XML (minimal well-formedness scan; Task 5 may switch to the tokenizer) ----
+    // ---- XML ----
 
+    /// <summary>Well-formed as far as the sample goes (unclosed elements are fine; markup cut off by the end of the
+    /// sample only when the sample is truncated), checked by the formatter's own tokenizer: no DTD processing, no entity
+    /// lookup.</summary>
     private static bool IsXml(string text, bool truncated)
     {
-        // text starts with '<'
-        if (text.Length < 2) return truncated;
-        if (!(text.StartsWith("<?xml", StringComparison.Ordinal) || IsNameStart(text[1])
-              || text.StartsWith("<!", StringComparison.Ordinal))) return false;
-
-        var stack = new Stack<string>();
-        bool rootDone = false;
-        int i = 0, n = text.Length;
-        while (i < n)
-        {
-            if (text[i] != '<')
-            {
-                int next = text.IndexOf('<', i);
-                if (next < 0) next = n;
-                if (stack.Count == 0 && !string.IsNullOrWhiteSpace(text.AsSpan(i, next - i).ToString())) return false;
-                i = next;
-                continue;
-            }
-
-            if (Skip(text, ref i, "<!--", "-->", truncated, out bool? r1)) { if (r1 is false) return false; if (r1 is true) return true; continue; }
-            if (stack.Count > 0 && Skip(text, ref i, "<![CDATA[", "]]>", truncated, out bool? r2)) { if (r2 is false) return false; if (r2 is true) return true; continue; }
-            if (Skip(text, ref i, "<?", "?>", truncated, out bool? r3)) { if (r3 is false) return false; if (r3 is true) return true; continue; }
-
-            if (string.CompareOrdinal(text, i, "<!", 0, 2) == 0)
-            {
-                int end = SkipDoctype(text, i);
-                if (end < 0) return truncated;
-                i = end;
-                continue;
-            }
-
-            if (i + 1 >= n) return truncated;
-
-            if (text[i + 1] == '/')
-            {
-                int gt = text.IndexOf('>', i);
-                if (gt < 0) return truncated;
-                string name = text.Substring(i + 2, gt - i - 2).Trim();
-                if (stack.Count == 0 || stack.Pop() != name) return false;
-                if (stack.Count == 0) rootDone = true;
-                i = gt + 1;
-                continue;
-            }
-
-            if (!IsNameStart(text[i + 1]) || rootDone) return false;
-            int j = i + 1;
-            while (j < n && IsNameChar(text[j])) j++;
-            string tag = text.Substring(i + 1, j - i - 1);
-            while (true)
-            {
-                while (j < n && char.IsWhiteSpace(text[j])) j++;
-                if (j >= n) return truncated;
-                if (text[j] == '>') { stack.Push(tag); j++; break; }
-                if (text[j] == '/')
-                {
-                    if (j + 1 >= n) return truncated;
-                    if (text[j + 1] != '>') return false;
-                    if (stack.Count == 0) rootDone = true;
-                    j += 2;
-                    break;
-                }
-                if (!IsNameStart(text[j])) return false;
-                while (j < n && IsNameChar(text[j])) j++;
-                while (j < n && char.IsWhiteSpace(text[j])) j++;
-                if (j >= n) return truncated;
-                if (text[j] != '=') return false;
-                j++;
-                while (j < n && char.IsWhiteSpace(text[j])) j++;
-                if (j >= n) return truncated;
-                if (text[j] is not ('"' or '\'')) return false;
-                int q = text.IndexOf(text[j], j + 1);
-                if (q < 0) return truncated;
-                j = q + 1;
-            }
-            i = j;
-        }
-        return true;
+        var tokenizer = new XmlTokenizer(IgnoreTokens.Instance);
+        if (!tokenizer.Feed(Encoding.UTF8.GetBytes(text), 0, exactOffsets: true)) return false;
+        return truncated || !tokenizer.InMarkup;
     }
 
-    /// <summary>When the text at <paramref name="i"/> starts with <paramref name="open"/>, moves past
-    /// <paramref name="close"/> and returns true; <paramref name="verdict"/> is then null (go on), or the
-    /// final answer when the construct is not closed within the sample.</summary>
-    private static bool Skip(string text, ref int i, string open, string close, bool truncated, out bool? verdict)
+    private sealed class IgnoreTokens : IXmlTokenHandler
     {
-        verdict = null;
-        if (string.CompareOrdinal(text, i, open, 0, open.Length) != 0) return false;
-        int end = text.IndexOf(close, i + open.Length, StringComparison.Ordinal);
-        if (end < 0) verdict = truncated;
-        else i = end + close.Length;
-        return true;
-    }
+        public static readonly IgnoreTokens Instance = new();
 
-    /// <summary>Index after the closing '&gt;' of a DOCTYPE/declaration (internal subset aware), or -1.</summary>
-    private static int SkipDoctype(string text, int i)
-    {
-        int depth = 0;
-        for (int k = i + 2; k < text.Length; k++)
+        public void Piece(in XmlPiece piece, ReadOnlySpan<byte> bytes)
         {
-            if (text[k] == '[') depth++;
-            else if (text[k] == ']') depth--;
-            else if (text[k] == '>' && depth <= 0) return k + 1;
         }
-        return -1;
     }
-
-    private static bool IsNameStart(char c) => char.IsLetter(c) || c is '_' or ':';
-    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or ':' or '-' or '.';
 
     // ---- YAML (structural heuristic; plain words are not YAML) ----
 

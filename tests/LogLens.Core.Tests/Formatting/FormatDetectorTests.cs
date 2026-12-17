@@ -43,6 +43,11 @@ public class FormatDetectorTests
     [InlineData("<a x=\"1\"><!-- c --><![CDATA[ < ]]><b/></a>\n", DocumentFormat.Xml)]
     [InlineData("<not xml", DocumentFormat.Text)]
     [InlineData("<a></b>", DocumentFormat.Text)]
+    [InlineData("<a></a> trailing text\n", DocumentFormat.Text)]
+    [InlineData("<134>Dec 17 12:00:00 host app: started\n", DocumentFormat.Text)]
+    [InlineData("<!DOCTYPE r [<!ENTITY x \"a]>b\">]>\n<r>&x;</r>", DocumentFormat.Xml)]
+    [InlineData("<?xml version=\"1.0\"?><a/>\n<?xml version=\"1.0\"?><b/>\n", DocumentFormat.Xml)]
+    [InlineData("<a x=1/>", DocumentFormat.Text)]
     public void Xml(string text, DocumentFormat expected) => Assert.Equal(expected, Detect(text).Format);
 
     [Fact]
