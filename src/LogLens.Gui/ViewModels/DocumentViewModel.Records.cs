@@ -76,10 +76,15 @@ public partial class DocumentViewModel
     }
 
     /// <summary>A go-to waiting for its record: true once the record's first line is known (the go-to goes on as one of
-    /// that line); a line known to make no record ends the go-to.</summary>
+    /// that line); a line known to make no record ends the go-to, and so does a tab without records (cancelled: it
+    /// cannot know the record's line).</summary>
     private bool ContinueRecordGoTo(PendingGoTo pending)
     {
-        if (CopyRecords is not { } records) return true;
+        if (CopyRecords is not { } records)
+        {
+            CancelGoToLine();
+            return false;
+        }
         long first = RecordFirstLine(records, pending.RecordSourceLine);
         if (first == NotFormattedYet) return false;
         if (first == NotARecord)

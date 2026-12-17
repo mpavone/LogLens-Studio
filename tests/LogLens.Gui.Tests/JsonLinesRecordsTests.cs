@@ -156,54 +156,6 @@ public sealed class JsonLinesRecordsTests : IDisposable
     });
 
     [Fact]
-    public void GoToLine_WaitsForTheFormatter() => HeadlessApp.RunAsync(async () =>
-    {
-        const int Records = 1_000_000;
-        var main = new MainWindowViewModel { Settings = new() };
-        var tab = await main.OpenFileAsync(NewFile("big.jsonl",
-            string.Concat(Enumerable.Range(0, Records).Select(i => $"{{\"i\":{i}}}\n"))), ct: Ct);
-        await tab!.FormatReady;
-        await tab.Document.WaitForIndexAsync(Ct);
-        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
-        var formatted = main.SelectedTab!;
-        var records = formatted.Session!.Records!;
-        Assert.True(records.FirstLineOfSourceLine(Records - 1) < 0, "the last record is formatted already");
-
-        var go = formatted.GoToLine(Records);   // the last record: not formatted yet
-
-        Assert.False(go.IsCompleted);
-        Assert.Equal(DocumentViewModel.WaitingForFormattingNotice, formatted.Status.Navigation);
-        Assert.True(await go);
-        Assert.Null(formatted.Status.Navigation);
-        long first = records.FirstLineOfSourceLine(Records - 1);
-        Assert.Equal(4L * (Records - 1), first);   // {, member, }, blank per record
-        Assert.Equal(first, formatted.Rows.DocumentLine(formatted.SelectionCaret.Row));
-        Assert.Equal("{", formatted.Document.GetLine(first).Text);
-        await main.CloseAllAsync();
-    });
-
-    [Fact]
-    public void GoToLine_WaitCancelledByScrolling() => HeadlessApp.RunAsync(async () =>
-    {
-        const int Records = 1_000_000;
-        var main = new MainWindowViewModel { Settings = new() };
-        var tab = await main.OpenFileAsync(NewFile("big2.jsonl",
-            string.Concat(Enumerable.Range(0, Records).Select(i => $"{{\"i\":{i}}}\n"))), ct: Ct);
-        await tab!.FormatReady;
-        await tab.Document.WaitForIndexAsync(Ct);
-        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
-        var formatted = main.SelectedTab!;
-        Assert.True(formatted.Session!.Records!.FirstLineOfSourceLine(Records - 1) < 0, "the last record is formatted already");
-
-        var go = formatted.GoToLine(Records);
-        formatted.OnUserScrolled();
-
-        Assert.False(await go);
-        Assert.Null(formatted.Status.Navigation);
-        await main.CloseAllAsync();
-    });
-
-    [Fact]
     public void GoToLine_BlankLastSourceLine_AfterFormatting_IsNotARecord() => HeadlessApp.RunAsync(async () =>
     {
         var (main, formatted) = await OpenFormattedAsync("{\"a\":1}\n{\"a\":2}\n   \n");
@@ -316,4 +268,67 @@ public sealed class JsonLinesRecordsTests : IDisposable
         Assert.Equal([8L], formatted.Bookmarks);
         await main.CloseAllAsync();
     });
+
+    /// <summary>Formatting a million records: one at a time with the timing tests (<see cref="SerialCollection"/>), so
+    /// this work does not starve a timing budget. The tests share one source file.</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Heavy
+    {
+        private const int Records = 1_000_000;
+
+        /// <summary>A million records <c>{"i":n}</c>, deleted when the run ends.</summary>
+        private static readonly Lazy<string> Big = new(() =>
+        {
+            string path = Path.GetFullPath(Path.Combine(TestCacheDirectory.Path, "..", "loglens-jlr-big-" + Environment.ProcessId + ".jsonl"));
+            File.WriteAllText(path, string.Concat(Enumerable.Range(0, Records).Select(i => $"{{\"i\":{i}}}\n")));
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(path);
+            return path;
+        });
+
+        /// <summary>The big file's formatted tab, right after the toggle (its last record not formatted yet).</summary>
+        private static async Task<(MainWindowViewModel Main, DocumentViewModel Formatted)> ToggleOnBigAsync()
+        {
+            string path = await Task.Run(() => Big.Value, Ct);
+            var main = new MainWindowViewModel { Settings = new() };
+            var tab = await main.OpenFileAsync(path, ct: Ct);
+            await tab!.FormatReady;
+            await tab.Document.WaitForIndexAsync(Ct);
+            await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+            var formatted = main.SelectedTab!;
+            Assert.True(formatted.Session!.Records!.FirstLineOfSourceLine(Records - 1) < 0, "the last record is formatted already");
+            return (main, formatted);
+        }
+
+        [Fact]
+        public void GoToLine_WaitsForTheFormatter() => HeadlessApp.RunAsync(async () =>
+        {
+            var (main, formatted) = await ToggleOnBigAsync();
+            var records = formatted.Session!.Records!;
+
+            var go = formatted.GoToLine(Records);   // the last record: not formatted yet
+
+            Assert.False(go.IsCompleted);
+            Assert.Equal(DocumentViewModel.WaitingForFormattingNotice, formatted.Status.Navigation);
+            Assert.True(await go);
+            Assert.Null(formatted.Status.Navigation);
+            long first = records.FirstLineOfSourceLine(Records - 1);
+            Assert.Equal(4L * (Records - 1), first);   // {, member, }, blank per record
+            Assert.Equal(first, formatted.Rows.DocumentLine(formatted.SelectionCaret.Row));
+            Assert.Equal("{", formatted.Document.GetLine(first).Text);
+            await main.CloseAllAsync();
+        });
+
+        [Fact]
+        public void GoToLine_WaitCancelledByScrolling() => HeadlessApp.RunAsync(async () =>
+        {
+            var (main, formatted) = await ToggleOnBigAsync();
+
+            var go = formatted.GoToLine(Records);
+            formatted.OnUserScrolled();
+
+            Assert.False(await go);
+            Assert.Null(formatted.Status.Navigation);
+            await main.CloseAllAsync();
+        });
+    }
 }
