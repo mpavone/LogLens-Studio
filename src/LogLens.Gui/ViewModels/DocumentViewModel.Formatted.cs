@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using LogLens.Core.Formatting;
 using LogLens.Core.Search;
@@ -18,10 +19,26 @@ public partial class DocumentViewModel
 
     private static readonly SearchQuery ErrorLineQuery = new("^⚠ ", SearchMode.Regex);
 
-    private Func<long?>? _pendingTop;   // the formatted line to show at the top, null while the copy has not reached it
-    private long? _pendingSourceLine;   // the source line whose record _pendingTop awaits (JSON Lines)
+    private Func<long?>? _pendingTop;   // gives the formatted line to show at the top; null while not known yet
+    private long? _pendingLine;         // what _pendingTop gave, waiting for the copy document to reach it
+    private long? _pendingSourceOffset; // the source offset _pendingTop maps (the place it stands for)
+    private long? _pendingSourceLine;   // or the source line whose record _pendingTop awaits (JSON Lines)
     private int _sessionUpdateQueued;
     private CancellationTokenSource? _errorSearch;
+
+    /// <summary>What a formatted view keeps across switching (spec: search text, filter and bookmarks are per view).
+    /// Bookmarks are formatted lines: restored only over the same copy.</summary>
+    internal sealed record FormattedViewState(string Pattern, bool Regex, bool MatchCase, bool WholeWord,
+        SearchQuery? FindAllQuery, bool Filter, ImmutableSortedSet<long> Bookmarks, string CopyPath);
+
+    /// <summary>Source tab: the state of its last formatted view, restored when it is shown again.</summary>
+    internal FormattedViewState? SavedFormattedState { get; set; }
+
+    /// <summary>Completes when the find-all (and filter) of a restored state ran (tests).</summary>
+    internal Task ViewStateRestored { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Formatted tab: the source was reloaded or rotated since; the main window formats it again.</summary>
+    internal bool SourceReplaced { get; set; }
 
     /// <summary>The source tab when this tab shows its formatted copy; null for an ordinary tab.</summary>
     public DocumentViewModel? FormattedFrom { get; }
@@ -49,14 +66,44 @@ public partial class DocumentViewModel
         Format = FormattedFrom!.Format;
         IsFormatted = true;
         session.Changed += OnSessionChanged;
+        FormattedFrom.ContentReplaced += OnSourceReplaced;
         UpdateFormattedState();
     }
 
     private void DetachSession()
     {
         _errorSearch?.Cancel();
-        _pendingTop = null;
+        ClearPendingTop();
         if (Session is { } session) session.Changed -= OnSessionChanged;
+        if (FormattedFrom is { } source) source.ContentReplaced -= OnSourceReplaced;
+    }
+
+    private void OnSourceReplaced(object? sender, EventArgs e)
+    {
+        if (IsDisposed) return;
+        SourceReplaced = true;
+        FormattedStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal FormattedViewState CaptureViewState() => new(Search.Pattern, Search.Regex, Search.MatchCase, Search.WholeWord,
+        FindAll.Query, FilterEnabled, _bookmarks, Document.Path);
+
+    /// <summary>Applies a formatted view's state: the search bar's query, the find-all (then the filter) run again, and
+    /// the bookmarks when this tab shows the same copy.</summary>
+    internal void RestoreViewState(FormattedViewState state)
+    {
+        Search.Pattern = state.Pattern;
+        Search.Regex = state.Regex;
+        Search.MatchCase = state.MatchCase;
+        Search.WholeWord = state.WholeWord;
+        if (state.CopyPath == Document.Path) SetBookmarks(state.Bookmarks);
+        if (state.FindAllQuery is { } query) ViewStateRestored = RestoreFindAllAsync(query, state.Filter);
+    }
+
+    private async Task RestoreFindAllAsync(SearchQuery query, bool filter)
+    {
+        await FindAll.RunAsync(query);
+        if (filter && !IsDisposed) FilterEnabled = true;
     }
 
     /// <summary>Any thread: one update at a time is queued to the UI thread (the session raises at most every 100 ms
@@ -76,7 +123,7 @@ public partial class DocumentViewModel
         if (Session is not { } session) return;
         Status.FormatLabel = session.HasComments ? WithCommentsLabel : StatusBarViewModel.LabelFor(Format);
         Status.Formatting = FormattingStatus(session);
-        ContinuePendingTop();
+        ContinuePendingTop(resolve: true);
         FormattedStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -102,16 +149,29 @@ public partial class DocumentViewModel
     internal void ShowAtTopWhenReady(Func<long?> resolve)
     {
         _pendingTop = resolve;
-        ContinuePendingTop();
+        _pendingLine = null;
+        ContinuePendingTop(resolve: true);
     }
 
-    private void ContinuePendingTop()
+    /// <param name="resolve">Ask the maps (they read the .offsets file): on session updates only (at most 10 per
+    /// second); a change of the copy document only checks whether it reached the line already known.</param>
+    private void ContinuePendingTop(bool resolve = false)
     {
-        if (_pendingTop is not { } resolve || resolve() is not { } line) return;
+        if (_pendingTop is not { } resolver) return;
+        if (_pendingLine is null && resolve) _pendingLine = resolver();
+        if (_pendingLine is not { } line) return;
         // The maps give lines already written: the copy document shows them once it has read that far.
         if (line > 0 && line >= Document.LineCount) return;
-        _pendingTop = null;
+        ClearPendingTop();
         ShowLineAtTop(line);
+    }
+
+    private void ClearPendingTop()
+    {
+        _pendingTop = null;
+        _pendingLine = null;
+        _pendingSourceOffset = null;
+        _pendingSourceLine = null;
     }
 
     /// <summary>The formatted line holding source byte <paramref name="sourceOffset"/>, once the formatter has passed it
@@ -120,6 +180,8 @@ public partial class DocumentViewModel
     {
         var session = Session!;
         var positions = CopyPositions!;
+        _pendingSourceOffset = sourceOffset;
+        _pendingSourceLine = null;
         return () =>
         {
             if (sourceOffset <= 0) return 0;
@@ -137,6 +199,7 @@ public partial class DocumentViewModel
         var session = Session!;
         var records = CopyRecords;
         _pendingSourceLine = sourceLine;
+        _pendingSourceOffset = null;
         return () =>
         {
             if (sourceLine < 0 || records is null) return 0;
@@ -144,10 +207,6 @@ public partial class DocumentViewModel
             return line >= 0 ? line : FormattingEnded(session) ? 0 : null;
         };
     }
-
-    /// <summary>JSON Lines: the source line of the top line, or of the record still awaited at the top.</summary>
-    internal long TopRecordSourceLine() =>
-        _pendingTop is not null && _pendingSourceLine is { } pending ? pending : CopyRecords?.SourceLineOf(TopLine) ?? -1;
 
     /// <summary>Puts document line <paramref name="line"/> at the top (the nearest shown row in the filtered view).</summary>
     internal void ShowLineAtTop(long line)
@@ -176,12 +235,23 @@ public partial class DocumentViewModel
     internal long TopLineStartOffset() =>
         Document.TryGetLine(TopLine, out var text, maxBytes: 1) ? Math.Max(0, text.StartOffset) : 0;
 
-    /// <summary>Formatted tab: the source offset of the top line's token (exact).</summary>
-    internal long TopSourceOffset() => CopyPositions?.ExactSourceOffsetOf(TopLine) ?? 0;
+    /// <summary>Formatted tab: the source offset of the top line's token (exact); while a top line is still awaited, the
+    /// place it stands for.</summary>
+    internal long TopSourceOffset()
+    {
+        if (_pendingTop is not null && _pendingSourceOffset is { } offset) return offset;
+        if (_pendingTop is not null && _pendingSourceLine is { } line)
+            return FormattedFrom!.Document.TryGetLine(Math.Max(0, line), out var text, maxBytes: 1) ? Math.Max(0, text.StartOffset) : 0;
+        return CopyPositions?.ExactSourceOffsetOf(TopLine) ?? 0;
+    }
 
-    /// <summary>Formatted tab: the source line of the top line (JSON Lines through the records, exact).</summary>
+    /// <summary>Formatted tab: the source line of the top line (JSON Lines through the records, exact); while a top line
+    /// is still awaited, the line it stands for.</summary>
     internal long TopSourceLine()
     {
+        if (_pendingTop is not null && _pendingSourceLine is { } pendingLine) return Math.Max(0, pendingLine);
+        if (_pendingTop is not null && _pendingSourceOffset is { } pendingOffset)
+            return Math.Max(0, FormattedFrom!.Document.LineAtOffset(pendingOffset));
         long top = TopLine;
         if (CopyRecords?.SourceLineOf(top) is >= 0 and var record) return record;
         long line = FormattedFrom!.Document.LineAtOffset(TopSourceOffset());
@@ -199,7 +269,8 @@ public partial class DocumentViewModel
             Status.Navigation = NoFormatErrorsNotice;
             return;
         }
-        var cts = _errorSearch = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
+        _errorSearch = cts;
         long caretLine = Math.Max(0, Rows.DocumentLine(SelectionCaret.Row));
         var engine = new SearchEngine();
         SearchHit? hit;
@@ -211,6 +282,10 @@ public partial class DocumentViewModel
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
             return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_errorSearch, cts)) _errorSearch = null;   // disposed on return: no Cancel after that
         }
         if (IsDisposed || cts.IsCancellationRequested) return;
         if (hit is not { } found)

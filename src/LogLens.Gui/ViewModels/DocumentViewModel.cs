@@ -135,7 +135,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public void OnUserScrolled()
     {
         _restoreRow = null;
-        _pendingTop = null;   // the formatted view's position to come: the reader moved on
+        ClearPendingTop();   // the formatted view's position to come: the reader moved on
     }
 
     /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
@@ -193,6 +193,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Raised (UI thread) when the view should scroll to the last row (follow).</summary>
     public event EventHandler? ScrollToEndRequested;
+
+    /// <summary>Raised (UI thread) after a reload or rotation replaced the content (after the format detection started).</summary>
+    internal event EventHandler? ContentReplaced;
 
     /// <summary>Raised (UI thread) when the view should show this row at the top (position kept across a reload).</summary>
     public event EventHandler<long>? ScrollToRowRequested;
@@ -305,6 +308,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = ReloadedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
                 RedetectFormat();
@@ -315,6 +319,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = RotatedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             default:
                 UpdateStatus();
@@ -322,7 +327,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         }
         RestoreTopRow(final: e.Kind == DocumentChangeKind.IndexCompleted);
         ContinueGoToLine();
-        ContinuePendingTop();
+        ContinuePendingTop();   // only checks a line already known (no .offsets read)
 
         long count = Rows.RowCount;
         bool grew = count > _lastRowCount;

@@ -26,17 +26,17 @@ public sealed class FormattedViewToggleTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>A 200 MB JSON array on one line, shared by the tests that stop a running formatter.</summary>
+    /// <summary>A 200 MB JSON array, one object per line, shared by the tests that stop a running formatter.</summary>
     private static readonly Lazy<string> Big = new(() =>
     {
         string path = Path.Combine(TestCacheDirectory.Path, "..", "loglens-fvt-big-" + Environment.ProcessId + ".json");
         path = Path.GetFullPath(path);
         var chunk = new StringBuilder();
-        for (int i = 0; i < 1000; i++) chunk.Append("{\"id\":").Append(i).Append(",\"name\":\"item ").Append(i).Append("\",\"ok\":true},");
+        for (int i = 0; i < 1000; i++) chunk.Append("{\"id\":").Append(i).Append(",\"name\":\"item ").Append(i).Append("\",\"ok\":true},\n");
         byte[] bytes = Encoding.UTF8.GetBytes(chunk.ToString());
         using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
         {
-            stream.WriteByte((byte)'[');
+            stream.Write("[\n"u8);
             while (stream.Length < 200L * 1024 * 1024) stream.Write(bytes);
             stream.Write("{}]\n"u8);
         }
@@ -83,6 +83,12 @@ public sealed class FormattedViewToggleTests : IDisposable
 
     private static string[] Lines(DocumentViewModel tab) =>
         Enumerable.Range(0, (int)tab.Document.LineCount).Select(i => tab.Document.GetLine(i).Text).ToArray();
+
+    /// <summary>The copy and its .depth and .offsets files are gone.</summary>
+    private static void AssertDeleted(string copy)
+    {
+        foreach (string file in new[] { copy, copy + ".depth", copy + ".offsets" }) Assert.False(File.Exists(file), file);
+    }
 
     private static string ReadShared(string path)
     {
@@ -164,7 +170,7 @@ public sealed class FormattedViewToggleTests : IDisposable
         Assert.True(second.Session!.IsComplete);
         Assert.Equal(copy, second.Session.Copy.Path);
         await main.CloseTabCommand.ExecuteAsync(null);
-        Assert.False(File.Exists(copy));
+        AssertDeleted(copy);
     });
 
     [Fact]
@@ -179,7 +185,7 @@ public sealed class FormattedViewToggleTests : IDisposable
         Assert.Empty(main.Tabs);
         Assert.True(formatted.IsDisposed);
         Assert.True(source.IsDisposed);
-        Assert.False(File.Exists(copy));
+        AssertDeleted(copy);
         Assert.False(File.Exists(copy + ".offsets"));
     });
 
@@ -208,7 +214,7 @@ public sealed class FormattedViewToggleTests : IDisposable
         Assert.Equal([source], main.Tabs);
         Assert.False(source.IsDisposed);
         Assert.True(formatted.IsDisposed);
-        Assert.False(File.Exists(copy));
+        AssertDeleted(copy);
         await main.CloseAllAsync();
     });
 
@@ -224,21 +230,44 @@ public sealed class FormattedViewToggleTests : IDisposable
         Assert.Empty(main.Tabs);
         Assert.True(source.IsDisposed);
         Assert.True(formatted.IsDisposed);
-        Assert.False(File.Exists(copy));
+        AssertDeleted(copy);
     });
 
     [Fact]
-    public void SourceReload_JsonMarkedStale_F5Rebuilds() => HeadlessApp.RunAsync(async () =>
+    public void SourceReload_Json_Reformats_AndDeletesTheOldCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("r.json", "{\"a\":1}\n");
+        var (main, source) = await OpenAsync(path);
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        string copy = formatted.Session!.Copy.Path;
+
+        File.WriteAllText(path, "[2]\n");   // shorter: a reload
+        await Poll.UntilAsync(() => !ReferenceEquals(main.SelectedTab, formatted), "the automatic reformat");
+        var rebuilt = main.SelectedTab!;
+        Assert.Same(source, rebuilt.FormattedFrom);
+        Assert.Equal([rebuilt], main.Tabs);
+        await Poll.UntilAsync(() => formatted.IsDisposed && !File.Exists(copy), "the old copy deleted");
+        AssertDeleted(copy);
+        await WaitForCopyAsync(rebuilt);
+        Assert.Equal(["[", "  2", "]"], Lines(rebuilt));
+        Assert.Null(rebuilt.Status.Formatting);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void SourceAppended_Json_MarkedStale_F5Rebuilds() => HeadlessApp.RunAsync(async () =>
     {
         string path = NewFile("r.json", "{\"a\":1}\n");
         var (main, source) = await OpenAsync(path);
         var formatted = await ToggleOnAsync(main);
         await WaitForCopyAsync(formatted);
         Assert.False(main.ReformatCommand.CanExecute(null));
+        string copy = formatted.Session!.Copy.Path;
 
-        File.WriteAllText(path, "[2]\n");   // shorter: a reload
-        await Poll.UntilAsync(() => formatted.Status.Formatting == "Source changed — reformat (F5)" && source.Document.ByteLength == 4,
-            "the stale notice");
+        File.AppendAllText(path, "\n\n");   // grown: stale, not formatted again by itself
+        await Poll.UntilAsync(() => formatted.Status.Formatting == "Source changed — reformat (F5)", "the stale notice");
+        Assert.Same(formatted, main.SelectedTab);
         Assert.True(main.ReformatCommand.CanExecute(null));
         await main.ReformatCommand.ExecuteAsync(null);
 
@@ -246,10 +275,114 @@ public sealed class FormattedViewToggleTests : IDisposable
         Assert.NotSame(formatted, rebuilt);
         Assert.Same(source, rebuilt.FormattedFrom);
         Assert.True(formatted.IsDisposed);
+        AssertDeleted(copy);
         await WaitForCopyAsync(rebuilt);
-        Assert.Equal(["[", "  2", "]"], Lines(rebuilt));
+        Assert.Equal(["{", "  \"a\": 1", "}"], Lines(rebuilt));
         Assert.Null(rebuilt.Status.Formatting);
         await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void ToggleOff_BeforeTheLineIsReached_KeepsTheSourceLine() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, source) = await OpenAsync(Big.Value);
+        long line = source.Document.LineCount - 10;
+        source.ReportViewport(line, 0);
+        var formatted = await ToggleOnAsync(main);
+        Assert.Equal(0, formatted.TopRow);   // the formatter has not reached it
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Same(source, main.SelectedTab);
+        Assert.Equal(line, source.TopRow);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void JsonLines_ToggleOff_MapsThroughTheRecords() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("m.jsonl", string.Concat(Enumerable.Range(0, 100).Select(i => $"{{\"index\":{i}}}\n")));
+        var (main, source) = await OpenAsync(path);
+        source.ReportViewport(40, 0);
+        var formatted = await ToggleOnAsync(main);
+        await Poll.UntilAsync(() => formatted.TopRow == 4 * 40, "the formatted top at record 40");
+        formatted.ReportViewport(4 * 30 + 1, 0);   // inside record 30
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Equal(30, source.TopRow);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void SearchFilterBookmarks_KeptPerView() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, source) = await OpenAsync(NewFile("k.json", "{\"a\":1,\"b\":{\"a\":2}}\n"));
+        source.Search.Pattern = "b";
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        Assert.Equal("", formatted.Search.Pattern);
+        formatted.Search.Pattern = "\"a\"";
+        await formatted.RunFindAllCommand.ExecuteAsync(null);
+        formatted.FilterEnabled = true;
+        formatted.ReportSelection(new TextView.TextPosition(1, 0), new TextView.TextPosition(1, 0));   // row 1 = line 3
+        formatted.ToggleBookmark();
+        Assert.Equal([3L], formatted.Bookmarks);
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Equal("b", source.Search.Pattern);
+        Assert.Empty(source.Bookmarks);
+
+        var again = await ToggleOnAsync(main);   // the copy is reused: same lines, the bookmarks come back
+        await again.ViewStateRestored;
+        Assert.Equal("\"a\"", again.Search.Pattern);
+        Assert.True(again.FilterEnabled);
+        Assert.Equal(2, again.Rows.RowCount);
+        Assert.Equal([3L], again.Bookmarks);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void SaveFormattedAs_RefusesTheSourceAndTheCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("s.json", "{\"a\":1}\n");
+        var prompt = new FakePrompt();
+        var dialogs = new FakeDialogs { ExportTarget = path };
+        var (main, _) = await OpenAsync(path, prompt: prompt, dialogs: dialogs);
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        string copy = formatted.Session!.Copy.Path;
+        string copyText = ReadShared(copy);
+
+        await main.SaveFormattedAsCommand.ExecuteAsync(null);
+        dialogs.ExportTarget = copy;
+        await main.SaveFormattedAsCommand.ExecuteAsync(null);
+
+        Assert.Equal("{\"a\":1}\n", File.ReadAllText(path));
+        Assert.Equal(copyText, ReadShared(copy));
+        Assert.Equal(2, prompt.Messages.Count(m => m.Message == ExportService.SameFileMessage));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void CloseTab_DuringJsonLinesRebuild_DeletesEveryCopy() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("c.jsonl", string.Concat(Enumerable.Range(0, 100).Select(i => $"{{\"index\":{i}}}\n")));
+        var (main, source) = await OpenAsync(path);
+        var formatted = await ToggleOnAsync(main);
+        var session = formatted.Session!;
+        await Poll.UntilAsync(() => session.IsComplete, "the first pass");
+        string oldCopy = formatted.Document.Path;
+
+        File.WriteAllText(path, "{\"j\":1}\n");   // shorter: a reset, the session swaps copies
+        await Poll.UntilAsync(() => !ReferenceEquals(session.Copy, formatted.Document), "the swap");
+        string newCopy = session.Copy.Path;
+        await main.CloseTabCommand.ExecuteAsync(main.Tabs[0]);   // the rebuild may still be queued
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Empty(main.Tabs);
+        Assert.True(source.IsDisposed);
+        await Poll.UntilAsync(() => !File.Exists(oldCopy) && !File.Exists(newCopy), "the copies deleted");
+        AssertDeleted(oldCopy);
+        AssertDeleted(newCopy);
     });
 
     [Fact]
@@ -351,7 +484,7 @@ public sealed class FormattedViewToggleTests : IDisposable
         string copy = formatted.Session!.Copy.Path;
 
         await main.CloseFormattedViewsAsync();
-        Assert.False(File.Exists(copy));
+        AssertDeleted(copy);
         Assert.Same(formatted.FormattedFrom, Assert.Single(main.Tabs));
         await main.CloseAllAsync();
     });

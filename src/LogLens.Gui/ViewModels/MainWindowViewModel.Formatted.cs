@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using LogLens.Core.Formatting;
+using LogLens.Gui.Settings;
 
 namespace LogLens.Gui.ViewModels;
 
@@ -35,14 +36,23 @@ public partial class MainWindowViewModel
 
     private async Task SwitchToFormattedAsync(DocumentViewModel source)
     {
-        long offset = source.TopLineStartOffset();
-        if (TryShowFormatted(source, source, f => f.LineAtSourceOffset(offset)) is { } error)
+        if (TryShowFormatted(source, source, TopAt(source, source.TopLineStartOffset(), source.TopLine)) is { } error)
             await TabPrompt.ShowMessageAsync(FormattedViewTitle, error);
     }
+
+    /// <summary>Where a new formatted tab of <paramref name="source"/> puts its top: JSON Lines at the record of
+    /// <paramref name="sourceLine"/> (the in-memory record map, exact), JSON and XML at the line of
+    /// <paramref name="sourceOffset"/> (the offsets file, exact once written).</summary>
+    private static Func<DocumentViewModel, Func<long?>> TopAt(DocumentViewModel source, long sourceOffset, long sourceLine) =>
+        source.Format?.Format is DocumentFormat.JsonLines
+            ? f => f.RecordOfSourceLine(sourceLine)
+            : f => f.LineAtSourceOffset(sourceOffset);
 
     /// <summary>Starts formatting <paramref name="source"/> and shows its formatted tab in place of
     /// <paramref name="shown"/>, the top line given by <paramref name="top"/>. Returns the message of a refusal (nothing
     /// changed then), or null.</summary>
+    /// The search, filter and (on a reused copy) bookmarks of the formatted view are carried over: from
+    /// <paramref name="shown"/> when it is a formatted tab, else from the last formatted view of <paramref name="source"/>.
     private string? TryShowFormatted(DocumentViewModel source, DocumentViewModel shown, Func<DocumentViewModel, Func<long?>> top)
     {
         if (source.Format is not { } format || !IsFormattable(format)) return null;
@@ -55,14 +65,21 @@ public partial class MainWindowViewModel
         {
             return e.Message;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e)
         {
-            return $"Cannot format {source.Title}: {e.Message}";
+            // Whatever the cause, a key binding or a label click never ends in an unhandled exception.
+            return $"Cannot format: {e.Message}";
         }
+        var state = shown.FormattedFrom is not null ? shown.CaptureViewState() : source.SavedFormattedState;
         var formatted = DocumentViewModel.CreateFormatted(source, session);
         formatted.FormattedStateChanged += OnFormattedStateChanged;
-        Replace(shown, formatted);
+        if (!Replace(shown, formatted))
+        {
+            _ = DisposeFormattedAsync(formatted, keepForReuse: false);   // closed meanwhile; never throws
+            return null;
+        }
         formatted.ShowAtTopWhenReady(top(formatted));
+        if (state is not null) formatted.RestoreViewState(state);
         return null;
     }
 
@@ -73,6 +90,7 @@ public partial class MainWindowViewModel
         var source = formatted.FormattedFrom!;
         long line = formatted.TopSourceLine();
         if (!Replace(formatted, source)) return;
+        source.SavedFormattedState = formatted.CaptureViewState();
         source.ShowLineAtTop(line);
         await DisposeFormattedAsync(formatted, keepForReuse);
     }
@@ -115,19 +133,28 @@ public partial class MainWindowViewModel
     /// <summary>True while a formatted tab is open (its copy is deleted at shutdown).</summary>
     public bool HasFormattedViews => Tabs.Any(t => t.Session is not null);
 
-    /// <summary>UI thread: the session of <paramref name="sender"/> changed. A JSON Lines restart gave it a new copy: the
-    /// tab is rebuilt over it, at the record of the same source line.</summary>
+    /// <summary>UI thread: the session of <paramref name="sender"/> changed, or its source was replaced. A JSON Lines
+    /// restart gave the session a new copy: the tab is rebuilt over it, at the record of the same source line. A JSON or
+    /// XML source reloaded or rotated is formatted again (spec: reloading cancels the formatter).</summary>
     private void OnFormattedStateChanged(object? sender, EventArgs e)
     {
         if (sender is not DocumentViewModel { Session: { } session, FormattedFrom: { } source } formatted || formatted.IsDisposed)
             return;
+        if (formatted.SourceReplaced && formatted.Format?.Format is not DocumentFormat.JsonLines)
+        {
+            formatted.SourceReplaced = false;
+            _ = ReformatAsync(formatted, afterReload: true);   // never throws
+            return;
+        }
         if (!ReferenceEquals(session.Copy, formatted.Document) && Tabs.Contains(formatted))
         {
-            long sourceLine = formatted.TopRecordSourceLine();
+            long sourceLine = formatted.TopSourceLine();
+            var state = formatted.CaptureViewState();
             var rebuilt = DocumentViewModel.CreateFormatted(source, session);
             rebuilt.FormattedStateChanged += OnFormattedStateChanged;
             Replace(formatted, rebuilt);
             rebuilt.ShowAtTopWhenReady(rebuilt.RecordOfSourceLine(sourceLine));
+            rebuilt.RestoreViewState(state);
             _ = DisposeFormattedAsync(formatted, keepForReuse: false, session: false);   // never throws
             return;
         }
@@ -142,16 +169,26 @@ public partial class MainWindowViewModel
 
     /// <summary>View › Reformat (F5): formats the source again (it changed, or writing stopped), keeping the place.</summary>
     [RelayCommand(CanExecute = nameof(CanReformat))]
-    private async Task Reformat()
+    private Task Reformat() =>
+        SelectedTab is { FormattedFrom: not null } formatted ? ReformatAsync(formatted, afterReload: false) : Task.CompletedTask;
+
+    /// <summary>Formats the source of <paramref name="formatted"/> again in its place, keeping the top line (the one
+    /// still awaited, if any); after a reload, once the source's format is detected again. Never throws.</summary>
+    private async Task ReformatAsync(DocumentViewModel formatted, bool afterReload)
     {
-        if (SelectedTab is not { FormattedFrom: { } source } formatted) return;
+        var source = formatted.FormattedFrom!;
+        if (afterReload)
+        {
+            try { await source.FormatReady; } catch (Exception) { /* detection reports its own failures */ }
+            if (formatted.IsDisposed || !Tabs.Contains(formatted)) return;
+        }
         if (!IsFormattable(source.Format))
         {
-            await SwitchToSourceAsync(formatted);   // reloaded as another format
+            await SwitchToSourceAsync(formatted, keepForReuse: false);   // reloaded as another format
             return;
         }
-        long offset = formatted.TopSourceOffset();
-        if (TryShowFormatted(source, formatted, f => f.LineAtSourceOffset(offset)) is { } error)
+        var top = TopAt(source, formatted.TopSourceOffset(), formatted.TopSourceLine());
+        if (TryShowFormatted(source, formatted, top) is { } error)
         {
             await TabPrompt.ShowMessageAsync(FormattedViewTitle, error);
             return;
@@ -185,6 +222,13 @@ public partial class MainWindowViewModel
         }
         if (target is null) return;
         string copy = tab.Document.Path;
+        string full = RecentFileList.FullPath(target);
+        if (RecentFileList.PathComparer.Equals(full, RecentFileList.FullPath(tab.Path))
+            || RecentFileList.PathComparer.Equals(full, RecentFileList.FullPath(copy)))
+        {
+            await TabPrompt.ShowMessageAsync(FormattedViewTitle, ExportService.SameFileMessage);
+            return;
+        }
         try
         {
             await Task.Run(() => CopyShared(copy, target));
