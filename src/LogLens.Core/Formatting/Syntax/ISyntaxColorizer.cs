@@ -27,6 +27,15 @@ public interface ISyntaxColorizer
     /// lexes forward through all of them: colour a viewport with one call.</summary>
     IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts);
 
+    /// <summary>Like <see cref="ColorizeRange(ITextDocument, long, IReadOnlyList{string})"/>, for lines as displayed:
+    /// <c>truncated[k]</c> (null: none) marks a text cut at the display cap, after which the state is unknown (the
+    /// following lines stay uncoloured until one anchors, rather than coloured wrongly; the look-back treats cut lines
+    /// the same way). <paramref name="startState"/>, when known, is the end state of line
+    /// <c><paramref name="firstLine"/> − 1</c> from an earlier call: no look-back then. Returns the spans and the end
+    /// state of each line.</summary>
+    SyntaxRange ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts, IReadOnlyList<bool>? truncated,
+        SyntaxState? startState);
+
     /// <summary>The spans of <c>lines[first]</c> … <c>lines[first + count − 1]</c>, with one look-back.</summary>
     IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(IReadOnlyList<string> lines, int first, int count);
 }

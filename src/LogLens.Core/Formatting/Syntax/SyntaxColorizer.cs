@@ -43,8 +43,22 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(texts);
-        return ColorizeRange(i => doc.TryGetLine(i, out LineText t) ? t.Text : null, firstLine, texts);
+        return ColorizeRange(DocLine(doc), firstLine, texts, null, null).Spans;
     }
+
+    public SyntaxRange ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts,
+        IReadOnlyList<bool>? truncated, SyntaxState? startState)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(texts);
+        if (truncated is not null) ArgumentOutOfRangeException.ThrowIfNotEqual(truncated.Count, texts.Count, nameof(truncated));
+        return ColorizeRange(DocLine(doc), firstLine, texts, truncated, startState);
+    }
+
+    /// <summary>Reads line <c>i</c> of <paramref name="doc"/> as displayed (at most <see cref="LineText.DefaultMaxBytes"/>,
+    /// the display cap): its text and whether it was cut; null text when it cannot be read.</summary>
+    private static Func<long, (string? Text, bool Truncated)> DocLine(ITextDocument doc) =>
+        i => doc.TryGetLine(i, out LineText t) ? (t.Text, t.IsTruncated) : (null, false);
 
     public IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(IReadOnlyList<string> lines, int first, int count)
     {
@@ -54,7 +68,7 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, lines.Count - first);
         var texts = new string[count];
         for (int k = 0; k < count; k++) texts[k] = lines[first + k];
-        return ColorizeRange(i => i >= 0 && i < lines.Count ? lines[(int)i] : null, first, texts);
+        return ColorizeRange(i => (i >= 0 && i < lines.Count ? lines[(int)i] : null, false), first, texts, null, null).Spans;
     }
 
     /// <summary>Lexes <paramref name="text"/> from <paramref name="state"/>, adding its spans in order to
@@ -82,37 +96,46 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
 
     private static bool IsErrorLine(string text) => text.StartsWith(ErrorPrefix, StringComparison.Ordinal);
 
-    /// <summary>Colours <paramref name="texts"/> from the state looked back for <paramref name="firstLine"/>. While
-    /// that state is unknown, lines stay uncoloured until one anchors (an error line, or a marker line that looks
-    /// outside).</summary>
-    private List<IReadOnlyList<ColorSpan>> ColorizeRange(Func<long, string?> getLine, long firstLine,
-        IReadOnlyList<string> texts)
+    /// <summary>Colours <paramref name="texts"/> from <paramref name="startState"/>, or else the state looked back for
+    /// <paramref name="firstLine"/>. While the state is unknown, lines stay uncoloured until one anchors (an error line,
+    /// or a marker line that looks outside). The state after a truncated line (<paramref name="truncated"/>) is
+    /// unknown: its end was not lexed.</summary>
+    private SyntaxRange ColorizeRange(Func<long, (string? Text, bool Truncated)> getLine, long firstLine,
+        IReadOnlyList<string> texts, IReadOnlyList<bool>? truncated, SyntaxState? startState)
     {
         var result = new List<IReadOnlyList<ColorSpan>>(texts.Count);
-        int? state = StartState(getLine, firstLine);
-        foreach (string text in texts)
+        var ends = new List<SyntaxState?>(texts.Count);
+        int? state = startState is { } known ? known.Value : StartState(getLine, firstLine);
+        for (int k = 0; k < texts.Count; k++)
         {
+            string text = texts[k];
             ArgumentNullException.ThrowIfNull(text, nameof(texts));
             if (IsErrorLine(text))
             {
                 result.Add([new ColorSpan(0, text.Length, TokenClass.Error)]);
                 state = 0;
-                continue;
             }
-            if (state is null && HasMarker(text) && LooksOutside(text)) state = 0;
-            if (state is null)
+            else
             {
-                result.Add([]);
-                continue;
+                if (state is null && HasMarker(text) && LooksOutside(text)) state = 0;
+                if (state is null)
+                {
+                    result.Add([]);
+                }
+                else
+                {
+                    var spans = new List<ColorSpan>();
+                    state = Lex(text, state.Value, spans);
+                    result.Add(spans);
+                }
+                if (truncated is not null && truncated[k]) state = null;
             }
-            var spans = new List<ColorSpan>();
-            state = Lex(text, state.Value, spans);
-            result.Add(spans);
+            ends.Add(state is { } end ? new SyntaxState(end) : null);
         }
-        return result;
+        return new SyntaxRange(result, ends);
     }
 
-    private int? StartState(Func<long, string?> getLine, long line)
+    private int? StartState(Func<long, (string? Text, bool Truncated)> getLine, long line)
     {
         if (line <= 0) return 0;
         long stop = Math.Max(0, line - ISyntaxColorizer.MaxBackLines);
@@ -120,9 +143,10 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
         bool anchored = false, markerSeen = false;
         for (long i = line - 1; i >= stop; i--)
         {
-            string? text = getLine(i);
+            var (text, cut) = getLine(i);
             if (text is null) return null;
             if (IsErrorLine(text)) { anchored = true; break; }   // the copied rest starts outside
+            if (cut) break;   // its end was not read: the state after it is unknown
             back.Add(text);
             if (HasMarker(text))
             {

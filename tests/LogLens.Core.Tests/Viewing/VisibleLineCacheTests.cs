@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.Text;
 using LogLens.Core.Tests.TestSupport;
 using LogLens.Core.Viewing;
@@ -372,5 +373,69 @@ public sealed class VisibleLineCacheTests
             add => inner.Changed += value;
             remove => inner.Changed -= value;
         }
+    }
+
+    [Fact]
+    public async Task Colorizer_ColoursFetchedLines_NextBatchCarriesTheEndState()
+    {
+        // No comment markers: a look-back would read every line back to line 0.
+        var text = string.Concat(Enumerable.Range(0, 40).Select(i => $"  \"k{i}\": {i},\n"));
+        using var f = new TempLog("{\n" + text + "}\n");
+        using var inner = LogDocument.Open(f.Path, Manual);
+        await inner.WaitForIndexAsync(Ct);
+        var doc = new RecordingDocument(inner);
+        using var cache = new VisibleLineCache(doc, new DocumentRowSource(inner)) { Colorizer = new JsonColorizer() };
+
+        cache.Prefetch(0, 20);
+        await Poll.UntilAsync(() => cache.TryGet(19, out _), "rows 0-19");
+        Assert.True(cache.TryGet(5, out var row5));
+        Assert.Equal([new ColorSpan(2, 4, TokenClass.Key), new ColorSpan(6, 1, TokenClass.Punctuation),
+            new ColorSpan(8, 1, TokenClass.Number), new ColorSpan(9, 1, TokenClass.Punctuation)], row5.Colors);
+        int reads = doc.ReadThreads.Count;
+
+        cache.Prefetch(20, 10);
+        await Poll.UntilAsync(() => cache.TryGet(29, out _), "rows 20-29");
+
+        Assert.Equal(reads + 10, doc.ReadThreads.Count);   // its own lines only: no look-back
+        Assert.True(cache.TryGet(25, out var row25));
+        Assert.Equal(TokenClass.Key, row25.Colors![0].Class);
+    }
+
+    [Fact]
+    public async Task ColorizerChange_RefetchesTheLines()
+    {
+        using var f = new TempLog("{\n  \"a\": 1\n}\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        using var cache = new VisibleLineCache(doc, new DocumentRowSource(doc));
+        await Poll.UntilAsync(() => cache.TryGet(1, out _), "row 1");
+        Assert.True(cache.TryGet(1, out var plain));
+        Assert.Null(plain.Colors);
+
+        cache.Colorizer = new JsonColorizer();
+
+        Assert.False(cache.TryGet(1, out _));
+        await Poll.UntilAsync(() => cache.TryGet(1, out _), "row 1 coloured");
+        Assert.True(cache.TryGet(1, out var coloured));
+        Assert.NotEqual(plain, coloured);
+        Assert.Equal(TokenClass.Number, coloured.Colors![^1].Class);
+    }
+
+    [Fact]
+    public async Task Colorizer_TruncatedLine_NextLineNotColouredAsComment()
+    {
+        using var f = new TempLog("<r>\n<!-- " + new string('x', 70_000) + " -->\n<a>\n</r>\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        using var cache = new VisibleLineCache(doc, new DocumentRowSource(doc)) { Colorizer = new XmlColorizer() };
+
+        cache.Prefetch(0, 4);
+        await Poll.UntilAsync(() => cache.TryGet(3, out _), "rows");
+
+        Assert.True(cache.TryGet(1, out var cut));
+        Assert.True(cut.Truncated);
+        Assert.Contains(cut.Colors!, s => s.Class == TokenClass.Comment);
+        Assert.True(cache.TryGet(2, out var after));
+        Assert.DoesNotContain(after.Colors!, s => s.Class == TokenClass.Comment);
     }
 }

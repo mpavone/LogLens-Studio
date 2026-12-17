@@ -194,11 +194,18 @@ public sealed class LogTextViewTests
         window.Close();
     });
 
-    [Fact]
-    public void Render_NeverReadsLinesOnUiThread() => HeadlessApp.RunAsync(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // syntax colouring (look-back included) runs with the fetch, on the pool
+    public void Render_NeverReadsLinesOnUiThread(bool coloured) => HeadlessApp.RunAsync(async () =>
     {
         var doc = new UiThreadCheckingDocument(5000);
-        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(5000) };
+        var view = new LogTextView
+        {
+            Document = doc,
+            Rows = new FakeRowSource(5000),
+            Colorizer = coloured ? new LogLens.Core.Formatting.Syntax.JsonColorizer() : null,
+        };
         var window = Show(view);
         await RenderUntilAsync(window, () => view.LastFrame.TextRows == view.Viewport.RenderedRows, "first page");
         view.Focus();

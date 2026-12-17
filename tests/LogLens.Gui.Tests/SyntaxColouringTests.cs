@@ -70,10 +70,11 @@ public sealed class SyntaxColouringTests : IDisposable
         return (window, window.GetVisualDescendants().OfType<LogTextView>().Single());
     }
 
-    private static async Task<ShapedLine> ShapedRowAsync(Window window, LogTextView view, long row)
+    private static async Task<ShapedLine> ShapedRowAsync(Window window, LogTextView view, long row, bool coloured = false)
     {
         ShapedLine? line = null;
-        await RenderUntilAsync(window, () => view.ShapedLines.TryGet(view.Rows!.Version, row, out line), $"row {row} shaped");
+        await RenderUntilAsync(window, () => view.ShapedLines.TryGet(view.Rows!.Version, row, out line) && (!coloured || line.Colors.Count > 0),
+            $"row {row} shaped");
         return line!;
     }
 
@@ -253,13 +254,59 @@ public sealed class SyntaxColouringTests : IDisposable
         Assert.Empty(plain.Colors);
 
         view.Colorizer = new JsonColorizer();
-        var coloured = await ShapedRowAsync(window, view, 1);
+        var coloured = await ShapedRowAsync(window, view, 1, coloured: true);   // the line is fetched again, coloured
 
         Assert.NotSame(plain, coloured);
         Assert.Same(ThemeBrush(view, TokenClass.Number), BrushOf(coloured, "5"));
         int shapes = view.ShapedLines.ShapeCount;
         HeadlessApp.Capture(window);
         Assert.Equal(shapes, view.ShapedLines.ShapeCount);   // coloured once, kept with the shaped row
+        window.Close();
+    });
+
+    [Fact]
+    public void GoToLine_CaretRowColoured() => HeadlessApp.RunAsync(async () =>
+    {
+        // Go to line shapes the caret row from the caret code (to reveal it horizontally), outside the frame.
+        var json = "[" + string.Join(",", Enumerable.Range(0, 3_000).Select(i => $"{{\"id\":{i}}}")) + "]\n";
+        var (main, _) = await OpenAsync(NewFile("g.json", json));
+        var formatted = await FormatAsync(main);
+        var (window, view) = Show(formatted);
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "the first page");
+
+        Assert.True(await formatted.GoToLine(6_003));   // "id": 2000 (record k: lines 1 + 3k .. 3 + 3k, 0-based)
+        long row = formatted.SelectionCaret.Row;
+        var line = await ShapedRowAsync(window, view, row);
+
+        Assert.Equal("    \"id\": 2000", line.Text);
+        Assert.Same(ThemeBrush(view, TokenClass.Key), BrushOf(line, "\"id\""));
+        Assert.Same(ThemeBrush(view, TokenClass.Number), BrushOf(line, "2000"));
+        window.Close();
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void CurrentMatch_TextDrawnWithoutSyntaxColours() => HeadlessApp.RunAsync(async () =>
+    {
+        var view = new LogTextView
+        {
+            Document = new ListDocument(["{", "  \"name\": \"needle\"", "}"]),
+            Rows = new FakeRowSource(3),
+            Colorizer = new JsonColorizer(),
+        };
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        var line = await ShapedRowAsync(window, view, 1, coloured: true);
+        Assert.Null(line.Plain);
+
+        view.Highlighter = LogLens.Core.Search.TextMatcher.Create(new LogLens.Core.Search.SearchQuery("needle"));
+        view.Select(new TextPosition(1, 11), new TextPosition(1, 17), reveal: false);   // the current match
+        await RenderUntilAsync(window, () => line.HighlightMatcher == view.Highlighter && line.Plain is not null, "current match drawn");
+
+        // Its text comes from the uncoloured layout (contrast on the strong match background); the row stays coloured.
+        var plain = line.Plain!.TextLines.SelectMany(l => l.TextRuns).OfType<ShapedTextRun>().ToList();
+        Assert.All(plain, r => Assert.Same(view.ShapedLines.Settings!.Foreground, r.Properties.ForegroundBrush));
+        Assert.Same(ThemeBrush(view, TokenClass.String), BrushOf(line, "\"needle\""));
         window.Close();
     });
 

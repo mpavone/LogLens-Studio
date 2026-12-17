@@ -2,6 +2,7 @@ using System.Diagnostics;
 using LogLens.Core.Documents;
 using LogLens.Core.Formatting;
 using LogLens.Core.Formatting.Syntax;
+using LogLens.Core.Text;
 using LogLens.Core.Tests.TestSupport;
 
 namespace LogLens.Core.Tests.Formatting.Syntax;
@@ -239,5 +240,72 @@ public class ColorizerTests
 
         Assert.All(spans, s => Assert.NotEmpty(s));
         Assert.True(watch.Elapsed.TotalMilliseconds <= TimeBudget.Ms(5), $"{watch.Elapsed.TotalMilliseconds:F1} ms");
+    }
+
+    [Fact]
+    public async Task ColorizeRange_TruncatedLine_StateAfterItUnknown()
+    {
+        // The comment's --> lies past the display cut: after the cut line the state is unknown, so the next line is
+        // left uncoloured rather than coloured as comment (spec: uncoloured rather than wrongly coloured).
+        string comment = "<!-- " + new string('x', 70_000) + " -->";
+        using var file = TempFile.WithText("<r>\n" + comment + "\n<a>\n</r>\n");
+        using var doc = LogDocument.Open(file.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        string cut = doc.GetLine(1).Text;
+        Assert.True(doc.GetLine(1).IsTruncated);
+
+        var range = Xml.ColorizeRange(doc, 0, ["<r>", cut, "<a>"], [false, true, false], null);
+
+        Assert.Contains(range.Spans[1], s => s.Class == TokenClass.Comment);
+        Assert.Null(range.EndStates[1]);
+        Assert.Empty(range.Spans[2]);
+        // The look-back stops at the cut line too.
+        Assert.DoesNotContain(Xml.Colorize(doc, 2, "<a>"), s => s.Class == TokenClass.Comment);
+    }
+
+    [Fact]
+    public void ColorizeRange_StartState_SkipsTheLookBack()
+    {
+        string[] lines = ["[", "  1, /* a", "   b */", "  \"s\"", "]"];
+        var doc = new CountingLines(lines);
+        var first = Json.ColorizeRange(doc, 0, lines[..2], null, null);
+        Assert.NotNull(first.EndStates[1]);
+        int reads = doc.Reads;
+
+        var rest = Json.ColorizeRange(doc, 2, lines[2..], null, first.EndStates[1]);
+
+        Assert.Equal(reads, doc.Reads);   // no look-back
+        Assert.Equal([new ColorSpan(0, 7, TokenClass.Comment)], rest.Spans[0]);
+        Assert.Equal(Json.ColorizeRange(lines, 2, 3), rest.Spans);
+    }
+
+    /// <summary>Lines in memory; counts line reads.</summary>
+    private sealed class CountingLines(string[] lines) : ITextDocument
+    {
+        public int Reads;
+        public DetectedEncoding Encoding { get; } = new(TextEncodingKind.Utf8, new System.Text.UTF8Encoding(false), 0);
+        public long ByteLength => lines.Length * 100L;
+        public long LineCount => lines.Length;
+        public long IndexedBytes => ByteLength;
+        public bool IsIndexComplete => true;
+        public LineEnding DominantLineEnding => LineEnding.Lf;
+        public long LfCount => LineCount;
+        public long CrLfCount => 0;
+        public (long Line, long Bytes) LongestLine => (0, 100);
+        public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes) =>
+            TryGetLine(line, out var t, maxBytes) ? t : throw new ArgumentOutOfRangeException(nameof(line));
+        public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes)
+        {
+            Interlocked.Increment(ref Reads);
+            if (line < 0 || line >= lines.Length) { text = default; return false; }
+            text = new LineText(line, line * 100, line * 100 + lines[line].Length, (line + 1) * 100, lines[line], false);
+            return true;
+        }
+        public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes) => GetLine(startOffset / 100, maxBytes);
+        public long FindNextLineStart(long byteOffset) => byteOffset;
+        public long LineAtOffset(long byteOffset) => byteOffset / 100;
+        public int ReadBytes(long offset, Span<byte> destination) => 0;
+        public Task WaitForIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public event EventHandler<DocumentChangedEventArgs>? Changed { add { } remove { } }
     }
 }

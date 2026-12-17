@@ -22,7 +22,7 @@ internal readonly record struct HighlightRect(int Start, int Length, Rect Bounds
 /// <summary>One row shaped for drawing: the text layout (display text plus the dim truncation marker, if any)
 /// and the gutter's line-number layout, plus the search highlights computed for it (<see cref="SetHighlights"/>).</summary>
 internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber,
-    string gutterText, IReadOnlyList<ColorSpan> colors)
+    string gutterText)
     : IDisposable
 {
     /// <summary>The display line this was shaped from (identity of the cache entry).</summary>
@@ -49,9 +49,13 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
     /// <summary>Advance width of the whole row (trailing whitespace included): the horizontal extent it needs.</summary>
     public double Width => Layout.WidthIncludingTrailingWhitespace;
 
-    /// <summary>The syntax colours the row was shaped with (char indices into <see cref="DisplayLine.Text"/>, as the
-    /// search highlights'); empty when uncoloured.</summary>
-    public IReadOnlyList<ColorSpan> Colors { get; } = colors;
+    /// <summary>The syntax colours the row was shaped with (<see cref="DisplayLine.Colors"/>: char indices into
+    /// <see cref="DisplayLine.Text"/>, as the search highlights'); empty when uncoloured.</summary>
+    public IReadOnlyList<ColorSpan> Colors => Source.Colors ?? [];
+
+    /// <summary>The row shaped without syntax colours (the current search match's text is drawn from it); created on
+    /// first use by <see cref="ShapedLineCache.PlainLayout"/>.</summary>
+    internal TextLayout? Plain { get; set; }
 
     /// <summary>The matcher <see cref="Highlights"/> were computed for (null: none).</summary>
     public TextMatcher? HighlightMatcher { get; private set; }
@@ -84,6 +88,7 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
     {
         Layout.Dispose();
         LineNumber.Dispose();
+        Plain?.Dispose();
     }
 }
 
@@ -96,9 +101,8 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 /// the rendered rows) or the char budget is exceeded — a layout costs tens of bytes per char, so long lines are
 /// bounded by chars, not rows. Rows of the current frame — its visible range and every row it used — are never
 /// evicted (see <see cref="BeginFrame"/>).
-/// <para>With a <see cref="Colorizer"/>, rows are shaped with their syntax colours: the view colours the rows of a frame
-/// that are not shaped yet (<see cref="NeedsColors"/>, <see cref="AddColors"/>) before shaping them, and the colours of
-/// rows left for a later frame (shaping budget) wait here, so no row is coloured twice.</para>
+/// Rows are shaped with the syntax colours their line was fetched with (<see cref="DisplayLine.Colors"/>); a line that
+/// arrives again with other colours is another line, and is shaped again.
 /// </summary>
 internal sealed class ShapedLineCache : IDisposable
 {
@@ -115,12 +119,10 @@ internal sealed class ShapedLineCache : IDisposable
     }
 
     private readonly Dictionary<Key, LinkedListNode<Entry>> _map = [];
-    private readonly Dictionary<Key, (DisplayLine Line, IReadOnlyList<ColorSpan> Spans)> _pendingColors = [];
     private readonly LinkedList<Entry> _lru = new(); // most recently used first
     private readonly long _maxChars;
     private ShapingSettings? _settings;
     private ILineLabels? _labels;
-    private ISyntaxColorizer? _colorizer;
     private int _capacity;
     private long _chars;
     private long _frame;
@@ -157,18 +159,6 @@ internal sealed class ShapedLineCache : IDisposable
         }
     }
 
-    /// <summary>The colorizer of the shaped rows (null: uncoloured); assigning another clears the cache.</summary>
-    public ISyntaxColorizer? Colorizer
-    {
-        get => _colorizer;
-        set
-        {
-            if (ReferenceEquals(_colorizer, value)) return;
-            _colorizer = value;
-            Clear();
-        }
-    }
-
     /// <summary>Maximum number of cached rows (at least 1).</summary>
     public int Capacity
     {
@@ -195,27 +185,7 @@ internal sealed class ShapedLineCache : IDisposable
         _visibleVersion = version;
         _visibleFirst = firstRow;
         _visibleEnd = firstRow + Math.Max(0, rowCount);
-        if (_pendingColors.Count > 0)
-        {
-            foreach (var key in _pendingColors.Keys)
-                if (key.Version != version || key.Row < _visibleFirst || key.Row >= _visibleEnd) _pendingColors.Remove(key);
-        }
     }
-
-    /// <summary>True when <paramref name="line"/> is to be coloured before it is shaped: there is a
-    /// <see cref="Colorizer"/>, and the row is neither shaped nor coloured for this text yet (no LRU change).</summary>
-    public bool NeedsColors(long version, DisplayLine line)
-    {
-        if (_colorizer is null) return false;
-        var key = new Key(version, line.Row);
-        if (_map.TryGetValue(key, out var node) && node.Value.Line.Source == line) return false;
-        return !(_pendingColors.TryGetValue(key, out var pending) && pending.Line == line);
-    }
-
-    /// <summary>The colours of <paramref name="line"/>, used when it is shaped (in this or a later frame while the row
-    /// stays visible).</summary>
-    public void AddColors(long version, DisplayLine line, IReadOnlyList<ColorSpan> spans) =>
-        _pendingColors[new Key(version, line.Row)] = (line, spans);
 
     /// <summary>Rows shaped so far (diagnostics, tests).</summary>
     internal int ShapeCount { get; private set; }
@@ -259,9 +229,7 @@ internal sealed class ShapedLineCache : IDisposable
             }
             Remove(node);
         }
-        IReadOnlyList<ColorSpan> colors = [];
-        if (_pendingColors.Remove(key, out var pending) && pending.Line == line) colors = pending.Spans;
-        var entry = new Entry(key, Shape(line, settings, _labels, colors)) { Frame = _frame };
+        var entry = new Entry(key, Shape(line, settings, _labels)) { Frame = _frame };
         ShapeCount++;
         _map[key] = _lru.AddFirst(entry);
         _chars += entry.Line.Text.Length;
@@ -274,7 +242,6 @@ internal sealed class ShapedLineCache : IDisposable
         foreach (var e in _lru) e.Line.Dispose();
         _lru.Clear();
         _map.Clear();
-        _pendingColors.Clear();
         _chars = 0;
     }
 
@@ -310,7 +277,23 @@ internal sealed class ShapedLineCache : IDisposable
     private bool IsProtected(Entry e) =>
         e.Frame == _frame || (e.Key.Version == _visibleVersion && e.Key.Row >= _visibleFirst && e.Key.Row < _visibleEnd);
 
-    private static ShapedLine Shape(DisplayLine line, ShapingSettings s, ILineLabels? labels, IReadOnlyList<ColorSpan> colors)
+    /// <summary>The layout of <paramref name="line"/> without syntax colours (made once, kept with the row).</summary>
+    public TextLayout PlainLayout(ShapedLine line)
+    {
+        if (line.Plain is { } plain) return plain;
+        var s = _settings ?? throw new InvalidOperationException("Settings not set.");
+        var (normal, dim, paragraph) = Styles(s);
+        return line.Plain = Layout(line.Text, line.MarkerStart, new RunStyles(normal, dim, [], s), paragraph);
+    }
+
+    private static (TextRunProperties Normal, TextRunProperties Dim, LineParagraphProperties Paragraph) Styles(ShapingSettings s)
+    {
+        var normal = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.Foreground);
+        var dim = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.DimForeground);
+        return (normal, dim, new LineParagraphProperties(normal, s.LineHeight, s.TabWidth * s.CharWidth));
+    }
+
+    private static ShapedLine Shape(DisplayLine line, ShapingSettings s, ILineLabels? labels)
     {
         string text = line.Text;
         int markerStart = -1;
@@ -319,10 +302,8 @@ internal sealed class ShapedLineCache : IDisposable
             markerStart = text.Length;
             text += string.Format(CultureInfo.InvariantCulture, DisplayText.TruncationFormat, line.FullByteLength);
         }
-        var normal = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.Foreground);
-        var dim = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.DimForeground);
-        var paragraph = new LineParagraphProperties(normal, s.LineHeight, s.TabWidth * s.CharWidth);
-        var styles = new RunStyles(normal, dim, colors, s);
+        var (normal, dim, paragraph) = Styles(s);
+        var styles = new RunStyles(normal, dim, line.Colors ?? [], s);
         var layout = Layout(text, markerStart, styles, paragraph);
 
         var gutter = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.GutterForeground);
@@ -332,7 +313,7 @@ internal sealed class ShapedLineCache : IDisposable
         // A blank label is laid out as a space: the row keeps the gutter font's baseline (TextOffsetY).
         var lineNumber = new TextLayout(new LineSource(number.Length == 0 ? " " : number, -1, new RunStyles(gutter, gutter, [], s), null),
             new LineParagraphProperties(gutter, s.LineHeight, 0));
-        return new ShapedLine(line, text, markerStart, layout, lineNumber, number, colors);
+        return new ShapedLine(line, text, markerStart, layout, lineNumber, number);
     }
 
     /// <summary>

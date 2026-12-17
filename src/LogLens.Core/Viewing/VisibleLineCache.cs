@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting.Syntax;
 
 namespace LogLens.Core.Viewing;
 
@@ -15,6 +16,10 @@ namespace LogLens.Core.Viewing;
 /// entries are evicted while either the row capacity or the char budget (UTF-16 chars of the stored texts,
 /// spec §11 memory) is exceeded; one line larger than the budget is still kept alone. The last document line (which can still grow) is dropped on every
 /// <see cref="IRowSource.Changed"/> and refetched on the next miss.
+/// <para>With a <see cref="Colorizer"/>, each batch also colours its lines on the pool (<see cref="DisplayLine.Colors"/>),
+/// one <see cref="ISyntaxColorizer.ColorizeRange(ITextDocument, long, IReadOnlyList{string}, IReadOnlyList{bool}, SyntaxState?)"/>
+/// call per run of consecutive document lines; a run that follows a stored line of the previous document line starts
+/// from that line's end state, with no look-back. Changing the colorizer invalidates the cache.</para>
 /// </summary>
 public sealed class VisibleLineCache : IDisposable
 {
@@ -29,7 +34,7 @@ public sealed class VisibleLineCache : IDisposable
 
     private readonly record struct Key(long Version, long Generation, long Row);
 
-    private sealed record Entry(Key Key, DisplayLine Line, bool Open);
+    private sealed record Entry(Key Key, DisplayLine Line, bool Open, SyntaxState? EndState = null);
 
     private readonly record struct Window(long First, int Count, long Version, long Generation)
     {
@@ -53,6 +58,7 @@ public sealed class VisibleLineCache : IDisposable
     private long _epoch;            // incremented by Invalidate/Dispose: batches read before are dropped
     private long _requestStamp;     // incremented whenever a newer window starts waiting
     private Window? _pending, _inFlight;
+    private ISyntaxColorizer? _colorizer;
     private bool _running;
     private volatile bool _disposed;
     private int _batches;
@@ -76,6 +82,23 @@ public sealed class VisibleLineCache : IDisposable
         _version = rows.Version;
         _gen = _generation();
         _rows.Changed += OnRowsChanged;
+    }
+
+    /// <summary>Colours the fetched lines (null: uncoloured, <see cref="DisplayLine.Colors"/> null). Assigning another
+    /// colorizer drops every entry: later misses fetch the lines again, coloured by it.</summary>
+    public ISyntaxColorizer? Colorizer
+    {
+        get { lock (_gate) return _colorizer; }
+        set
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_colorizer, value)) return;
+                _colorizer = value;
+                _epoch++;
+                Clear();
+            }
+        }
     }
 
     /// <summary>Raised on a pool thread after a batch of lines was stored.</summary>
@@ -177,6 +200,7 @@ public sealed class VisibleLineCache : IDisposable
         while (true)
         {
             Window w;
+            ISyntaxColorizer? colorizer;
             long version = _rows.Version, gen = _generation(), stamp, epoch, request;
             var missing = new List<long>();
             lock (_gate)
@@ -193,6 +217,7 @@ public sealed class VisibleLineCache : IDisposable
                 stamp = _changeStamp;
                 epoch = _epoch;
                 request = Interlocked.Read(ref _requestStamp);
+                colorizer = _colorizer;
                 SyncKeySpace(version, gen);
                 for (long r = w.First; r < w.End; r++)
                     if (!_map.ContainsKey(new Key(version, gen, r))) missing.Add(r);
@@ -202,6 +227,7 @@ public sealed class VisibleLineCache : IDisposable
             try
             {
                 Read(missing, version, gen, fetched, epoch, request);
+                if (colorizer is not null) Colorize(colorizer, fetched);
             }
             catch (Exception ex)
             {
@@ -255,6 +281,56 @@ public sealed class VisibleLineCache : IDisposable
             var line = new DisplayLine(row, docLine, DisplayText.ForDisplay(t.Text), t.IsTruncated, full);
             into.Add(new Entry(new Key(version, gen, row), line, open));
             chars += line.Text.Length;
+        }
+    }
+
+    /// <summary>Colours <paramref name="fetched"/> (rows in ascending order) in runs of consecutive document lines.</summary>
+    private void Colorize(ISyntaxColorizer colorizer, List<Entry> fetched)
+    {
+        for (int start = 0, end; start < fetched.Count; start = end)
+        {
+            end = start + 1;
+            while (end < fetched.Count && fetched[end].Line.DocumentLine == fetched[end - 1].Line.DocumentLine + 1) end++;
+            ColorizeRun(colorizer, fetched, start, end);
+        }
+    }
+
+    private void ColorizeRun(ISyntaxColorizer colorizer, List<Entry> fetched, int start, int end)
+    {
+        var first = fetched[start];
+        SyntaxState? startState = null;
+        lock (_gate)
+        {
+            // The stored row before the run shows the previous document line: carry its end state.
+            if (_map.TryGetValue(first.Key with { Row = first.Key.Row - 1 }, out var before)
+                && before.Value.Line.DocumentLine == first.Line.DocumentLine - 1)
+                startState = before.Value.EndState;
+        }
+        int count = end - start;
+        var texts = new string[count];
+        var cut = new bool[count];
+        for (int k = 0; k < count; k++)
+        {
+            texts[k] = fetched[start + k].Line.Text;
+            cut[k] = fetched[start + k].Line.Truncated;
+        }
+        SyntaxRange? range;
+        try
+        {
+            range = colorizer.ColorizeRange(_doc, first.Line.DocumentLine, texts, cut, startState);
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            range = null;   // the look-back could not read the document: shown uncoloured
+        }
+        for (int k = 0; k < count; k++)
+        {
+            var e = fetched[start + k];
+            fetched[start + k] = e with
+            {
+                Line = e.Line with { Colors = range?.Spans[k] ?? [] },
+                EndState = range?.EndStates[k],
+            };
         }
     }
 
