@@ -21,4 +21,12 @@ public interface ISyntaxColorizer
 
     /// <summary>The spans of <c>lines[index]</c>, e.g. the lines of a formatted payload.</summary>
     IReadOnlyList<ColorSpan> Colorize(IReadOnlyList<string> lines, int index);
+
+    /// <summary>The spans of consecutive lines: <c>texts[k]</c> is the visible text of line
+    /// <c><paramref name="firstLine"/> + k</c> of <paramref name="doc"/>. Looks back once, for the first line, then
+    /// lexes forward through all of them: colour a viewport with one call.</summary>
+    IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(ITextDocument doc, long firstLine, IReadOnlyList<string> texts);
+
+    /// <summary>The spans of <c>lines[first]</c> … <c>lines[first + count − 1]</c>, with one look-back.</summary>
+    IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(IReadOnlyList<string> lines, int first, int count);
 }

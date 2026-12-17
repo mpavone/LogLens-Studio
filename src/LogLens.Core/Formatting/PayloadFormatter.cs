@@ -11,11 +11,16 @@ public sealed record FormattedPayload(DocumentFormat Format, int Start, int Leng
 /// "Format line": finds the longest complete JSON object/array or XML element inside one line and formats it.
 /// <para>
 /// Cheap extent scanners run first, from each <c>{</c>, <c>[</c> and element-starting <c>&lt;</c> within the first
-/// <see cref="MaxScanChars"/> chars: JSON brackets are matched aware of strings and escapes, XML tags are balanced
+/// <see cref="MaxScanChars"/> chars: JSON brackets are matched aware of strings, escapes and comments, and a bracket
+/// pair holding a char outside strings and comments that JSON cannot hold there (e.g. a letter other than those of
+/// <c>true</c>/<c>false</c>/<c>null</c>, as in log tags like <c>[pool-1]</c>) is rejected with every pair around it;
+/// XML tags are balanced
 /// (names matched) aware of quoted attribute values, comments, CDATA and processing instructions. One scan resolves
 /// every candidate it meets outside strings/markup (their scans would run in step with it: same matches, same
 /// failure), so only candidates hidden in strings, attribute values or comments start a scan of their own, and those
-/// inside the longest extent found so far are skipped. At most <see cref="MaxScans"/> scans run, which bounds the work
+/// inside the longest extent found so far are skipped. A search for a closer (<c>*/</c>, <c>--&gt;</c>, <c>]]&gt;</c>,
+/// <c>?&gt;</c>, a quote) that found none is remembered for the run, so a later scan reaching it from further on fails
+/// at once instead of searching to the end of the line again. At most <see cref="MaxScans"/> scans run, which bounds the work
 /// on pathological lines (e.g. a megabyte of <c>{}</c> pairs). The real formatter then runs on the longest extents
 /// only, at most <see cref="MaxAttempts"/> of them, longest first (ties: leftmost); the first that formats without
 /// error wins.
@@ -34,7 +39,9 @@ public static class PayloadFormatter
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    /// <summary>The longest JSON value / XML element in <paramref name="line"/>, formatted; null when none.</summary>
+    /// <summary>The longest JSON value / XML element in <paramref name="line"/>, formatted; null when none.
+    /// <b>Call it off the UI thread:</b> on a long line it scans up to <see cref="MaxScanChars"/> chars and runs the
+    /// formatter synchronously.</summary>
     public static FormattedPayload? TryFormat(string line, FormatOptions options)
     {
         ArgumentNullException.ThrowIfNull(line);
@@ -53,7 +60,9 @@ public static class PayloadFormatter
 
     private static List<string>? Format(ReadOnlySpan<char> payload, DocumentFormat format, FormatOptions options)
     {
-        var source = SourceText.FromUtf8(Utf8.GetBytes(payload.ToArray()));
+        byte[] utf8 = new byte[Utf8.GetByteCount(payload)];
+        Utf8.GetBytes(payload, utf8);
+        var source = SourceText.FromUtf8(utf8);
         var sink = new PayloadSink();
         Task run = format == DocumentFormat.Json
             ? new JsonFormatter().FormatAsync(source, sink, options, null, CancellationToken.None)
@@ -96,9 +105,13 @@ public static class PayloadFormatter
         /// <summary>Candidates already met by a scan (their outcome is known).</summary>
         protected BitArray Resolved { get; private set; } = new(0);
 
+        /// <summary>Per closer, the lowest index a search for it started from and found none (this run).</summary>
+        private readonly Dictionary<string, int> _noCloserFrom = new(StringComparer.Ordinal);
+
         public void Run(ReadOnlySpan<char> text)
         {
             Resolved = new BitArray(text.Length);
+            _noCloserFrom.Clear();
             int scans = 0;
             for (int i = 0; i < text.Length && scans < MaxScans; i++)
             {
@@ -110,6 +123,17 @@ public static class PayloadFormatter
         }
 
         protected abstract bool IsCandidate(ReadOnlySpan<char> text, int i);
+
+        /// <summary>The index of the first <paramref name="closer"/> at or after <paramref name="from"/>, -1 when
+        /// none; a failed search is remembered, so searches from there on fail without scanning.</summary>
+        protected int FindCloser(ReadOnlySpan<char> text, int from, string closer)
+        {
+            if (_noCloserFrom.TryGetValue(closer, out int none) && from >= none) return -1;
+            int at = from >= text.Length ? -1 : text[from..].IndexOf(closer, StringComparison.Ordinal);
+            if (at >= 0) return from + at;
+            _noCloserFrom[closer] = _noCloserFrom.TryGetValue(closer, out none) ? Math.Min(none, from) : from;
+            return -1;
+        }
 
         /// <summary>Scans from candidate <paramref name="start"/> until it closes or fails; offers every extent closed
         /// on the way and marks every candidate met.</summary>
@@ -151,9 +175,23 @@ public static class PayloadFormatter
                         Best.Offer(DocumentFormat.Json, open, i + 1);
                         if (_open.Count == 0) return;
                         break;
+                    case '/':
+                        if (i + 1 >= text.Length || text[i + 1] != '*') return;   // "//" runs to the line end
+                        int close = FindCloser(text, i + 2, "*/");
+                        if (close < 0) return;
+                        i = close + 1;
+                        break;
+                    default:
+                        if (!IsJsonChar(c)) return;   // not JSON: every open pair fails
+                        break;
                 }
             }
         }
+
+        /// <summary>A char JSON can hold outside strings and comments besides brackets and quotes.</summary>
+        private static bool IsJsonChar(char c) =>
+            c is ',' or ':' or '-' or '+' or '.' or 'E' or 't' or 'r' or 'u' or 'e' or 'f' or 'a' or 'l' or 's' or 'n'
+            || char.IsAsciiDigit(c) || char.IsWhiteSpace(c);
     }
 
     private sealed class XmlScanner(Longest best) : Scanner(best)
@@ -210,17 +248,17 @@ public static class PayloadFormatter
         }
 
         /// <summary>Moves past <paramref name="closer"/> searched from <c>i + skip</c>; false when it is missing.</summary>
-        private static bool Skip(ReadOnlySpan<char> text, ref int i, int skip, string closer)
+        private bool Skip(ReadOnlySpan<char> text, ref int i, int skip, string closer)
         {
-            int at = text[(i + skip)..].IndexOf(closer, StringComparison.Ordinal);
+            int at = FindCloser(text, i + skip, closer);
             if (at < 0) return false;
-            i += skip + at + closer.Length;
+            i = at + closer.Length;
             return true;
         }
 
         /// <summary>The index just past the tag's <c>&gt;</c> (quoted values skipped), -1 when the tag does not end
         /// or holds a <c>&lt;</c>; <paramref name="empty"/>: it ends with <c>/&gt;</c>.</summary>
-        private static int TagEnd(ReadOnlySpan<char> text, int i, out bool empty)
+        private int TagEnd(ReadOnlySpan<char> text, int i, out bool empty)
         {
             empty = false;
             for (; i < text.Length; i++)
@@ -228,9 +266,9 @@ public static class PayloadFormatter
                 char c = text[i];
                 if (c is '"' or '\'')
                 {
-                    int close = text[(i + 1)..].IndexOf(c);
+                    int close = FindCloser(text, i + 1, c == '"' ? "\"" : "'");
                     if (close < 0) return -1;
-                    i += close + 1;
+                    i = close;
                 }
                 else if (c == '<')
                 {

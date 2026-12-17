@@ -19,11 +19,19 @@ public sealed class XmlColorizer : SyntaxColorizer
     private const int DoubleQuoted = 7;     // an attribute value in a tag
     private const int SingleQuoted = 8;
 
-    private protected override bool HasMarker(string text) =>
-        text.Contains("<!", StringComparison.Ordinal) || text.Contains("<?", StringComparison.Ordinal)
-        || text.Contains("-->", StringComparison.Ordinal) || text.Contains("]]>", StringComparison.Ordinal)
-        || text.Contains("?>", StringComparison.Ordinal)
-        || (text.Contains('<') && Lex(text, Content, null) != Content);   // a tag left open
+    /// <summary>Lexer-free: a construct opener or closer, a tag left open (no <c>&gt;</c> after the last
+    /// <c>&lt;</c>) or an odd number of either quote (a value left open or closed here).</summary>
+    private protected override bool HasMarker(string text)
+    {
+        if (text.Contains("<!", StringComparison.Ordinal) || text.Contains("<?", StringComparison.Ordinal)
+            || text.Contains("-->", StringComparison.Ordinal) || text.Contains("]]>", StringComparison.Ordinal)
+            || text.Contains("?>", StringComparison.Ordinal))
+            return true;
+        int lt = text.LastIndexOf('<');
+        if (lt >= 0 && text.IndexOf('>', lt) < 0) return true;
+        ReadOnlySpan<char> span = text;
+        return (span.Count('"') & 1) != 0 || (span.Count('\'') & 1) != 0;
+    }
 
     private protected override bool LooksOutside(string text)
     {

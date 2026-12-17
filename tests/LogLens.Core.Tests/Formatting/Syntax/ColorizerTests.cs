@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using LogLens.Core.Documents;
 using LogLens.Core.Formatting;
 using LogLens.Core.Formatting.Syntax;
@@ -178,5 +179,65 @@ public class ColorizerTests
         for (int i = 0; i < lines.Length; i++)
             Assert.Equal(Json.Colorize(lines, i), Json.Colorize(doc, i, lines[i]));
         Assert.Equal([new ColorSpan(0, 7, TokenClass.Comment)], Json.Colorize(doc, 2, lines[2]));
+    }
+
+    [Fact]
+    public void ColorizeRange_MatchesSingleLines()
+    {
+        string[] lines = ["<r>", "  <!-- a", "<b>x</b>", "-->", "  <a b=\"1", "two\"", "   c='3'>t</a>",
+            new FormatError(0, 1, "bad").ToLineText("XML"), "raw <x>", "</r>"];
+
+        var range = Xml.ColorizeRange(lines, 1, lines.Length - 1);
+        Assert.Equal(lines.Length - 1, range.Count);
+        for (int k = 0; k < range.Count; k++) Assert.Equal(Xml.Colorize(lines, k + 1), range[k]);
+    }
+
+    [Fact]
+    public void ColorizeRange_UnknownStart_ColoursFromTheFirstAnchor()
+    {
+        string[] lines = ["<r>", "<!--", .. Enumerable.Repeat("text", ISyntaxColorizer.MaxBackLines + 10), "-->",
+            "  <?pi x?>", "  <a/>", "</r>"];
+        int first = lines.Length - 5;
+
+        var range = Xml.ColorizeRange(lines, first, 5);
+        Assert.Empty(range[0]);                                     // inside the comment, beyond the look-back
+        Assert.Empty(range[1]);                                     // "-->" does not look like an anchor
+        Assert.Contains(new ColorSpan(4, 2, TokenClass.ElementName), range[2]);   // "  <?pi x?>" anchors
+        Assert.Contains(new ColorSpan(3, 1, TokenClass.ElementName), range[3]);
+        for (int k = 0; k < range.Count; k++) Assert.Equal(Xml.Colorize(lines, first + k), range[k]);
+    }
+
+    [Fact]
+    public void XmlColorizer_FalseAnchorInsideCdata_IsBestEffort()
+    {
+        // Documented limit: a continuation line of a multi-line CDATA (or comment) holding XML that starts with '<'
+        // and contains a marker ("<?", "<!", "]]>") looks like formatter output starting outside, so lines from it on
+        // are coloured as markup until the construct ends.
+        string[] lines = ["<r>", "  <![CDATA[", "inner text", "<?xml version=\"1.0\"?>", "<inner/>", "]]>", "</r>"];
+
+        Assert.Equal([("inner text", TokenClass.String)], Spans(Xml, lines, 2));
+        Assert.Contains(("inner", TokenClass.ElementName), Spans(Xml, lines, 4));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ColorizeRange_Viewport_WithinBudget(bool xml)
+    {
+        string body = xml ? "  <item id=\"1\">value</item>" : "  {\"id\": 1, \"v\": \"x\"},";
+        string[] lines = [xml ? "<r>" : "[", .. Enumerable.Repeat(body, 5000), xml ? "</r>" : "]"];
+        using var file = TempFile.WithText(string.Join("\n", lines) + "\n");
+        using var doc = LogDocument.Open(file.Path, Manual);
+        await doc.WaitForIndexAsync(Ct);
+        ISyntaxColorizer colorizer = xml ? Xml : Json;
+        string[] viewport = lines[3000..3060];
+        colorizer.ColorizeRange(doc, 2000, viewport);   // warm up (code and the document's block cache)
+
+        var watch = Stopwatch.StartNew();
+        var spans = colorizer.ColorizeRange(doc, 3000, viewport);
+        watch.Stop();
+
+        Assert.All(spans, s => Assert.NotEmpty(s));
+        Assert.True(watch.Elapsed.TotalMilliseconds <= TimeBudget.Ms(5), $"{watch.Elapsed.TotalMilliseconds:F1} ms");
     }
 }

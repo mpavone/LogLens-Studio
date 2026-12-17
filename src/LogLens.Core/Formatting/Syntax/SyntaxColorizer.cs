@@ -12,7 +12,14 @@ namespace LogLens.Core.Formatting.Syntax;
 /// line 0 is the anchor; the lines from the anchor to L − 1 are then lexed forward from state 0. Lines without markers
 /// cannot open or close a construct, so when the window holds no marker line at all and L − 1 looks like formatter
 /// output, L starts outside (the common case of a long document without comments). Otherwise, with no anchor in the
-/// window, the line is left uncoloured.
+/// window, the line is left uncoloured. <see cref="ColorizeRange(ITextDocument, long, IReadOnlyList{string})"/> looks back
+/// once for its first line and lexes forward through the rest.
+/// </para>
+/// <para>
+/// Best effort, by design: a line inside a construct that looks like formatter output and holds a marker is taken as
+/// an anchor, e.g. a continuation line of a multi-line XML comment or CDATA section holding XML that starts with
+/// <c>&lt;</c> and contains <c>&lt;?</c>, <c>&lt;!</c> or <c>]]&gt;</c>, or a JSON block-comment line starting like a
+/// value and containing <c>/*</c>; lines from it on are coloured as markup until the construct ends.
 /// </para>
 /// </summary>
 public abstract class SyntaxColorizer : ISyntaxColorizer
@@ -25,16 +32,29 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
 
     public IReadOnlyList<ColorSpan> Colorize(ITextDocument doc, long line, string text)
     {
-        ArgumentNullException.ThrowIfNull(doc);
-        return Colorize(i => doc.TryGetLine(i, out LineText t) ? t.Text : null, line, text);
+        ArgumentNullException.ThrowIfNull(text);
+        return ColorizeRange(doc, line, [text])[0];
     }
 
-    public IReadOnlyList<ColorSpan> Colorize(IReadOnlyList<string> lines, int index)
+    public IReadOnlyList<ColorSpan> Colorize(IReadOnlyList<string> lines, int index) => ColorizeRange(lines, index, 1)[0];
+
+    public IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(ITextDocument doc, long firstLine,
+        IReadOnlyList<string> texts)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(texts);
+        return ColorizeRange(i => doc.TryGetLine(i, out LineText t) ? t.Text : null, firstLine, texts);
+    }
+
+    public IReadOnlyList<IReadOnlyList<ColorSpan>> ColorizeRange(IReadOnlyList<string> lines, int first, int count)
     {
         ArgumentNullException.ThrowIfNull(lines);
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, lines.Count);
-        return Colorize(i => i >= 0 && i < lines.Count ? lines[(int)i] : null, index, lines[index]);
+        ArgumentOutOfRangeException.ThrowIfNegative(first);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, lines.Count - first);
+        var texts = new string[count];
+        for (int k = 0; k < count; k++) texts[k] = lines[first + k];
+        return ColorizeRange(i => i >= 0 && i < lines.Count ? lines[(int)i] : null, first, texts);
     }
 
     /// <summary>Lexes <paramref name="text"/> from <paramref name="state"/>, adding its spans in order to
@@ -62,16 +82,34 @@ public abstract class SyntaxColorizer : ISyntaxColorizer
 
     private static bool IsErrorLine(string text) => text.StartsWith(ErrorPrefix, StringComparison.Ordinal);
 
-    private IReadOnlyList<ColorSpan> Colorize(Func<long, string?> getLine, long line, string text)
+    /// <summary>Colours <paramref name="texts"/> from the state looked back for <paramref name="firstLine"/>. While
+    /// that state is unknown, lines stay uncoloured until one anchors (an error line, or a marker line that looks
+    /// outside).</summary>
+    private List<IReadOnlyList<ColorSpan>> ColorizeRange(Func<long, string?> getLine, long firstLine,
+        IReadOnlyList<string> texts)
     {
-        ArgumentNullException.ThrowIfNull(text);
-        if (text.Length == 0) return [];
-        if (IsErrorLine(text)) return [new ColorSpan(0, text.Length, TokenClass.Error)];
-        int? state = StartState(getLine, line);
-        if (state is null) return [];
-        var spans = new List<ColorSpan>();
-        Lex(text, state.Value, spans);
-        return spans;
+        var result = new List<IReadOnlyList<ColorSpan>>(texts.Count);
+        int? state = StartState(getLine, firstLine);
+        foreach (string text in texts)
+        {
+            ArgumentNullException.ThrowIfNull(text, nameof(texts));
+            if (IsErrorLine(text))
+            {
+                result.Add([new ColorSpan(0, text.Length, TokenClass.Error)]);
+                state = 0;
+                continue;
+            }
+            if (state is null && HasMarker(text) && LooksOutside(text)) state = 0;
+            if (state is null)
+            {
+                result.Add([]);
+                continue;
+            }
+            var spans = new List<ColorSpan>();
+            state = Lex(text, state.Value, spans);
+            result.Add(spans);
+        }
+        return result;
     }
 
     private int? StartState(Func<long, string?> getLine, long line)

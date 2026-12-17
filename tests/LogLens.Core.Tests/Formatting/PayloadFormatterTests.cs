@@ -80,6 +80,30 @@ public class PayloadFormatterTests
     public void Payload_None(string line) => Assert.Null(PayloadFormatter.TryFormat(line, Two));
 
     [Fact]
+    public void Payload_LogTagsLongerThanThePayload_DoNotHideIt()
+    {
+        const string line = "[2026-12-17 10:00:00.123] [pool-1-thread-3] [com.example.OrderService] [corr-1234567890] " +
+            "payload={\"id\":5}";
+        var payload = PayloadFormatter.TryFormat(line, Two);
+
+        Assert.NotNull(payload);
+        Assert.Equal(DocumentFormat.Json, payload.Format);
+        Assert.Equal(line.IndexOf('{'), payload.Start);
+        Assert.Equal(["{", "  \"id\": 5", "}"], payload.Lines);
+    }
+
+    [Fact]
+    public void Payload_CommentsInJson_DoNotEndTheValue()
+    {
+        const string line = "x {\"a\":1 /* } */} y";
+        var payload = PayloadFormatter.TryFormat(line, Two);
+
+        Assert.NotNull(payload);
+        Assert.Equal(2, payload.Start);
+        Assert.Equal(line.Length - 4, payload.Length);
+    }
+
+    [Fact]
     public void Payload_BracesInsideStrings_AreIgnored()
     {
         const string line = "x {\"a\":\"}{]\",\"b\":[\"[\"]} y";
@@ -130,6 +154,12 @@ public class PayloadFormatterTests
     [InlineData("\"{")]
     [InlineData("<a>")]
     [InlineData("<a/>")]
+    [InlineData("<a><!--")]
+    [InlineData("<a><![CDATA[")]
+    [InlineData("<a><?")]
+    [InlineData("<a x=\"")]
+    [InlineData("{/*")]
+    [InlineData("{\"[}\"")]
     public void Payload_OneMiBOfBraces_WithinTarget(string unit)
     {
         var text = new StringBuilder();
