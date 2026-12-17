@@ -549,6 +549,42 @@ public sealed class FormattedViewToggleTests : IDisposable
     });
 
     [Fact]
+    public void SaveFormattedAs_OntoALinkToTheSource_LeavesTheSourceIntact() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("s.json", "{\"a\":1}\n");
+        string link = Path.Combine(_dir, "link.json");
+        File.CreateSymbolicLink(link, path);
+        var dialogs = new FakeDialogs { ExportTarget = link };
+        var (main, _) = await OpenAsync(path, dialogs: dialogs);
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+
+        await main.SaveFormattedAsCommand.ExecuteAsync(null);
+        Assert.Equal("{\"a\":1}\n", File.ReadAllText(path));
+        Assert.Equal("{\n  \"a\": 1\n}\n", File.ReadAllText(link));   // the link was replaced by the saved file
+        Assert.Null(new FileInfo(link).LinkTarget);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void SaveFormattedAs_Failing_LeavesTheExistingTargetIntact() => HeadlessApp.RunAsync(async () =>
+    {
+        string target = NewFile("existing.json", "keep me");
+        var prompt = new FakePrompt();
+        var dialogs = new FakeDialogs { ExportTarget = target };
+        var (main, _) = await OpenAsync(NewFile("s.json", "{\"a\":[1,2]}\n"), prompt: prompt, dialogs: dialogs);
+        main.WrapSaveStream = s => new FullDiskStream(s, 4);
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+
+        await main.SaveFormattedAsCommand.ExecuteAsync(null);
+        Assert.Equal("keep me", File.ReadAllText(target));
+        Assert.Contains(prompt.Messages, m => m.Message == $"Cannot save {target}: {FullDiskStream.Message}");
+        Assert.Equal(["existing.json", "s.json"], Directory.GetFiles(_dir).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void FeatureTurnedOff_SwitchesBack() => HeadlessApp.RunAsync(async () =>
     {
         var (main, source) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));

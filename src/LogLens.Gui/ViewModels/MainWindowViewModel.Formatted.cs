@@ -203,7 +203,8 @@ public partial class MainWindowViewModel
     private bool CanReformat() =>
         SelectedTab?.Session is { } s && (s.IsStale || s.StopReason is not null || s.Completion.IsFaulted);
 
-    /// <summary>File › Save Formatted As…: copies the complete formatted copy to a file the user picks.</summary>
+    /// <summary>File › Save Formatted As…: copies the complete formatted copy to a file the user picks (through a
+    /// temporary file moved over it, as exports are written).</summary>
     [RelayCommand(CanExecute = nameof(CanSaveFormattedAs))]
     private async Task SaveFormattedAs()
     {
@@ -235,7 +236,7 @@ public partial class MainWindowViewModel
         }
         try
         {
-            await Task.Run(() => CopyShared(copy, target));
+            await Task.Run(() => ExportService.CopyFile(copy, full, WrapSaveStream));
             StatusMessage = $"Saved {target}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -246,11 +247,6 @@ public partial class MainWindowViewModel
 
     private bool CanSaveFormattedAs() => SelectedTab?.Session is { IsComplete: true };
 
-    /// <summary>Copies a file another handle may still write (a JSON Lines copy keeps growing).</summary>
-    private static void CopyShared(string from, string to)
-    {
-        using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
-        using var output = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
-        input.CopyTo(output);
-    }
+    /// <summary>Test seam: wraps the stream Save Formatted As writes (a failing disk).</summary>
+    internal Func<Stream, Stream>? WrapSaveStream { get; set; }
 }
