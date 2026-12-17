@@ -111,8 +111,9 @@ public partial class MainWindowViewModel : ObservableObject
             return null;
         }
         Tabs.Add(tab);
+        AddRecent(full);   // before the detection: the format override of the file is looked up in the settings
+        ConfigureFormat(tab);
         SelectedTab = tab;
-        AddRecent(full);
         return tab;
     }
 

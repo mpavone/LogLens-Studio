@@ -277,6 +277,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 UpdateStatus();
                 break;
             case DocumentChangeKind.Reloaded:
+                RedetectFormat();
                 ShowModified();
                 DropFindAllResults();
                 _rowsVersion = Rows.Version;
@@ -288,6 +289,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
+                RedetectFormat();
                 DropFindAllResults();
                 _rowsVersion = Rows.Version;
                 _restoreRow = null;

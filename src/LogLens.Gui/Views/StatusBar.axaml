@@ -22,6 +22,11 @@
     <TextBlock Text="{Binding Size}" />
     <TextBlock Text="{Binding Encoding}" />
     <TextBlock Text="{Binding LineEnding}" />
+    <!-- The detected format; a click toggles the formatted view. -->
+    <Button Content="{Binding FormatLabel}" Padding="0" Margin="0,0,16,0" VerticalAlignment="Center"
+            Background="Transparent" BorderThickness="0" ToolTip.Tip="Toggle the formatted view (Ctrl+Shift+B)"
+            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ToggleFormattedViewCommand, FallbackValue={x:Null}}"
+            IsVisible="{Binding FormatLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <!-- LogLens never locks files: the read mode is shown only when it is Detached. -->
     <TextBlock Text="{Binding ReadMode}" ToolTip.Tip="Detached: LogLens keeps no handle open between reads"
                IsVisible="{Binding ReadMode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

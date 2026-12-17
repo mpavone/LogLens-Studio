@@ -53,6 +53,23 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string? _navigation;
 
+    /// <summary>The detected format ("JSON", "JSON Lines", "XML", "YAML", "CSV ;", "TSV"); null = Text or the
+    /// formatted view is off.</summary>
+    [ObservableProperty]
+    private string? _formatLabel;
+
+    /// <summary>The status bar text of a detection; null for Text and for no detection.</summary>
+    public static string? LabelFor(LogLens.Core.Formatting.FormatDetection? format) => format?.Format switch
+    {
+        LogLens.Core.Formatting.DocumentFormat.Json => "JSON",
+        LogLens.Core.Formatting.DocumentFormat.JsonLines => "JSON Lines",
+        LogLens.Core.Formatting.DocumentFormat.Xml => "XML",
+        LogLens.Core.Formatting.DocumentFormat.Yaml => "YAML",
+        LogLens.Core.Formatting.DocumentFormat.Csv => "CSV " + format.Delimiter,
+        LogLens.Core.Formatting.DocumentFormat.Tsv => "TSV",
+        _ => null,
+    };
+
     /// <summary>Reads the document's current state (cheap: no I/O).</summary>
     public void Update(LogDocument doc, bool follow)
     {
