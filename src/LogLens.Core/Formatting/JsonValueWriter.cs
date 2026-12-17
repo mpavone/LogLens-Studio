@@ -7,8 +7,10 @@ namespace LogLens.Core.Formatting;
 /// any size. A byte-level lexer and state machine of its own: no recursion, no token held whole (a long string or
 /// comment goes to the sink in <see cref="IFormatSink.WriteLinePart"/> pieces), so memory stays bounded on any input.
 /// Token bytes are copied unchanged. Layout: <c>{</c>/<c>[</c> end their line, one member or element per line,
-/// <c>}</c>/<c>]</c> on their own line at the parent depth, empty containers on one line, each comment on its own
-/// line(s) at the depth where it appears; a comment met while a line is still open follows that line.
+/// <c>}</c>/<c>]</c> on their own line at the parent depth, empty containers on one line, indentation capped at
+/// <see cref="FormatOptions.MaxIndentLevels"/> levels. A comment after a value on the same source line stays at the
+/// end of that value's line (after its comma); any other comment goes on its own line(s) at the depth where it
+/// appears, after the line that was open when it was met.
 /// </summary>
 internal sealed class JsonValueWriter
 {
@@ -38,7 +40,8 @@ internal sealed class JsonValueWriter
 
     private enum Num : byte { Minus, Zero, Int, Dot, Frac, Exp, ExpSign, ExpDigits }
 
-    private readonly record struct Comment(int Start, int Length, int Depth, long Offset);
+    /// <summary>A held comment; a trailing one follows a value on the same source line and ends that value's line.</summary>
+    private readonly record struct Comment(int Start, int Length, int Depth, long Offset, bool Trailing);
 
     private readonly IFormatSink _sink;
     private readonly int _indent;
@@ -60,6 +63,11 @@ internal sealed class JsonValueWriter
     // Separators: a ',' was read and not yet placed / the previous item's comma is already written.
     private bool _commaPending;
     private bool _commaWritten;
+
+    // Trailing comments: a value ended and no LF was read since.
+    private bool _afterValue;
+    private bool _lfSinceValue;
+    private bool _commentTrailing;
 
     // The open output line.
     private readonly byte[] _line = new byte[LinePartBytes];
@@ -119,6 +127,7 @@ internal sealed class JsonValueWriter
             byte b = data[i];
             if (b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
             {
+                if (b == '\n') _lfSinceValue = true;
                 i++;
                 continue;
             }
@@ -167,7 +176,7 @@ internal sealed class JsonValueWriter
             Abort();
             return false;
         }
-        if (_lineOpen) EndLine();
+        if (_lineOpen) EndOpenLine(comma: false);
         FlushComments();
         return true;
     }
@@ -277,8 +286,7 @@ internal sealed class JsonValueWriter
         {
             if (_lineOpen)
             {
-                if (!_commaWritten) Append((byte)',');
-                EndLine();
+                EndOpenLine(comma: !_commaWritten);
             }
             else if (!_commaWritten)
             {
@@ -289,10 +297,11 @@ internal sealed class JsonValueWriter
         }
         else if (_lineOpen)
         {
-            EndLine();
+            EndOpenLine(comma: false);
         }
         _commaPending = false;
         _commaWritten = false;
+        _afterValue = false;
         FlushComments();
         StartLine(_depth, Offset(i));
     }
@@ -307,7 +316,7 @@ internal sealed class JsonValueWriter
         }
         else
         {
-            if (_lineOpen) EndLine();   // a trailing comma is dropped
+            if (_lineOpen) EndOpenLine(comma: false);   // a trailing comma is dropped
             FlushComments();
             StartLine(_depth, Offset(i));
             Append(b);
@@ -317,8 +326,12 @@ internal sealed class JsonValueWriter
         ValueDone();
     }
 
-    private void ValueDone() =>
+    private void ValueDone()
+    {
         _state = _depth == 0 ? State.AfterRoot : _stack[_depth - 1] == '{' ? State.ObjectNext : State.ArrayNext;
+        _afterValue = true;
+        _lfSinceValue = false;
+    }
 
     // ---- tokens ----------------------------------------------------------------------------------------------
 
@@ -481,6 +494,7 @@ internal sealed class JsonValueWriter
         _commentDepth = _depth;
         _commentOffset = Offset(i);
         _commentDirect = !_lineOpen;
+        _commentTrailing = !_commentDirect && _afterValue && !_lfSinceValue;
         if (_commentDirect) StartLine(_depth, _commentOffset);
         else _commentStart = _pendingLength;
         CommentAppend("/"u8, i);
@@ -579,7 +593,9 @@ internal sealed class JsonValueWriter
             return;
         }
         if (lineComment && _pendingLength > _commentStart && _pending[_pendingLength - 1] == '\r') _pendingLength--;
-        _comments.Add(new Comment(_commentStart, _pendingLength - _commentStart, _commentDepth, _commentOffset));
+        int length = _pendingLength - _commentStart;
+        if (_pending.AsSpan(_commentStart, length).Contains((byte)'\n')) _lfSinceValue = true;
+        _comments.Add(new Comment(_commentStart, length, _commentDepth, _commentOffset, _commentTrailing));
     }
 
     /// <summary>Writes the waiting comments (the open line has ended); a comment still being read continues on its
@@ -620,14 +636,38 @@ internal sealed class JsonValueWriter
     {
         if (_lineOpen)
         {
-            if (_commaPending && !_commaWritten)
-            {
-                Append((byte)',');
-                _commaWritten = true;
-            }
-            EndLine();
+            bool comma = _commaPending && !_commaWritten;
+            EndOpenLine(comma);
+            if (comma) _commaWritten = true;
         }
         FlushComments();
+    }
+
+    /// <summary>Ends the open line: the comma (when kept), then the trailing comments after one space each.</summary>
+    private void EndOpenLine(bool comma)
+    {
+        if (comma) Append((byte)',');
+        int trailing = 0;
+        while (trailing < _comments.Count && _comments[trailing].Trailing)
+        {
+            Comment c = _comments[trailing++];
+            Append((byte)' ');
+            ReadOnlySpan<byte> text = _pending.AsSpan(c.Start, c.Length);
+            int consumed = 0;
+            int lf;
+            while ((lf = text.IndexOf((byte)'\n')) >= 0)   // a block comment spanning lines continues below
+            {
+                Append(text[..lf]);
+                StripTrailingCr();
+                EndLine();
+                consumed += lf + 1;
+                text = text[(lf + 1)..];
+                StartLine(c.Depth, _exact ? c.Offset + consumed : c.Offset);
+            }
+            Append(text);
+        }
+        _comments.RemoveRange(0, trailing);
+        EndLine();
     }
 
     /// <summary>On an error: writes out everything read so far.</summary>
@@ -660,8 +700,8 @@ internal sealed class JsonValueWriter
         _lineLength = 0;
         _lineDepth = depth;
         _lineOffset = offset;
-        for (long spaces = (long)depth * _indent; spaces > 0; spaces -= Spaces.Length)
-            Append(Spaces.AsSpan(0, (int)Math.Min(spaces, Spaces.Length)));
+        for (int spaces = Math.Min(depth, FormatOptions.MaxIndentLevels) * _indent; spaces > 0; spaces -= Spaces.Length)
+            Append(Spaces.AsSpan(0, Math.Min(spaces, Spaces.Length)));
     }
 
     private void Append(byte b)

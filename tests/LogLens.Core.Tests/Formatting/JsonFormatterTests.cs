@@ -67,22 +67,36 @@ public class JsonFormatterTests
     public async Task Comments_Kept_TrailingCommas_Dropped()
     {
         var sink = await Format("{ /* c */ \"a\": 1, // t\n }");
-        Assert.Equal(["{", "  /* c */", "  \"a\": 1", "  // t", "}"], sink.Lines);
+        Assert.Equal(["{", "  /* c */", "  \"a\": 1 // t", "}"], sink.Lines);
         Assert.Empty(sink.Errors);
+    }
+
+    [Fact]
+    public async Task TrailingComment_FollowsTheKeptComma()
+    {
+        var sink = await Format("{\"a\": 1, // t\n \"b\": 2}");
+        Assert.Equal(["{", "  \"a\": 1, // t", "  \"b\": 2", "}"], sink.Lines);
+    }
+
+    [Fact]
+    public async Task CommentOnItsOwnSourceLine_StaysOnItsOwnLine()
+    {
+        var sink = await Format("[1,\n /* own */ 2 /* a\n b */, 3 /* x */\n // y\n]");
+        Assert.Equal(["[", "  1,", "  /* own */", "  2, /* a", "   b */", "  3 /* x */", "  // y", "]"], sink.Lines);
     }
 
     [Fact]
     public async Task Comments_BetweenMembers_KeepTheComma()
     {
         var sink = await Format("[1, // one\r\n2 /* two */, 3,]");
-        Assert.Equal(["[", "  1,", "  // one", "  2,", "  /* two */", "  3", "]"], sink.Lines);
+        Assert.Equal(["[", "  1, // one", "  2, /* two */", "  3", "]"], sink.Lines);
     }
 
     [Fact]
     public async Task Comments_AroundTheRoot_AndMultiLineBlockComment()
     {
         var sink = await Format("// head\n/* a\r\n   b */ {} // tail");
-        Assert.Equal(["// head", "/* a", "   b */", "{}", "// tail"], sink.Lines);
+        Assert.Equal(["// head", "/* a", "   b */", "{} // tail"], sink.Lines);
         Assert.Empty(sink.Errors);
     }
 
@@ -209,7 +223,21 @@ public class JsonFormatterTests
         Assert.Equal("maximum depth 100,000 exceeded", error.Message);
         Assert.Equal(depth - 1, error.SourceOffset);
         Assert.Equal(depth + 1, sink.LinesWritten);   // 99,999 opened arrays, the error line, the rest copied
-        Assert.Equal(2L * (depth - 2) + 1, sink.LongestLine);   // the last '[' is at depth 99,998
+        Assert.Equal(2L * FormatOptions.MaxIndentLevels + 1, sink.LongestLine);   // indentation capped at 64 levels
+        Assert.True(sink.BytesWritten < 20 * 1024 * 1024, $"{sink.BytesWritten:N0} bytes written");
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task Indentation_IsCappedAt64Levels_DepthIsNot(int indent)
+    {
+        const int level = 70;
+        var sink = await Format(new string('[', level) + "1" + new string(']', level), indent);
+        int line = sink.Lines.IndexOf(sink.Lines.Single(l => l.TrimStart() == "1"));
+        Assert.Equal(new string(' ', FormatOptions.MaxIndentLevels * indent) + "1", sink.Lines[line]);
+        Assert.Equal(level, sink.Depths[line]);
+        Assert.Equal(new string(' ', 63 * indent) + "[", sink.Lines[63]);   // level 63: still indented in full
     }
 
     [Fact]

@@ -19,6 +19,8 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
     public List<byte[]> RawChunks { get; } = [];
     public long LinesWritten { get; private set; }
     public long LongestLine { get; private set; }
+    /// <summary>Bytes of all lines, one LF each included.</summary>
+    public long BytesWritten { get; private set; }
     public int LinePartCalls { get; private set; }
 
     /// <summary>Called after each line with the new <see cref="LinesWritten"/>.</summary>
@@ -84,6 +86,7 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
             Offsets.Add(sourceOffset);
         }
         LongestLine = Math.Max(LongestLine, length);
+        BytesWritten += length + 1;
         LinesWritten++;
         OnLine?.Invoke(LinesWritten);
     }
