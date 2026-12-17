@@ -121,6 +121,7 @@ public partial class DocumentView : UserControl
         _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
         _pendingHorizontal = null;
         TextView.Document = vm?.Document;
+        TextView.LineLabels = vm?.LineLabels;
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;

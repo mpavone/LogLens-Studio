@@ -18,7 +18,8 @@ internal readonly record struct HighlightRect(int Start, int Length, Rect Bounds
 
 /// <summary>One row shaped for drawing: the text layout (display text plus the dim truncation marker, if any)
 /// and the gutter's line-number layout, plus the search highlights computed for it (<see cref="SetHighlights"/>).</summary>
-internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber)
+internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber,
+    string gutterText)
     : IDisposable
 {
     /// <summary>The display line this was shaped from (identity of the cache entry).</summary>
@@ -32,8 +33,11 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 
     public TextLayout Layout { get; } = layout;
 
-    /// <summary>1-based document line number, drawn right-aligned in the gutter.</summary>
+    /// <summary>1-based document line number (or the line's label), drawn right-aligned in the gutter.</summary>
     public TextLayout LineNumber { get; } = lineNumber;
+
+    /// <summary>The text of <see cref="LineNumber"/> ("" for a line without a label).</summary>
+    public string GutterText { get; } = gutterText;
 
     /// <summary>Vertical offset to draw <see cref="Layout"/> at, so its baseline is the primary font's baseline (the
     /// line number's) even when fallback fonts with a larger ascent (CJK, emoji) moved it within the fixed line height.</summary>
@@ -104,6 +108,7 @@ internal sealed class ShapedLineCache : IDisposable
     private readonly LinkedList<Entry> _lru = new(); // most recently used first
     private readonly long _maxChars;
     private ShapingSettings? _settings;
+    private ILineLabels? _labels;
     private int _capacity;
     private long _chars;
     private long _frame;
@@ -123,6 +128,19 @@ internal sealed class ShapedLineCache : IDisposable
         {
             if (Equals(_settings, value)) return;
             _settings = value;
+            Clear();
+        }
+    }
+
+    /// <summary>Gutter labels in place of the 1-based line numbers (null: the numbers); assigning others clears the
+    /// cache.</summary>
+    public ILineLabels? Labels
+    {
+        get => _labels;
+        set
+        {
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             Clear();
         }
     }
@@ -197,7 +215,7 @@ internal sealed class ShapedLineCache : IDisposable
             }
             Remove(node);
         }
-        var entry = new Entry(key, Shape(line, settings)) { Frame = _frame };
+        var entry = new Entry(key, Shape(line, settings, _labels)) { Frame = _frame };
         ShapeCount++;
         _map[key] = _lru.AddFirst(entry);
         _chars += entry.Line.Text.Length;
@@ -245,7 +263,7 @@ internal sealed class ShapedLineCache : IDisposable
     private bool IsProtected(Entry e) =>
         e.Frame == _frame || (e.Key.Version == _visibleVersion && e.Key.Row >= _visibleFirst && e.Key.Row < _visibleEnd);
 
-    private static ShapedLine Shape(DisplayLine line, ShapingSettings s)
+    private static ShapedLine Shape(DisplayLine line, ShapingSettings s, ILineLabels? labels)
     {
         string text = line.Text;
         int markerStart = -1;
@@ -260,10 +278,13 @@ internal sealed class ShapedLineCache : IDisposable
         var layout = Layout(text, markerStart, normal, dim, paragraph);
 
         var gutter = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.GutterForeground);
-        string number = (line.DocumentLine + 1).ToString(CultureInfo.InvariantCulture);
-        var lineNumber = new TextLayout(new LineSource(number, -1, gutter, gutter, null),
+        string number = labels is null
+            ? (line.DocumentLine + 1).ToString(CultureInfo.InvariantCulture)
+            : labels.Label(line.DocumentLine) ?? "";
+        // A blank label is laid out as a space: the row keeps the gutter font's baseline (TextOffsetY).
+        var lineNumber = new TextLayout(new LineSource(number.Length == 0 ? " " : number, -1, gutter, gutter, null),
             new LineParagraphProperties(gutter, s.LineHeight, 0));
-        return new ShapedLine(line, text, markerStart, layout, lineNumber);
+        return new ShapedLine(line, text, markerStart, layout, lineNumber, number);
     }
 
     /// <summary>

@@ -209,6 +209,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         TopRow = topRow;
         _visibleRows = visibleRows;
         HorizontalOffset = horizontalOffset;
+        UpdateRecordStatus();
     }
 
     /// <summary>The view's selection (cheap); ignored for rows of an older version.</summary>
@@ -263,6 +264,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         DetachSession();
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
+        Release(Rows);
         await StopExportAsync();   // the export may be inside a read: the document stays open until it stopped
         // A formatted copy belongs to its session, which disposes it.
         if (FormattedFrom is null) await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
@@ -274,6 +276,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         _rowsVersion = value.Version;
         _lastRowCount = value.RowCount;
         ResetViewState(0);
+        UpdateRecordStatus();
     }
 
     private static bool LooksBinary(LogDocument doc) => BinaryCheck.LooksBinary(doc);

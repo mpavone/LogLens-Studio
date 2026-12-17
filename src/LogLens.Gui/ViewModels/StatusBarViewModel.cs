@@ -22,6 +22,11 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string _lines = "";
 
+    /// <summary>JSON Lines formatted view: "record N / M" (N = the source line of the top line's record, 1-based;
+    /// M = the records formatted so far); null otherwise.</summary>
+    [ObservableProperty]
+    private string? _record;
+
     /// <summary>"Detached" for a Detached document, else "" (LogLens never locks files: None, the default, is not shown).</summary>
     [ObservableProperty]
     private string _readMode = "";

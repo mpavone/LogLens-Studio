@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 using LogLens.Core.Search;
 using LogLens.Gui.TextView;
 
@@ -39,11 +40,17 @@ public partial class FindAllViewModel : ObservableObject
     private DispatcherTimer? _timer;    // pulls the counts while _run is running
 
     /// <summary>One find-all: its query, results and state.</summary>
-    private sealed class Run(SearchQuery query, MatchingLineSearch search)
+    private sealed class Run(SearchQuery query, MatchingLineSearch search, RecordMap? records)
     {
         public SearchQuery Query { get; } = query;
         public MatchingLineSearch Search { get; } = search;
         public FilteredRowSource Results => Search.Results;
+        /// <summary>JSON Lines: the records of the searched copy; the panel lists one item per record.</summary>
+        public RecordMap? Records { get; } = records;
+        /// <summary>JSON Lines: the first matching line of each record (the panel's items); null otherwise.</summary>
+        public FilteredRowSource? FirstPerRecord { get; } = records is null ? null : new FilteredRowSource();
+        public long Collapsed;            // UI thread: matching lines taken into FirstPerRecord
+        public long LastRecord = -1;      // UI thread: the record of the last line taken
         public CancellationTokenSource Cts { get; } = new();
         /// <summary>UI thread: the search has not ended nor been cancelled.</summary>
         public bool Running { get; set; } = true;
@@ -88,13 +95,18 @@ public partial class FindAllViewModel : ObservableObject
     [ObservableProperty]
     private string _summary = "";
 
-    /// <summary>The results, one item per matching line; replaced by each run.</summary>
+    /// <summary>The results, one item per matching line (per matching record with <see cref="Records"/>); replaced by each
+    /// run.</summary>
     [ObservableProperty]
     private FindAllItemList _items = FindAllItemList.Empty;
 
     /// <summary>The matching lines as rows (the filtered view); null before the first run and after <see cref="Clear"/>.</summary>
     [ObservableProperty]
     private FilteredRowSource? _results;
+
+    /// <summary>JSON Lines formatted view: the records of the document; the panel lists one item per record, labelled
+    /// with its source line number (the filtered view's rows stay the matching lines). Null: one item per line.</summary>
+    internal RecordMap? Records { get; set; }
 
     /// <summary>The query of <see cref="Results"/>.</summary>
     public SearchQuery? Query => _run?.Query;
@@ -105,7 +117,7 @@ public partial class FindAllViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(query);
         Cancel();
-        var run = new Run(query, new MatchingLineSearch(_doc, query, live: false, _engine));
+        var run = new Run(query, new MatchingLineSearch(_doc, query, live: false, _engine), Records);
         var results = run.Results;
         _run = run;
         var ct = run.Cts.Token;
@@ -114,7 +126,9 @@ public partial class FindAllViewModel : ObservableObject
         Error = null;
         Capped = false;
         MatchingLines = 0;
-        Items = new FindAllItemList(results, LoadPreview);
+        Items = run.Records is { } records
+            ? new FindAllItemList(run.FirstPerRecord, LoadPreview, line => RecordLabel(records, line))
+            : new FindAllItemList(results, LoadPreview);
         Results = results;
         Summary = SearchingSummary(0, 0);
         var timer = new DispatcherTimer(UpdateInterval, DispatcherPriority.Background, (_, _) =>
@@ -249,8 +263,35 @@ public partial class FindAllViewModel : ObservableObject
     {
         if (_run != run) return;
         MatchingLines = run.Results.RowCount;
-        Items.Grow(MatchingLines);
+        if (run.FirstPerRecord is { } firstPerRecord)
+        {
+            CollapseToRecords(run, firstPerRecord);
+            Items.Grow(firstPerRecord.RowCount);
+        }
+        else Items.Grow(MatchingLines);
         if (run.Running) Summary = SearchingSummary(Volatile.Read(ref run.Progress), MatchingLines);
+    }
+
+    /// <summary>UI thread: keeps the first matching line of each record among the lines found since the last pull.</summary>
+    private static void CollapseToRecords(Run run, FilteredRowSource firstPerRecord)
+    {
+        var lines = run.Results;
+        long found = lines.RowCount;
+        for (; run.Collapsed < found; run.Collapsed++)
+        {
+            long line = lines.DocumentLine(run.Collapsed);
+            long record = run.Records!.RecordIndexOf(line);
+            if (record >= 0 && record == run.LastRecord) continue;
+            run.LastRecord = record;
+            firstPerRecord.Append(line);
+        }
+    }
+
+    /// <summary>The source line number of <paramref name="line"/>'s record, as the gutter shows it.</summary>
+    private static string? RecordLabel(RecordMap records, long line)
+    {
+        long sourceLine = records.SourceLineOf(line);
+        return sourceLine < 0 ? null : (sourceLine + 1).ToString("N0", CultureInfo.InvariantCulture);
     }
 
     /// <summary>UI thread: reads the line of <paramref name="item"/> on the thread pool and sets its preview.</summary>

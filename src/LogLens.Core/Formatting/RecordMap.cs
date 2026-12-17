@@ -38,6 +38,11 @@ public sealed class RecordMap : ILineLabels
         return index < 0 ? -1 : array[index].SourceLine;
     }
 
+    /// <summary>The index of the record containing <paramref name="formattedLine"/>, or -1 (before the first record).</summary>
+    public long RecordIndexOf(long formattedLine) => RecordIndexOf(formattedLine, out _);
+
+    /// <summary>The first formatted line and the line count of record <paramref name="recordIndex"/> (the blank
+    /// separator after it included, except for the last record); (-1, 0) outside the records.</summary>
     public (long First, long Count) RangeOf(long recordIndex)
     {
         int count = Volatile.Read(ref _count);

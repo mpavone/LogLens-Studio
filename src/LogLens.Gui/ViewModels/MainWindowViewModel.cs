@@ -151,12 +151,13 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task OpenRecent(string? path) => path is null ? Task.CompletedTask : OpenFileAsync(path);
 
-    /// <summary>Go › Go to Line… (Ctrl+G): asks the 1-based line and goes there in the selected tab.</summary>
+    /// <summary>Go › Go to Line… (Ctrl+G): asks the 1-based line and goes there in the selected tab (a JSON Lines
+    /// formatted view asks a source line).</summary>
     [RelayCommand]
     private async Task GoToLine()
     {
         if (SelectedTab is not { } tab || Dialogs is not { } dialogs) return;
-        var doc = tab.Document;
+        var doc = tab is { CopyRecords: not null, FormattedFrom: { } source } ? source.Document : tab.Document;
         long? line = await dialogs.AskLineNumberAsync(doc.LineCount, !doc.IsIndexComplete);
         if (line is { } n && ReferenceEquals(tab, SelectedTab) && !tab.IsDisposed) await tab.GoToLine(n);
     }

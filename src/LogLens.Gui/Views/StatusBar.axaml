@@ -20,6 +20,7 @@
                IsVisible="{Binding ExternalChange, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding FileState}" Foreground="OrangeRed"
                IsVisible="{Binding FileState, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    <TextBlock Text="{Binding Record}" IsVisible="{Binding Record, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding Lines}" />
     <TextBlock Text="{Binding Size}" />
     <TextBlock Text="{Binding Encoding}" />

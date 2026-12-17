@@ -27,9 +27,11 @@ public partial class DocumentViewModel
     private CancellationTokenSource? _errorSearch;
 
     /// <summary>What a formatted view keeps across switching (spec: search text, filter and bookmarks are per view).
-    /// Bookmarks are formatted lines: restored only over the same copy.</summary>
+    /// Bookmarks are formatted lines, restored only over the same copy; JSON Lines bookmarks are source lines
+    /// (<paramref name="RecordBookmarks"/>), restored over any copy.</summary>
     internal sealed record FormattedViewState(string Pattern, bool Regex, bool MatchCase, bool WholeWord,
-        SearchQuery? FindAllQuery, bool Filter, ImmutableSortedSet<long> Bookmarks, string CopyPath);
+        SearchQuery? FindAllQuery, bool Filter, ImmutableSortedSet<long> Bookmarks, string CopyPath,
+        ImmutableSortedSet<long> RecordBookmarks);
 
     /// <summary>Source tab: the state of its last formatted view, restored when it is shown again.</summary>
     internal FormattedViewState? SavedFormattedState { get; set; }
@@ -63,6 +65,7 @@ public partial class DocumentViewModel
     {
         CopyPositions = session.Positions;
         CopyRecords = session.Records;
+        FindAll.Records = CopyRecords;
         Format = FormattedFrom!.Format;
         IsFormatted = true;
         session.Changed += OnSessionChanged;
@@ -86,7 +89,7 @@ public partial class DocumentViewModel
     }
 
     internal FormattedViewState CaptureViewState() => new(Search.Pattern, Search.Regex, Search.MatchCase, Search.WholeWord,
-        FindAll.Query, FilterEnabled, _bookmarks, Document.Path);
+        FindAll.Query, FilterEnabled, _bookmarks, Document.Path, _recordBookmarks);
 
     /// <summary>Applies a formatted view's state: the search bar's query, the find-all (then the filter) run again, and
     /// the bookmarks when this tab shows the same copy.</summary>
@@ -96,7 +99,8 @@ public partial class DocumentViewModel
         Search.Regex = state.Regex;
         Search.MatchCase = state.MatchCase;
         Search.WholeWord = state.WholeWord;
-        if (state.CopyPath == Document.Path) SetBookmarks(state.Bookmarks);
+        if (CopyRecords is not null) SetRecordBookmarks(state.RecordBookmarks);
+        else if (state.CopyPath == Document.Path) SetBookmarks(state.Bookmarks);
         if (state.FindAllQuery is { } query) ViewStateRestored = RestoreFindAllAsync(query, state.Filter);
     }
 
@@ -123,6 +127,8 @@ public partial class DocumentViewModel
         if (Session is not { } session) return;
         Status.FormatLabel = session.HasComments ? WithCommentsLabel : StatusBarViewModel.LabelFor(Format);
         Status.Formatting = FormattingStatus(session);
+        if (_recordBookmarks.Count != _bookmarks.Count) ShowRecordBookmarks();   // records formatted since
+        UpdateRecordStatus();
         ContinuePendingTop(resolve: true);
         FormattedStateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -216,6 +222,7 @@ public partial class DocumentViewModel
         long row = rows.RowOfLine(Math.Max(0, line));
         if (row < 0) row = Math.Max(0, rows.RowCount - 1);
         TopRow = row;
+        UpdateRecordStatus();
         ScrollToRowRequested?.Invoke(this, row);
     }
 
@@ -293,6 +300,6 @@ public partial class DocumentViewModel
             Status.Navigation = NoFormatErrorsNotice;
             return;
         }
-        await GoToLine(found.Line + 1);
+        await GoToMatch(found.Line, 0, 0);   // a formatted line (GoToLine takes source lines in JSON Lines)
     }
 }
