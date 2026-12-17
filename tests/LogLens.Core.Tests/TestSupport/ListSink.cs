@@ -17,6 +17,8 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
     public List<FormatError> Errors { get; } = [];
     /// <summary>The raw chunks given to <see cref="CopyRaw"/>, in order.</summary>
     public List<byte[]> RawChunks { get; } = [];
+    /// <summary>The records begun so far (first line = <see cref="LinesWritten"/> at <see cref="BeginRecord"/>).</summary>
+    public RecordMap Records { get; } = new();
     public long LinesWritten { get; private set; }
     public long LongestLine { get; private set; }
     /// <summary>Bytes of all lines, one LF each included.</summary>
@@ -49,7 +51,7 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
         _partLength = 0;
     }
 
-    public void BeginRecord(long sourceLine) { }
+    public void BeginRecord(long sourceLine) => Records.Add(sourceLine, LinesWritten);
 
     public void WriteError(FormatError error, string formatName)
     {
@@ -89,6 +91,7 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
         LongestLine = Math.Max(LongestLine, length);
         BytesWritten += length + 1;
         LinesWritten++;
+        Records.UpdateLinesWritten(LinesWritten);
         OnLine?.Invoke(LinesWritten);
     }
 }

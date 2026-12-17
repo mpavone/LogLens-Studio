@@ -76,6 +76,10 @@ public sealed class SourceText
     /// <summary>Source offset just past the bytes read so far.</summary>
     public long EndOffset => _next;
 
+    /// <summary>Source offset the reads stop at even when the document is longer (a growing document is read only
+    /// up to a complete line, for example); unlimited by default.</summary>
+    internal long ReadLimit { get; set; } = long.MaxValue;
+
     /// <summary>True when the source is UTF-8 and every window byte maps to its exact source offset.</summary>
     public bool ExactOffsets { get; }
 
@@ -135,7 +139,15 @@ public sealed class SourceText
     /// <summary>Copies the rest of the source, from <c>Window[index]</c> to the end, into <paramref name="sink"/>
     /// unchanged: <see cref="IFormatSink.CopyRaw"/> chunks end just after an LF (except the last); a line too long
     /// to hold goes out in <see cref="IFormatSink.WriteLinePart"/> pieces.</summary>
-    public void CopyRestTo(IFormatSink sink, int index, CancellationToken ct = default)
+    public void CopyRestTo(IFormatSink sink, int index, CancellationToken ct = default) =>
+        Copy(sink, index, oneLine: false, ct);
+
+    /// <summary>Like <see cref="CopyRestTo"/>, but stops just after the first LF from <c>Window[index]</c> on
+    /// (reading further windows as needed), so exactly one line is copied.</summary>
+    internal void CopyLineTo(IFormatSink sink, int index, CancellationToken ct = default) =>
+        Copy(sink, index, oneLine: true, ct);
+
+    private void Copy(IFormatSink sink, int index, bool oneLine, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
         var carry = new RestLine(sink);
@@ -155,13 +167,15 @@ public sealed class SourceText
                 {
                     carry.Append(span[..lf], SourceOffsetAt(position));   // the content only, never its LF
                     carry.End(terminated: true);
+                    if (oneLine) return;
                     span = span[(lf + 1)..];
                     position += lf + 1;
                     continue;
                 }
                 // Whole lines: one chunk for exact offsets, one line at a time otherwise (each at its window offset).
-                int end = ExactOffsets ? span.LastIndexOf((byte)'\n') + 1 : lf + 1;
+                int end = ExactOffsets && !oneLine ? span.LastIndexOf((byte)'\n') + 1 : lf + 1;
                 sink.CopyRaw(span[..end], SourceOffsetAt(position));
+                if (oneLine) return;
                 span = span[end..];
                 position += end;
             }
@@ -174,7 +188,7 @@ public sealed class SourceText
 
     private int ReadRaw()
     {
-        long length = _document!.ByteLength;
+        long length = Math.Min(_document!.ByteLength, ReadLimit);
         int want = (int)Math.Min(_raw!.Length, Math.Max(0, length - _next));
         int read = 0;
         while (read < want)

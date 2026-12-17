@@ -96,6 +96,41 @@ internal sealed class JsonValueWriter
         _indent = indent;
     }
 
+    /// <summary>Starts a new document (keeping the buffers), e.g. the next record of JSON Lines.</summary>
+    public void Reset()
+    {
+        _depth = 0;
+        _state = State.RootValue;
+        _token = Token.None;
+        _stringIsKey = false;
+        _escape = 0;
+        _hexLeft = 0;
+        _num = Num.Minus;
+        _numFirst = false;
+        _literal = [];
+        _literalIndex = 0;
+        _star = false;
+        _commaPending = false;
+        _commaWritten = false;
+        _afterValue = false;
+        _lfSinceValue = false;
+        _commentTrailing = false;
+        _lineLength = 0;
+        _lineOpen = false;
+        _lineParts = false;
+        _lineDepth = 0;
+        _lineOffset = 0;
+        _pendingLength = 0;
+        _comments.Clear();
+        _commentDirect = false;
+        _commentStart = 0;
+        _commentDepth = 0;
+        _commentOffset = 0;
+        _feedOffset = 0;
+        _exact = true;
+        ErrorMessage = null;
+    }
+
     /// <summary>The error met by the last failed <see cref="Feed"/> or <see cref="Finish"/>.</summary>
     public string? ErrorMessage { get; private set; }
 
