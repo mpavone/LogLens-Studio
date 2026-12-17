@@ -48,6 +48,22 @@ public class JsonFormatterTests
     [Fact]
     public void FormatName_IsJson() => Assert.Equal("JSON", new JsonFormatter().FormatName);
 
+    [Theory]
+    [InlineData("{\"a\": 1}", false)]
+    [InlineData("{\"a\": \"// not a comment\"}", false)]
+    [InlineData("{\"a\": 1 // c\n}", true)]
+    [InlineData("/* c */ [1]", true)]
+    [InlineData("[1, 2] // trailing", true)]
+    public async Task HasComments_TellsWhetherACommentWasSeen(string text, bool expected)
+    {
+        var formatter = new JsonFormatter();
+        await formatter.FormatAsync(SourceText.FromUtf8(Encoding.UTF8.GetBytes(text)), new ListSink(), new FormatOptions(), null, Ct);
+        Assert.Equal(expected, formatter.HasComments);
+
+        await formatter.FormatAsync(SourceText.FromUtf8("[1]"u8.ToArray()), new ListSink(), new FormatOptions(), null, Ct);
+        Assert.False(formatter.HasComments);   // per run
+    }
+
     [Fact]
     public async Task Tokens_AreByteExact()
     {

@@ -129,7 +129,11 @@ internal sealed class JsonValueWriter
         _feedOffset = 0;
         _exact = true;
         ErrorMessage = null;
+        HasComments = false;
     }
+
+    /// <summary>A comment was met in the current document.</summary>
+    public bool HasComments { get; private set; }
 
     /// <summary>The error met by the last failed <see cref="Feed"/> or <see cref="Finish"/>.</summary>
     public string? ErrorMessage { get; private set; }
@@ -525,6 +529,7 @@ internal sealed class JsonValueWriter
 
     private void BeginComment(int i)
     {
+        HasComments = true;
         _token = Token.CommentStart;
         _commentDepth = _depth;
         _commentOffset = Offset(i);

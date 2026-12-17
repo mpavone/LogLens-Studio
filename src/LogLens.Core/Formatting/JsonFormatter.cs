@@ -9,7 +9,13 @@ namespace LogLens.Core.Formatting;
 /// </summary>
 public sealed class JsonFormatter : IStreamFormatter
 {
+    private volatile bool _hasComments;
+
     public string FormatName => "JSON";
+
+    /// <summary>The current (or last) run met at least one comment; read by the formatting session for the
+    /// "JSON (with comments)" label. One run at a time per instance.</summary>
+    internal bool HasComments => _hasComments;
 
     public Task FormatAsync(ITextDocument source, IFormatSink sink, FormatOptions options, IProgress<double>? progress,
         CancellationToken ct)
@@ -31,10 +37,13 @@ public sealed class JsonFormatter : IStreamFormatter
     private void Format(SourceText source, IFormatSink sink, FormatOptions options, IProgress<double>? progress,
         CancellationToken ct)
     {
+        _hasComments = false;
         var writer = new JsonValueWriter(sink, options.Indent);
         while (source.ReadNext(ct))
         {
-            if (!writer.Feed(source.Window.Span, source.WindowOffset, source.ExactOffsets, out int errorIndex))
+            bool fed = writer.Feed(source.Window.Span, source.WindowOffset, source.ExactOffsets, out int errorIndex);
+            if (writer.HasComments) _hasComments = true;
+            if (!fed)
             {
                 sink.WriteError(new FormatError(source.LinesBefore(errorIndex), source.SourceOffsetAt(errorIndex),
                     writer.ErrorMessage!), FormatName);
@@ -44,7 +53,9 @@ public sealed class JsonFormatter : IStreamFormatter
             }
             progress?.Report(source.Progress);
         }
-        if (!writer.Finish())
+        bool finished = writer.Finish();
+        if (writer.HasComments) _hasComments = true;
+        if (!finished)
             sink.WriteError(new FormatError(source.LinesBefore(0), source.EndOffset, writer.ErrorMessage!), FormatName);
         progress?.Report(1);
     }
