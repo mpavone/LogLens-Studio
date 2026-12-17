@@ -18,7 +18,8 @@ namespace LogLens.Core.Formatting;
 /// together as one immutable snapshot, so a reader sees a consistent set. A reader still holding the previous
 /// <see cref="Copy"/> across a JSON Lines restart may get <see cref="ObjectDisposedException"/> from it, and nothing
 /// else; it re-reads <see cref="Copy"/> on <see cref="Changed"/>. <see cref="Changed"/> is raised on any thread: on
-/// progress (at most every 100 ms), completion, a stop, staleness and a copy swap.</para>
+/// progress (at most every 100 ms), completion, a stop, staleness and a copy swap; an exception thrown by a
+/// handler is ignored.</para>
 /// <para><b>Write failures.</b> When the disk fills (<see cref="StopReason"/> "disk full") or another I/O error stops
 /// the writing ("I/O error: …"), formatting stops, the copy written so far stays readable and
 /// <see cref="Completion"/> completes without throwing. An unexpected exception (a formatter bug) faults
@@ -30,6 +31,7 @@ namespace LogLens.Core.Formatting;
 public sealed class FormattingSession : IAsyncDisposable
 {
     private const long ProgressIntervalMs = 100;
+    private const long StaleCheckIntervalMs = 500;
 
     private static readonly LogDocumentOptions CopyOptions = new()
     {
@@ -43,7 +45,9 @@ public sealed class FormattingSession : IAsyncDisposable
     private readonly FormatOptions _options;
     private readonly CopyKey _key;
     private readonly Func<string, bool, FormattedCopyWriter> _createWriter;
+    private readonly Func<IStreamFormatter>? _createFormatter;
     private readonly JsonFormatter? _json;
+    private readonly bool _cacheable;   // the document had the length of the key at start: its content is the key's
     private readonly bool _cachedHasComments;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _completion;
@@ -52,6 +56,7 @@ public sealed class FormattingSession : IAsyncDisposable
     private volatile bool _complete;
     private volatile bool _stale;
     private int _staleRaised;       // Changed was raised for staleness (the IsStale getter can set _stale first)
+    private long _lastStaleCheck = long.MinValue / 2;
     private volatile string? _stopReason;
     private double _progress;
     private long _lastProgressRaise = long.MinValue / 2;
@@ -63,13 +68,15 @@ public sealed class FormattingSession : IAsyncDisposable
         RecordMap? Records, IReadOnlyList<FormatError>? KeptErrors);
 
     private FormattingSession(LogDocument source, DocumentFormat format, FormatOptions options, CopyKey key,
-        Func<string, bool, FormattedCopyWriter> createWriter, CachedCopy? cached)
+        Func<string, bool, FormattedCopyWriter> createWriter, Func<IStreamFormatter>? createFormatter, CachedCopy? cached)
     {
         _source = source;
         _format = format;
         _options = options;
         _key = key;
         _createWriter = createWriter;
+        _createFormatter = createFormatter;
+        _cacheable = source.ByteLength == key.Length;
         if (cached is not null)
         {
             _state = new CopyState(cached.CopyPath, LogDocument.Open(cached.CopyPath, CopyOptions), null, cached.Positions,
@@ -82,7 +89,7 @@ public sealed class FormattingSession : IAsyncDisposable
         else
         {
             _state = OpenCopy(CacheDirectory.NewCopyPath());
-            if (format == DocumentFormat.Json) _json = new JsonFormatter();
+            if (format == DocumentFormat.Json && createFormatter is null) _json = new JsonFormatter();
             _completion = Task.Run(RunAsync);
         }
         if (format != DocumentFormat.JsonLines) source.Changed += OnSourceChanged;
@@ -122,13 +129,16 @@ public sealed class FormattingSession : IAsyncDisposable
     public bool HasComments => _cachedHasComments || (_json?.HasComments ?? false);
 
     /// <summary>JSON and XML: the source changed since formatting started (grown, reloaded, rotated, or its length
-    /// or modification time differs). Always false for JSON Lines, which follows the source.</summary>
+    /// or modification time differs; the file is checked at most every 500 ms). Always false for JSON Lines, which
+    /// follows the source.</summary>
     public bool IsStale
     {
         get
         {
-            if (!_stale && _format != DocumentFormat.JsonLines && _key.SourceChanged()) _stale = true;
-            return _stale;
+            long now = Environment.TickCount64;
+            if (_stale || now - Interlocked.Read(ref _lastStaleCheck) < StaleCheckIntervalMs) return _stale;
+            Interlocked.Exchange(ref _lastStaleCheck, now);
+            return CheckStaleNow();
         }
     }
 
@@ -149,9 +159,11 @@ public sealed class FormattingSession : IAsyncDisposable
         Start(source, format, options, limits, FreeSpace);
 
     /// <summary>Test seam: <paramref name="freeSpace"/> gives the free bytes of a folder's disk,
-    /// <paramref name="createWriter"/> makes the writer of a copy path (records tracked or not).</summary>
+    /// <paramref name="createWriter"/> makes the writer of a copy path (records tracked or not),
+    /// <paramref name="createFormatter"/> replaces the JSON or XML formatter.</summary>
     internal static FormattingSession Start(LogDocument source, FormatDetection format, FormatOptions options,
-        FormattingLimits limits, Func<string, long> freeSpace, Func<string, bool, FormattedCopyWriter>? createWriter = null)
+        FormattingLimits limits, Func<string, long> freeSpace, Func<string, bool, FormattedCopyWriter>? createWriter = null,
+        Func<IStreamFormatter>? createFormatter = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(format);
@@ -163,11 +175,14 @@ public sealed class FormattingSession : IAsyncDisposable
         createWriter ??= static (path, trackRecords) => new FormattedCopyWriter(path, trackRecords);
 
         var key = CopyKey.Of(source.Path, format.Format, options.Indent);
-        if (format.Format != DocumentFormat.JsonLines && FormattedCopyCache.Take(key) is { } cached)
+        // Reuse only when the document shows what is on disk: a document that has not noticed a change yet would be
+        // paired with a copy of content it does not show.
+        if (format.Format != DocumentFormat.JsonLines && createFormatter is null && source.ByteLength == key.Length
+            && FormattedCopyCache.Take(key) is { } cached)
         {
             try
             {
-                return new FormattingSession(source, format.Format, options, key, createWriter, cached);
+                return new FormattingSession(source, format.Format, options, key, createWriter, null, cached);
             }
             catch (IOException)
             {
@@ -180,7 +195,7 @@ public sealed class FormattingSession : IAsyncDisposable
         }
 
         CheckSpace(Math.Max(source.ByteLength, key.Length), limits, freeSpace);
-        return new FormattingSession(source, format.Format, options, key, createWriter, cached: null);
+        return new FormattingSession(source, format.Format, options, key, createWriter, createFormatter, cached: null);
     }
 
     /// <summary>Deletes copies older than 24 h left behind by a crash.</summary>
@@ -217,8 +232,11 @@ public sealed class FormattingSession : IAsyncDisposable
         await _completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
         CopyState state = _state;
+        // Kept only when the copy is of the key's content: complete, the document had the key's length at start and
+        // still has it, and the file is unchanged.
         bool keep = keepForReuse && _format != DocumentFormat.JsonLines && _completion.IsCompletedSuccessfully
-                    && _complete && _stopReason is null && !IsStale;
+                    && _complete && _stopReason is null && _cacheable && _source.ByteLength == _key.Length
+                    && !CheckStaleNow();
         try { state.Copy.Dispose(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         state.Writer?.Dispose();
         if (keep) FormattedCopyCache.Put(new CachedCopy(_key, state.Path, state.Positions, Errors, HasComments));
@@ -233,9 +251,9 @@ public sealed class FormattingSession : IAsyncDisposable
         long needed = sourceBytes > long.MaxValue / Math.Max(1, limits.EstimateFactor)
             ? long.MaxValue
             : sourceBytes * limits.EstimateFactor;
-        if (limits.MaxTempBytes > 0 && needed > limits.MaxTempBytes)
-            throw new InsufficientSpaceException(needed, limits.MaxTempBytes);
         long free = freeSpace(CacheDirectory.FormattedCopies());
+        if (limits.MaxTempBytes > 0 && needed > limits.MaxTempBytes)
+            throw InsufficientSpaceException.OverLimit(needed, free, limits.MaxTempBytes);
         if (free - needed < limits.MarginBytes) throw new InsufficientSpaceException(needed, free);
     }
 
@@ -269,13 +287,13 @@ public sealed class FormattingSession : IAsyncDisposable
             }
             else
             {
-                IStreamFormatter formatter = _json ?? (IStreamFormatter)new XmlFormatter();
+                IStreamFormatter formatter = _createFormatter?.Invoke() ?? _json ?? (IStreamFormatter)new XmlFormatter();
                 FormattedCopyWriter writer = _state.Writer!;
                 await formatter.FormatAsync(_source, writer, _options, progress, ct).ConfigureAwait(false);
                 writer.Complete();
                 Volatile.Write(ref _progress, 1);
                 _complete = true;
-                _ = IsStale;   // a change missed by the events is noticed now; Changed below reports it
+                CheckStaleNow();   // a change missed by the events is noticed now; Changed below reports it
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -304,13 +322,23 @@ public sealed class FormattingSession : IAsyncDisposable
             await formatter.FollowAsync(_source, state.Writer!, _options, progress, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
-            _complete = false;
-            Volatile.Write(ref _progress, 0);
-            _state = OpenCopy(CacheDirectory.NewCopyPath());
-            RaiseChanged();
-            state.Writer!.Dispose();
-            state.Copy.Dispose();
-            FormattedCopyCache.DeleteFiles(state.Path);
+            try
+            {
+                _complete = false;
+                Volatile.Write(ref _progress, 0);
+                _state = OpenCopy(CacheDirectory.NewCopyPath());
+                RaiseChanged();
+            }
+            finally
+            {
+                // After the swap is visible (or failed: then the run stops and DisposeAsync cleans up the new state).
+                if (!ReferenceEquals(_state, state))
+                {
+                    state.Writer!.Dispose();
+                    try { state.Copy.Dispose(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    FormattedCopyCache.DeleteFiles(state.Path);
+                }
+            }
         }
     }
 
@@ -339,9 +367,29 @@ public sealed class FormattingSession : IAsyncDisposable
         if (Interlocked.Exchange(ref _staleRaised, 1) == 0) RaiseChanged();
     }
 
+    /// <summary>JSON and XML: compares the source file with the key now; latches true.</summary>
+    private bool CheckStaleNow()
+    {
+        if (!_stale && _format != DocumentFormat.JsonLines && _key.SourceChanged()) _stale = true;
+        return _stale;
+    }
+
+    /// <summary>Calls every handler; one that throws is skipped, so it never stops formatting or reaches the source
+    /// document's monitor thread.</summary>
     private void RaiseChanged()
     {
-        if (Volatile.Read(ref _disposed) == 0) Changed?.Invoke(this, EventArgs.Empty);
+        if (Volatile.Read(ref _disposed) != 0 || Changed is not { } changed) return;
+        foreach (EventHandler handler in changed.GetInvocationList().Cast<EventHandler>())
+        {
+            try
+            {
+                handler(this, EventArgs.Empty);
+            }
+            catch (Exception)
+            {
+                // A handler's bug is not the session's: ignored.
+            }
+        }
     }
 
     /// <summary>Reports on the formatter's thread (<see cref="Progress{T}"/> would post to a captured context).</summary>

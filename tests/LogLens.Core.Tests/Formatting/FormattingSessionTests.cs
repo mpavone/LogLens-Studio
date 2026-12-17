@@ -41,8 +41,10 @@ public sealed class FormattingSessionTests : IDisposable
     private static long Plenty(string _) => 1L << 50;
 
     private static FormattingSession Start(LogDocument source, FormatDetection format, FormattingLimits? limits = null,
-        Func<string, bool, FormattedCopyWriter>? createWriter = null, int indent = 2) =>
-        FormattingSession.Start(source, format, new FormatOptions(indent), limits ?? new FormattingLimits(), Plenty, createWriter);
+        Func<string, bool, FormattedCopyWriter>? createWriter = null, int indent = 2,
+        Func<IStreamFormatter>? createFormatter = null) =>
+        FormattingSession.Start(source, format, new FormatOptions(indent), limits ?? new FormattingLimits(), Plenty, createWriter,
+            createFormatter);
 
     private string[] CacheFiles() => Directory.GetFiles(_cache.Path);
 
@@ -159,6 +161,9 @@ public sealed class FormattingSessionTests : IDisposable
         var ex = Assert.Throws<InsufficientSpaceException>(() => Start(source, Json, new FormattingLimits(MaxTempBytes: 1)));
 
         Assert.Equal(21, ex.NeededBytes);
+        Assert.Equal(1, ex.LimitBytes);
+        Assert.True(ex.IsOverLimit);
+        Assert.Equal("Formatted view needs about 21 B, more than the 1 B limit set in settings", ex.Message);
         Assert.Empty(CacheFiles());
     }
 
@@ -174,6 +179,7 @@ public sealed class FormattingSessionTests : IDisposable
         Assert.Equal(21, ex.NeededBytes);
         Assert.Equal((1L << 30) + 20, ex.AvailableBytes);
         Assert.Equal("Not enough disk space for the formatted view: needs about 21 B, 1.0 GB free", ex.Message);
+        Assert.False(ex.IsOverLimit);
         Assert.Empty(CacheFiles());
     }
 
@@ -233,21 +239,30 @@ public sealed class FormattingSessionTests : IDisposable
     {
         string path = _sources.Write("a.json", "[1,2,3]");
         using var source = LogDocument.Open(path, Monitored);
-        using var release = new ManualResetEventSlim();
-        FormattedCopyWriter CreateWriter(string copy, bool track) => new(
-            () => new FailingStream(new FileStream(copy, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-                long.MaxValue, () => new IOException("unused"), release),
-            () => new FileStream(copy + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-            track);
-        var session = Start(source, Json, createWriter: CreateWriter);
-        session.Changed += (_, _) => throw new InvalidOperationException("a bug");   // stands in for a formatter bug
-        release.Set();
+        var session = Start(source, Json, createFormatter: () => new ThrowingFormatter());
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => session.Completion);
-        Assert.Equal("a bug", ex.Message);
+        Assert.Equal("a formatter bug", ex.Message);
         Assert.Null(session.StopReason);
+        Assert.False(session.IsComplete);
         await session.DisposeAsync();   // never throws
         Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public async Task ThrowingHandler_DoesNotStopFormatting()
+    {
+        string path = WriteBigJson("big.json", 4 * MiB);
+        using var source = LogDocument.Open(path, Monitored);
+        await using var session = Start(source, Json);
+        int calls = 0;
+        session.Changed += (_, _) => throw new InvalidOperationException("a handler bug");
+        session.Changed += (_, _) => Interlocked.Increment(ref calls);
+
+        await session.Completion;
+
+        Assert.True(session.IsComplete);
+        Assert.True(Volatile.Read(ref calls) > 0, "the handler after the throwing one still runs");
     }
 
     [Theory]
@@ -306,7 +321,7 @@ public sealed class FormattingSessionTests : IDisposable
 
         File.AppendAllText(path, "\n\n");
 
-        Assert.True(session.IsStale);
+        await Poll.UntilAsync(() => session.IsStale, "IsStale after the source grew");
         await Poll.UntilAsync(() => Volatile.Read(ref changed) > 0, "Changed after the source grew");
     }
 
@@ -466,6 +481,52 @@ public sealed class FormattingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Reuse_DocumentBehindDisk_NotCached()
+    {
+        string path = _sources.Write("a.json", "{\"a\":1}");
+        using var source = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+        await source.WaitForIndexAsync(Ct);   // indexing reads the length once more; after it nothing updates it
+        File.AppendAllText(path, "\n");       // on disk 8 bytes, the document still shows 7
+        Assert.Equal(7, source.ByteLength);
+        var first = Start(source, Json);
+        await first.Completion;
+        Assert.True(first.IsComplete);
+        string copy = first.Copy.Path;
+
+        await first.DisposeAsync(keepForReuse: true);
+
+        Assert.False(File.Exists(copy));
+        Assert.Empty(CacheFiles());
+        await using var second = Start(source, Json);
+        Assert.NotEqual(copy, second.Copy.Path);
+    }
+
+    [Fact]
+    public async Task Reuse_CachedButDocumentBehindDisk_Reformats()
+    {
+        string path = _sources.Write("a.json", "{\"a\":1}");
+        DateTime written = File.GetLastWriteTimeUtc(path);
+        using var current = LogDocument.Open(path, Monitored);
+        var first = Start(current, Json);
+        await first.Completion;
+        string copy = first.Copy.Path;
+        await first.DisposeAsync(keepForReuse: true);
+        Assert.True(File.Exists(copy));
+
+        File.WriteAllText(path, "{\"a\":12}");
+        using var lagging = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+        await lagging.WaitForIndexAsync(Ct);
+        File.WriteAllText(path, "{\"a\":1}");
+        Assert.Equal(8, lagging.ByteLength);
+        File.SetLastWriteTimeUtc(path, written);   // the disk matches the cached key again; the document does not
+
+        await using var second = Start(lagging, Json);
+        await second.Completion;
+
+        Assert.NotEqual(copy, second.Copy.Path);
+    }
+
+    [Fact]
     public async Task KeepForReuse_Incomplete_Deletes()
     {
         string path = WriteBigJson("big.json", 64 * MiB);
@@ -479,10 +540,17 @@ public sealed class FormattingSessionTests : IDisposable
         Assert.Empty(CacheFiles());
     }
 
-    /// <summary>Passes writes through until <paramref name="limit"/> bytes were written, then throws; with a
-    /// <paramref name="gate"/>, each write first waits for it.</summary>
-    private sealed class FailingStream(Stream inner, long limit, Func<Exception> failure, ManualResetEventSlim? gate = null)
-        : Stream
+    /// <summary>A formatter with a bug.</summary>
+    private sealed class ThrowingFormatter : IStreamFormatter
+    {
+        public string FormatName => "JSON";
+
+        public Task FormatAsync(ITextDocument source, IFormatSink sink, FormatOptions options, IProgress<double>? progress,
+            CancellationToken ct) => Task.Run(() => throw new InvalidOperationException("a formatter bug"), ct);
+    }
+
+    /// <summary>Passes writes through until <paramref name="limit"/> bytes were written, then throws.</summary>
+    private sealed class FailingStream(Stream inner, long limit, Func<Exception> failure) : Stream
     {
         private long _written;
 
@@ -499,7 +567,6 @@ public sealed class FormattingSessionTests : IDisposable
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
-            gate?.Wait();
             if (_written + buffer.Length > limit) throw failure();
             inner.Write(buffer);
             _written += buffer.Length;
