@@ -57,17 +57,17 @@ public class FormatDetectorTests
     [Fact]
     public void Csv_Delimiters()
     {
-        Assert.Equal(new FormatDetection(DocumentFormat.Csv, ',', true), Detect("a,b,c\n1,2,3\n4,5,6\n"));
-        Assert.Equal(new FormatDetection(DocumentFormat.Csv, ';', true), Detect("a;b\n1;2\n"));
+        Assert.Equal(new FormatDetection(DocumentFormat.Csv, ',', true), Detect("a,b,c\n1,2,3\n4,5,6\n", "x.txt"));
+        Assert.Equal(new FormatDetection(DocumentFormat.Csv, ';', true), Detect("a;b\n1;2\n", "x.csv"));
         Assert.Equal(new FormatDetection(DocumentFormat.Tsv, '\t', true), Detect("a\tb\n1\t2\n", "x.tsv"));
-        var quoted = Detect("\"x,y\",z\n\"1\n2\",3\n");
+        var quoted = Detect("\"x,y\",z,w\n\"1\n2\",3,4\n", "x.txt");
         Assert.Equal(DocumentFormat.Csv, quoted.Format);
         Assert.Equal(',', quoted.Delimiter);
     }
 
     [Fact]
     public void Csv_NoHeader_WhenFirstRecordIsNumeric() =>
-        Assert.False(Detect("1,2\n3,4\n5,6\n").HasHeader);
+        Assert.False(Detect("1,2,3\n3,4,5\n5,6,7\n", "x.txt").HasHeader);
 
     [Fact]
     public void Extension_WinsOverWeakGuess()
@@ -86,4 +86,22 @@ public class FormatDetectorTests
     public void BigSingleLineJson_TruncatedSample_IsJson() =>
         Assert.Equal(DocumentFormat.Json,
             Detect("[" + string.Join(",", Enumerable.Range(0, 40000).Select(i => i.ToString())) + "]").Format);
+
+    [Theory]
+    [InlineData("x.log")]
+    [InlineData("x.txt")]
+    public void Log4NetLines_AreText(string name) =>
+        Assert.Equal(DocumentFormat.Text,
+            Detect("2026-12-17 12:00:00,123 [1] INFO App - started\n2026-12-17 12:00:01,456 [1] INFO App - done\n", name).Format);
+
+    [Fact]
+    public void TwoFieldContentIsText_ButCsvByExtension()
+    {
+        Assert.Equal(DocumentFormat.Text, Detect("a,b\n1,2\n3,4\n", "x.txt").Format);
+        Assert.Equal(new FormatDetection(DocumentFormat.Csv, ',', true), Detect("a,b\n1,2\n3,4\n", "x.csv"));
+    }
+
+    [Fact]
+    public void ThreeFieldContentInTxt_IsCsv() =>
+        Assert.Equal(DocumentFormat.Csv, Detect("a,b,c\n1,2,3\n4,5,6\n", "x.txt").Format);
 }

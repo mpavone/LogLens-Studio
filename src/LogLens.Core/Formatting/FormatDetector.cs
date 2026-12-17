@@ -57,6 +57,8 @@ public static class FormatDetector
         }
 
         if (IsYaml(sample)) return new FormatDetection(DocumentFormat.Yaml);
+        // Content-only CSV/TSV needs 3+ fields (log lines often hold one comma) and never applies to .log files.
+        if (ext == ".log") return new FormatDetection(DocumentFormat.Text);
         return DetectCsv(sample, truncated, '\0', byExtension: false) ?? new FormatDetection(DocumentFormat.Text);
     }
 
@@ -260,7 +262,7 @@ public static class FormatDetector
 
     private static FormatDetection? DetectCsv(string sample, bool truncated, char preferred, bool byExtension)
     {
-        char[] candidates = byExtension ? [preferred] : CsvDelimiters;
+        char[] candidates = byExtension && preferred == '\t' ? [preferred] : CsvDelimiters;
         FormatDetection? best = null;
         double bestShare = 0;
         foreach (char d in candidates)
@@ -269,7 +271,7 @@ public static class FormatDetector
             if (records.Count == 0 || (!byExtension && records.Count < 2)) continue;
             var groups = records.GroupBy(r => r.Count).OrderByDescending(g => g.Count()).First();
             double share = (double)groups.Count() / records.Count;
-            if (groups.Key < 2 || share < MinAgreement) continue;
+            if (groups.Key < (byExtension ? 2 : 3) || share < MinAgreement) continue;
             if (share > bestShare)
             {
                 bestShare = share;
