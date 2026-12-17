@@ -41,6 +41,9 @@ inside log lines). This design covers both **[call]**: a formatted view of the w
    format line, CSV as aligned columns), CLI command `loglens format` (formatted output to stdout).
 9. Invalid input never blocks: what can be formatted is formatted, the error position is shown, the rest
    stays readable.
+10. **Expand and collapse** (product owner: "mi piacerebbe anche la possibilità di espandere e
+    comprimere"; scope left to the builder's judgement, decided in): objects, arrays, elements and YAML
+    blocks can be collapsed to one line and expanded again in the formatted view, also on huge files.
 
 ## Non-goals
 
@@ -48,8 +51,8 @@ inside log lines). This design covers both **[call]**: a formatted view of the w
   the user, never the source.
 - Editing in the formatted view or in the grid; spreadsheet features: formulas, sorting the whole file,
   charts, cell formatting, merged cells. (Sorting a multi-GB CSV is out of v1.)
-- Collapsible tree view (expand/collapse nodes) in v1 **[call]**: needs a structure index; can come later
-  on top of this design.
+- A separate tree panel (outline of the document); expand/collapse happens in the text view itself
+  (see "Expand and collapse").
 - Re-flowing YAML (changing its layout), converting between formats, schema validation (JSON Schema, XSD,
   DTD), query languages (JSONPath, XPath, jq).
 - Other formats (INI, TOML, Protobuf, Avro, Excel `.xlsx`).
@@ -329,7 +332,41 @@ status bar / status line.
 - Grid and views: Avalonia headless tests (as phase 3) for drawing, navigation, copy; Terminal.Gui
   headless tests (as phase 4) for the TUI views.
 - Feature switched off: tests that no detection runs and the UI shows no new items.
+- Folding: node end by depth (nested, empty, single-line nodes), collapse/expand mapping of rows and lines,
+  collapse to level on a large file with bounded memory, search into a collapsed node expands it.
 - Performance benchmark mode recorded in `docs/perf/phase5.md`.
+
+### Expand and collapse (folding)
+
+Folding hides lines; the engine already shows a subset of lines through a row source (the filtered
+view), so a collapsed node is a row source that skips the node's inner lines and shows a summary on its
+first line. No change to the copy or the source.
+
+- **Where**: the formatted view of JSON, JSON Lines and XML, and YAML (its source view). Not in the CSV
+  grid or the plain view.
+- **Depth of each line**: the formatter knows the nesting depth of every formatted line and stores it in
+  a side file next to the temporary copy, 1 byte per line (depth capped at 255) **[call]**; YAML uses the
+  indentation of its lines (block structure is indentation in YAML). A node starting on line *L* at depth
+  *d* ends at the first later line with depth ≤ *d* (its closing line for JSON/XML).
+- **Collapse one node**: gutter marker `▾` on lines that open a node with inner lines; click (or
+  `Ctrl+Shift+[` / TUI `-`) collapses it, `▸` and the summary show it collapsed, click (or `Ctrl+Shift+]`
+  / TUI `+`) expands. The summary keeps the opening text and adds a count, e.g.
+  `"items": [ … 1,204 items ]`, `<order id="42"> … </order>` **[call]**. Finding a node's end on a huge
+  node runs in the background (the marker shows progress); the UI never waits.
+- **Collapse to level N** (`Ctrl+K` then `1`–`9` in Studio, TUI `z` then a digit; `Ctrl+K 0` / `z0` expands
+  all) **[call]**: shows only lines with depth ≤ N, each collapsed node summarised. Implemented as a
+  progressive row source over the depth file, like the live filter (works while formatting continues,
+  bounded memory). JSON Lines: level 0 shows one line per record (its first formatted line with a
+  summary).
+- **State**: a set of collapsed nodes (by first line) plus an optional level; kept while the view is
+  open, reset when the formatted copy is rebuilt.
+- **With other features**: search moves into collapsed nodes and expands the node holding the match;
+  go to line expands as needed; the filtered view and folding are exclusive (turning the filter on shows
+  the filter; turning it off restores the folding) **[call]**; copy of a collapsed line copies the whole
+  node's text up to the 64 MiB clipboard limit, else offers export **[call]**; export of the formatted view
+  exports all lines (folding is a display state).
+- Line numbers stay those of the formatted copy (or the source's, for JSON Lines records), so hidden
+  lines leave a visible gap in the numbering.
 
 ## Scope and order
 
@@ -340,7 +377,10 @@ each step usable on its own:
    position mapping, JSON Lines record map; LogLens Studio formatted view with colouring; format line.
 2. CSV: record index, grid control in LogLens Studio, grid search / filter / find all.
 3. Terminal viewer (formatted view, records, CSV column view, format line) and `loglens format`.
-4. YAML colouring and validation; benchmarks, docs, status.
+4. YAML colouring and validation.
+5. Expand and collapse (all views and the terminal viewer); benchmarks, docs, status. Built last
+   **[call]**, so that if it runs late it can follow shortly after the first release without holding back
+   the rest.
 
 ## Left to the builder
 
