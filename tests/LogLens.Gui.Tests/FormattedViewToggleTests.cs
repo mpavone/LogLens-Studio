@@ -479,6 +479,21 @@ public sealed class FormattedViewToggleTests : IDisposable
     });
 
     [Fact]
+    public void ManyErrors_StatusShowsTheExactCount() => HeadlessApp.RunAsync(async () =>
+    {
+        // JSON Lines writes one error per bad line: the session keeps the first 1,000, the status shows the count.
+        string path = NewFile("e.jsonl", string.Concat(Enumerable.Range(0, 3000).Select(i => i % 2 == 0 ? $"{{\"i\":{i}}}\n" : "{bad\n")));
+        var (main, _) = await OpenAsync(path);
+        main.ViewAsCommand.Execute(DocumentFormat.JsonLines);   // so many bad lines are not detected as JSON Lines
+        var formatted = await ToggleOnAsync(main);
+        await Poll.UntilAsync(() => formatted.Session!.IsComplete, "the first pass");
+        Dispatcher.UIThread.RunJobs();
+        await Poll.UntilAsync(() => formatted.Status.Formatting == "Formatted with errors (1,500)", "the error count");
+        Assert.Equal(1_000, formatted.Session!.Errors.Count);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void SaveFormattedAs_WritesCopy() => HeadlessApp.RunAsync(async () =>
     {
         string target = Path.Combine(_dir, "saved.json");

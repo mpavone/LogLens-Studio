@@ -160,7 +160,7 @@ public partial class DocumentViewModel
         if (session.IsStale) return StaleNotice;
         if (!session.IsComplete)
             return string.Create(CultureInfo.InvariantCulture, $"Formatting {(int)Math.Floor(Math.Clamp(session.Progress, 0, 1) * 100)}%");
-        int errors = session.Errors.Count;
+        long errors = session.ErrorCount;
         return errors == 0 ? null : string.Create(CultureInfo.InvariantCulture, $"Formatted with errors ({errors:N0})");
     }
 
@@ -308,7 +308,7 @@ public partial class DocumentViewModel
     {
         if (Session is not { } session) return;
         _errorSearch?.Cancel();
-        if (session.Errors.Count == 0)
+        if (session.ErrorCount == 0)
         {
             Status.Navigation = NoFormatErrorsNotice;
             return;

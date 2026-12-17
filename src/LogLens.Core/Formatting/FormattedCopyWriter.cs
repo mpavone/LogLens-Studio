@@ -22,7 +22,8 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     private readonly MemoryStream _offsetBuffer = new();
     private long _offsetBytes;      // bytes appended to the .offsets file so far, buffered ones included
     private long _previousOffset;   // source offset of the last line, the base of the next delta
-    private readonly List<FormatError> _errors = [];
+    private readonly List<FormatError> _errors = [];   // the first KeptErrors only
+    private long _errorCount;
     private readonly Timer _timer;
     private long _linesWritten;
     private long _lastFlushTicks = Environment.TickCount64;
@@ -57,6 +58,13 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
 
     public long LinesWritten => Volatile.Read(ref _linesWritten);
 
+    /// <summary>The number of errors <see cref="Errors"/> keeps at most (JSON Lines writes one per bad line).</summary>
+    public const int KeptErrors = 1000;
+
+    /// <summary>The number of errors written so far.</summary>
+    public long ErrorCount => Volatile.Read(ref _errorCount);
+
+    /// <summary>The first <see cref="KeptErrors"/> errors written so far (every error is a "⚠ " line of the copy).</summary>
     public IReadOnlyList<FormatError> Errors
     {
         get { lock (_gate) return _errors.ToArray(); }
@@ -108,7 +116,8 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         {
             ThrowIfUnusable();
             Debug.Assert(!_partOpen, "WriteError while a line built from parts is open");
-            _errors.Add(error);
+            if (_errors.Count < KeptErrors) _errors.Add(error);
+            Volatile.Write(ref _errorCount, _errorCount + 1);
             AppendLine(bytes, 0, error.SourceOffset);
             FlushIfNeeded();
         }

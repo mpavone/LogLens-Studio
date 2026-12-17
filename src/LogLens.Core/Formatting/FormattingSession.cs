@@ -65,7 +65,7 @@ public sealed class FormattingSession : IAsyncDisposable
     /// <summary>A copy and what belongs to it, published as one unit. <see cref="Writer"/> is null for a reused copy,
     /// whose maps and errors come from the cache.</summary>
     private sealed record CopyState(string Path, LogDocument Copy, FormattedCopyWriter? Writer, PositionMap Positions,
-        RecordMap? Records, IReadOnlyList<FormatError>? KeptErrors);
+        RecordMap? Records, IReadOnlyList<FormatError>? KeptErrors, long KeptErrorCount = 0);
 
     private FormattingSession(LogDocument source, DocumentFormat format, FormatOptions options, CopyKey key,
         Func<string, bool, FormattedCopyWriter> createWriter, Func<IStreamFormatter>? createFormatter, CachedCopy? cached)
@@ -80,7 +80,7 @@ public sealed class FormattingSession : IAsyncDisposable
         if (cached is not null)
         {
             _state = new CopyState(cached.CopyPath, LogDocument.Open(cached.CopyPath, CopyOptions), null, cached.Positions,
-                null, cached.Errors);
+                null, cached.Errors, cached.ErrorCount);
             _cachedHasComments = cached.HasComments;
             _complete = true;
             _progress = 1;
@@ -105,13 +105,24 @@ public sealed class FormattingSession : IAsyncDisposable
     /// <summary>JSON Lines: the record of every formatted line; null for other formats.</summary>
     public RecordMap? Records => _state.Records;
 
-    /// <summary>The syntax errors written into <see cref="Copy"/> so far.</summary>
+    /// <summary>The first <see cref="FormattedCopyWriter.KeptErrors"/> syntax errors written into <see cref="Copy"/> so
+    /// far (the copy holds every one as a "⚠ " line).</summary>
     public IReadOnlyList<FormatError> Errors
     {
         get
         {
             CopyState state = _state;
             return state.KeptErrors ?? state.Writer!.Errors;
+        }
+    }
+
+    /// <summary>The number of syntax errors written into <see cref="Copy"/> so far.</summary>
+    public long ErrorCount
+    {
+        get
+        {
+            CopyState state = _state;
+            return state.Writer?.ErrorCount ?? state.KeptErrorCount;
         }
     }
 
@@ -239,7 +250,7 @@ public sealed class FormattingSession : IAsyncDisposable
                     && !CheckStaleNow();
         try { state.Copy.Dispose(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         state.Writer?.Dispose();
-        if (keep) FormattedCopyCache.Put(new CachedCopy(_key, state.Path, state.Positions, Errors, HasComments));
+        if (keep) FormattedCopyCache.Put(new CachedCopy(_key, state.Path, state.Positions, Errors, ErrorCount, HasComments));
         else FormattedCopyCache.DeleteFiles(state.Path);
         _cts.Dispose();
     }

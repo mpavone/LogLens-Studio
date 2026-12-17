@@ -432,6 +432,36 @@ public sealed class FormattingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task JsonLines_ManyErrors_CountExact_ListCapped()
+    {
+        string path = _sources.Write("e.jsonl", string.Concat(Enumerable.Range(0, 2000).Select(i => i % 3 == 0 ? $"{{\"i\":{i}}}\n" : "{bad\n")));
+        using var source = LogDocument.Open(path, Monitored);
+        await using var session = Start(source, JsonLines);
+        await Poll.UntilAsync(() => session.IsComplete, "the first pass");
+
+        Assert.Equal(1333, session.ErrorCount);
+        Assert.Equal(FormattedCopyWriter.KeptErrors, session.Errors.Count);
+        Assert.Equal(1, session.Errors[0].SourceLine);
+    }
+
+    [Fact]
+    public async Task Reuse_KeepsTheErrorCount()
+    {
+        string path = _sources.Write("e.json", "{\"a\":[1,2],\"b\":}");
+        using var source = LogDocument.Open(path, Monitored);
+        var first = Start(source, Json);
+        await first.Completion;
+        Assert.Equal(1, first.ErrorCount);
+        await first.DisposeAsync(keepForReuse: true);
+
+        await using var second = Start(source, Json);
+        Assert.True(second.IsComplete);
+        Assert.Equal(first.Copy.Path, second.Copy.Path);
+        Assert.Equal(1, second.ErrorCount);
+        Assert.Single(second.Errors);
+    }
+
+    [Fact]
     public async Task Reuse_OtherIndent_Reformats()
     {
         string path = _sources.Write("a.json", "{\"a\":1}");

@@ -30,7 +30,7 @@ internal sealed record CopyKey(string SourcePath, long Length, DateTime LastWrit
 
 /// <summary>A finished copy kept for reuse, with what its session knew about it.</summary>
 internal sealed record CachedCopy(CopyKey Key, string CopyPath, PositionMap Positions, IReadOnlyList<FormatError> Errors,
-    bool HasComments);
+    long ErrorCount, bool HasComments);
 
 /// <summary>
 /// Finished JSON and XML copies kept after their formatted view closed, so that switching it on again reuses them.

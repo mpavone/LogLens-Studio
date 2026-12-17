@@ -53,6 +53,22 @@ public class FormattedCopyWriterTests
     }
 
     [Fact]
+    public void ManyErrors_CountExact_ListCapped()
+    {
+        using var dir = new TempFolder();
+        using var w = new FormattedCopyWriter(Path.Combine(dir.Path, "c.txt"), trackRecords: false);
+        const int errors = FormattedCopyWriter.KeptErrors * 5 + 7;
+        for (int i = 0; i < errors; i++) w.WriteError(new FormatError(i, i * 10L, "bad"), "JSON");
+        w.Complete();
+
+        Assert.Equal(errors, w.ErrorCount);
+        Assert.Equal(errors, w.LinesWritten);   // every error is still a line of the copy
+        Assert.Equal(FormattedCopyWriter.KeptErrors, w.Errors.Count);
+        Assert.Equal(new FormatError(0, 0, "bad"), w.Errors[0]);
+        Assert.Equal(new FormatError(999, 9990, "bad"), w.Errors[^1]);
+    }
+
+    [Fact]
     public void CopyRaw_SplitsLines()
     {
         using var dir = new TempFolder();
