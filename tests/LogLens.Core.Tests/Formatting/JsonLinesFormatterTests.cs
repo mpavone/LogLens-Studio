@@ -19,12 +19,13 @@ public class JsonLinesFormatterTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<ListSink> Format(string text, Encoding? encoding = null,
-        int windowBytes = SourceText.WindowBytes, IProgress<double>? progress = null)
+        int windowBytes = SourceText.WindowBytes, IProgress<double>? progress = null, int recordBufferBytes = 1 << 20)
     {
         using var file = TempFile.WithText(text, encoding);
         using var doc = LogDocument.Open(file.Path, Manual);
         var sink = new ListSink();
-        await new JsonLinesFormatter().FormatAsync(doc, sink, new FormatOptions(), progress, windowBytes, Ct);
+        var formatter = new JsonLinesFormatter { RecordBufferBytes = recordBufferBytes };
+        await formatter.FormatAsync(doc, sink, new FormatOptions(), progress, windowBytes, Ct);
         return sink;
     }
 
@@ -57,21 +58,55 @@ public class JsonLinesFormatterTests
         var error = Assert.Single(sink.Errors);
         Assert.Equal(1, error.SourceLine);
         Assert.Equal(9, error.SourceOffset);   // the 'o' of "not"
-        // What the writer produced before the error stays (the "n" of the expected literal), as in JsonFormatter.
-        Assert.Equal(["{", "  \"a\": 1", "}", "", "n", "⚠ JSON error at line 2, byte 9: unexpected 'o', expected 'null'",
+        Assert.Equal(["{", "  \"a\": 1", "}", "", "⚠ JSON error at line 2, byte 9: unexpected 'o', expected 'null'",
             "not json", "", "{", "  \"c\": 3", "}"], sink.Lines);
         Assert.Equal(3, sink.Records.Count);
-        Assert.Equal(["1", "", "", "", "2", "", "", "", "3", "", ""], Labels(sink));
+        Assert.Equal(["1", "", "", "", "2", "", "", "3", "", ""], Labels(sink));
     }
 
     [Fact]
-    public async Task BadLine_KeepsWhatWasWrittenBeforeTheError()
+    public async Task BadLine_FormattedLinesBeforeTheErrorAreDropped()
     {
         var sink = await Format("{\"a\":[1, 2 x]}\n");
 
         Assert.Equal(new FormatError(0, 11, "unexpected 'x', expected ',' or ']'"), Assert.Single(sink.Errors));
-        Assert.Equal(["{", "  \"a\": [", "    1,", "    2", sink.Lines[4], "{\"a\":[1, 2 x]}"], sink.Lines);
-        Assert.Equal("⚠ JSON error at line 1, byte 11: unexpected 'x', expected ',' or ']'", sink.Lines[4]);
+        Assert.Equal(["⚠ JSON error at line 1, byte 11: unexpected 'x', expected ',' or ']'", "{\"a\":[1, 2 x]}"],
+            sink.Lines);
+        Assert.Equal("1", sink.Records.Label(0));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongStringRecord_HeldInLineParts(bool bad)
+    {
+        string value = new('v', 100_000);   // longer than a line part: buffered as parts
+        string line = "{\"s\":\"" + value + "\"" + (bad ? " x" : "") + "}";
+        var sink = await Format(line + "\n[2]\n");
+
+        if (bad)
+        {
+            Assert.Equal(["⚠ JSON error at line 1, byte 100,008: unexpected 'x', expected ',' or '}'", line,
+                "", "[", "  2", "]"], sink.Lines);
+        }
+        else
+        {
+            Assert.Equal(["{", "  \"s\": \"" + value + "\"", "}", "", "[", "  2", "]"], sink.Lines);
+            Assert.True(sink.LinePartCalls > 1);
+        }
+    }
+
+    [Fact]
+    public async Task BadLine_OutputPastTheRecordBuffer_StreamedAndKept()
+    {
+        // 16-byte buffer: the record's first lines pass it and stream, so they stay when the record fails
+        // (the deferred edge case of records formatting to more than 1 MiB).
+        var sink = await Format("[1]\n{\"a\":[1, 2 x]}\n[3]\n", recordBufferBytes: 16);
+
+        Assert.Equal(["[", "  1", "]", "", "{", "  \"a\": [", "    1,", "    2",
+            "⚠ JSON error at line 2, byte 15: unexpected 'x', expected ',' or ']'", "{\"a\":[1, 2 x]}",
+            "", "[", "  3", "]"], sink.Lines);
+        Assert.Equal(["1", "", "", "", "2", "", "", "", "", "", "", "3", "", ""], Labels(sink));
     }
 
     [Fact]
@@ -80,7 +115,7 @@ public class JsonLinesFormatterTests
         var sink = await Format("{\"a\":\r\n[1]\n");
 
         Assert.Equal(new FormatError(0, 6, "unexpected end of input, expected a value"), sink.Errors[0]);
-        Assert.Equal(["{", "  \"a\": ", "⚠ JSON error at line 1, byte 6: unexpected end of input, expected a value",
+        Assert.Equal(["⚠ JSON error at line 1, byte 6: unexpected end of input, expected a value",
             "{\"a\":", "", "[", "  1", "]"], sink.Lines);
     }
 
@@ -117,7 +152,7 @@ public class JsonLinesFormatterTests
         var sink = await Format("1\n{\"b\":");
 
         Assert.Equal(new FormatError(1, 7, "unexpected end of input, expected a value"), Assert.Single(sink.Errors));
-        Assert.Equal(["1", "", "{", "  \"b\": ", "⚠ JSON error at line 2, byte 7: unexpected end of input, expected a value",
+        Assert.Equal(["1", "", "⚠ JSON error at line 2, byte 7: unexpected end of input, expected a value",
             "{\"b\":"], sink.Lines);
     }
 
@@ -279,7 +314,8 @@ public class JsonLinesFormatterTests
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => follow);
         Assert.Equal(new FormatError(1, 4, "unexpected 'o', expected a value"), Assert.Single(sink.Errors));
-        Assert.Equal(["[", "  1", "]", "", sink.Lines[4], "oops", "", "[", "  3", "]"], sink.Lines);
+        Assert.Equal(["[", "  1", "]", "", "⚠ JSON error at line 2, byte 4: unexpected 'o', expected a value", "oops",
+            "", "[", "  3", "]"], sink.Lines);
     }
 
     [Fact]

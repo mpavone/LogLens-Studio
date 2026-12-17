@@ -7,13 +7,17 @@ namespace LogLens.Core.Formatting;
 /// Reads the byte stream through <see cref="SourceText"/> (no line length limit) and splits it at LF, which cannot
 /// occur inside a JSON token. Each record starts with <see cref="IFormatSink.BeginRecord"/>; one empty line separates
 /// records and belongs to the record before it. A record that does not parse keeps what was written before the
-/// error, gets the error line and is then copied unchanged as one line; formatting goes on with the next line.
+/// error only when its output passed the record buffer (<see cref="RecordBufferBytes"/>), otherwise its lines are
+/// dropped; it gets the error line and is then copied unchanged as one line; formatting goes on with the next line.
 /// </summary>
 public sealed class JsonLinesFormatter : IStreamFormatter
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
     public string FormatName => "JSON";
+
+    /// <summary>Formatted bytes of one record held back until it completes (test seam).</summary>
+    internal int RecordBufferBytes { get; init; } = 1 << 20;
 
     /// <summary>Raised once by <see cref="FollowAsync"/> when the source was reloaded, rotated or deleted; the
     /// follow task then completes. Raised on a thread-pool thread.</summary>
@@ -119,6 +123,7 @@ public sealed class JsonLinesFormatter : IStreamFormatter
         private readonly IFormatSink _sink;
         private readonly SourceText _source;
         private readonly JsonValueWriter _writer;
+        private readonly RecordBuffer _buffer;      // the writer's sink: a failed record's lines are dropped
         private readonly bool _follow;
         private byte[]? _scanBuffer;
         private long _scanned;              // follow: raw bytes searched for the last LF so far
@@ -144,7 +149,8 @@ public sealed class JsonLinesFormatter : IStreamFormatter
             _document = document;
             _sink = sink;
             _source = new SourceText(document, 0, windowBytes);
-            _writer = new JsonValueWriter(sink, options.Indent);
+            _buffer = new RecordBuffer(sink, formatter.RecordBufferBytes);
+            _writer = new JsonValueWriter(_buffer, options.Indent);
             _follow = follow;
             _lineOffset = Math.Max(0, document.Encoding.PreambleLength);
             _scanned = _lineOffset;
@@ -177,7 +183,12 @@ public sealed class JsonLinesFormatter : IStreamFormatter
         {
             if (!_inRecord) return;
             _inRecord = false;
-            if (_writer.Finish()) return;
+            if (_writer.Finish())
+            {
+                _buffer.Commit();
+                return;
+            }
+            _buffer.Discard();
             _sink.WriteError(new FormatError(_line, _source.EndOffset, _writer.ErrorMessage!), _formatName);
             CopyLineFromSource(_source.EndOffset, ct);
         }
@@ -224,6 +235,7 @@ public sealed class JsonLinesFormatter : IStreamFormatter
                     i = Fail(i + lf, ct);   // the error is at the line end
                     continue;
                 }
+                _buffer.Commit();
                 _inRecord = false;
                 i = EndLine(i + lf);
             }
@@ -236,6 +248,7 @@ public sealed class JsonLinesFormatter : IStreamFormatter
             _sink.BeginRecord(_line);
             _records++;
             _writer.Reset();
+            _buffer.Begin();
             _inRecord = true;
         }
 
@@ -244,6 +257,7 @@ public sealed class JsonLinesFormatter : IStreamFormatter
         private int Fail(int errorIndex, CancellationToken ct)
         {
             _inRecord = false;
+            _buffer.Discard();
             _sink.WriteError(new FormatError(_line, _source.SourceOffsetAt(errorIndex), _writer.ErrorMessage!),
                 _formatName);
             ReadOnlySpan<byte> span = _source.Window.Span;
