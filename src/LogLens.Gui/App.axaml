@@ -5,4 +5,36 @@
   <Application.Styles>
     <FluentTheme />
   </Application.Styles>
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Syntax colours of the formatted view, one per LogLens.Core.Formatting.Syntax.TokenClass: muted and
+           conventional, readable on the text view's background (white / black); Error is drawn bold. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="LogLens.Syntax.Key" Color="#0451A5" />
+          <SolidColorBrush x:Key="LogLens.Syntax.String" Color="#A31515" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Number" Color="#098658" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Literal" Color="#0000CC" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Punctuation" Color="#5C5C5C" />
+          <SolidColorBrush x:Key="LogLens.Syntax.ElementName" Color="#800000" />
+          <SolidColorBrush x:Key="LogLens.Syntax.AttributeName" Color="#B5400A" />
+          <SolidColorBrush x:Key="LogLens.Syntax.AttributeValue" Color="#0000CC" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Comment" Color="#008000" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Error" Color="#D40000" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="LogLens.Syntax.Key" Color="#9CDCFE" />
+          <SolidColorBrush x:Key="LogLens.Syntax.String" Color="#CE9178" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Number" Color="#B5CEA8" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Literal" Color="#569CD6" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Punctuation" Color="#A6A6A6" />
+          <SolidColorBrush x:Key="LogLens.Syntax.ElementName" Color="#569CD6" />
+          <SolidColorBrush x:Key="LogLens.Syntax.AttributeName" Color="#9CDCFE" />
+          <SolidColorBrush x:Key="LogLens.Syntax.AttributeValue" Color="#CE9178" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Comment" Color="#6A9955" />
+          <SolidColorBrush x:Key="LogLens.Syntax.Error" Color="#FF6B6B" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
 </Application>

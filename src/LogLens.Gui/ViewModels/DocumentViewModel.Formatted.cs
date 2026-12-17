@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using LogLens.Core.Formatting;
+using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.Search;
 
 namespace LogLens.Gui.ViewModels;
@@ -51,6 +52,9 @@ public partial class DocumentViewModel
     /// <summary>The position map of this tab's copy (a JSON Lines restart gives the session a new one).</summary>
     internal PositionMap? CopyPositions { get; private set; }
 
+    /// <summary>The syntax colouring of this tab's text: the formatted format's colorizer; null for an ordinary tab.</summary>
+    public ISyntaxColorizer? Colorizer { get; private set; }
+
     /// <summary>JSON Lines: the records of this tab's copy; null otherwise.</summary>
     internal RecordMap? CopyRecords { get; private set; }
 
@@ -61,12 +65,24 @@ public partial class DocumentViewModel
     internal static DocumentViewModel CreateFormatted(DocumentViewModel source, FormattingSession session) =>
         new(session.Copy, looksBinary: false, time: null, formattedFrom: source, session: session);
 
+    private static readonly JsonColorizer JsonColors = new();
+    private static readonly XmlColorizer XmlColors = new();
+
+    /// <summary>The colorizer of a formatted <paramref name="format"/> (colorizers are stateless: shared).</summary>
+    private static ISyntaxColorizer? ColorizerFor(DocumentFormat? format) => format switch
+    {
+        DocumentFormat.Json or DocumentFormat.JsonLines => JsonColors,
+        DocumentFormat.Xml => XmlColors,
+        _ => null,
+    };
+
     private void AttachSession(FormattingSession session)
     {
         CopyPositions = session.Positions;
         CopyRecords = session.Records;
         FindAll.Records = CopyRecords;
         Format = FormattedFrom!.Format;
+        Colorizer = ColorizerFor(Format?.Format);
         IsFormatted = true;
         session.Changed += OnSessionChanged;
         FormattedFrom.ContentReplaced += OnSourceReplaced;

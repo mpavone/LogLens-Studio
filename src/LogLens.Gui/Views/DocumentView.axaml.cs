@@ -122,6 +122,7 @@ public partial class DocumentView : UserControl
         _pendingHorizontal = null;
         TextView.Document = vm?.Document;
         TextView.LineLabels = vm?.LineLabels;
+        TextView.Colorizer = vm?.Colorizer;
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;

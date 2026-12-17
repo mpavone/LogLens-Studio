@@ -16,14 +16,15 @@ namespace LogLens.Gui.TextView;
 
 /// <summary>What the last frame drew (diagnostics, tests): first and last row in the viewport, and how many of
 /// them had their text available (the others were drawn empty and are redrawn when their lines arrive), how many
-/// rows this frame shaped and the time it spent shaping.</summary>
+/// rows this frame shaped and the time it spent shaping (syntax colouring included).</summary>
 internal readonly record struct FrameInfo(long FirstRow, long LastRow, int TextRows, int ShapedRows = 0, double ShapingMs = 0);
 
 /// <summary>
 /// Custom-drawn log view: a gutter with 1-based document line numbers and the text area, with vertical and
 /// horizontal scrollbars. Draws visible rows only, shaped with <see cref="TextLayout"/> and cached in a
 /// <see cref="ShapedLineCache"/>. Line text comes from a <see cref="VisibleLineCache"/>, which reads on the
-/// thread pool: the UI thread never reads the document. Rows not fetched yet are drawn empty and redrawn when
+/// thread pool: the UI thread never reads the document, except the syntax colouring's look-back for constructs spanning
+/// lines (with a <see cref="Colorizer"/>: a formatted copy in the local cache). Rows not fetched yet are drawn empty and redrawn when
 /// they arrive. Background notifications (<see cref="IRowSource.Changed"/>, lines arrived) are marshalled with
 /// <see cref="Dispatcher.UIThread"/> and coalesced into one refresh per posted job.
 /// </summary>
@@ -222,6 +223,11 @@ public sealed partial class LogTextView : Control
             InvalidateArrange();
             InvalidateVisual();
         }
+        else if (change.Property == ColorizerProperty)
+        {
+            _shaped.Colorizer = Colorizer;
+            InvalidateVisual();
+        }
         else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty)
         {
             InvalidateVisual();
@@ -294,6 +300,8 @@ public sealed partial class LogTextView : Control
         int textRows = 0, shapedRows = 0;
         bool deferred = false;
         var shaping = new Stopwatch();
+        var coloring = new Stopwatch();   // apart from the shaping budget: the first unshaped row is still shaped
+        ColorRows(lines, version, top, rendered, count, coloring);
         var highlighter = Highlighter;
         var bookmarks = Bookmarks;
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
@@ -345,7 +353,7 @@ public sealed partial class LogTextView : Control
             using (context.PushClip(_textRect))
                 DrawCaret(context, s.Foreground);
         }
-        _lastFrame = new FrameInfo(top, last, textRows, shapedRows, shaping.Elapsed.TotalMilliseconds);
+        _lastFrame = new FrameInfo(top, last, textRows, shapedRows, (shaping.Elapsed + coloring.Elapsed).TotalMilliseconds);
         FrameRendered?.Invoke(_lastFrame);
         if (deferred) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
 
@@ -573,10 +581,11 @@ public sealed partial class LogTextView : Control
         if (!(charWidth > 0)) charWidth = size * 0.6;
         if (!(lineHeight > 0)) lineHeight = Math.Ceiling(size * 1.3);
 
-        var s = new ShapingSettings(typeface, size, tab, lineHeight, charWidth,
-            Brush("SystemControlForegroundBaseHighBrush", Brushes.Black),
+        var foreground = Brush("SystemControlForegroundBaseHighBrush", Brushes.Black);
+        var s = new ShapingSettings(typeface, size, tab, lineHeight, charWidth, foreground,
             Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
-            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray));
+            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
+            SyntaxBrushes(foreground));
         _settings = s;
         _shaped.Settings = s;
         return s;
