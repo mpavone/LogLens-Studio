@@ -35,6 +35,7 @@ internal sealed class ListSink(bool keepLines = true) : IFormatSink
     public void WriteLinePart(ReadOnlySpan<byte> utf8)
     {
         LinePartCalls++;
+        Assert.False(utf8.Contains((byte)'\n'), "a line part holds an LF");
         _partOpen = true;
         _partLength += utf8.Length;
         if (keepLines) _part.Write(utf8);

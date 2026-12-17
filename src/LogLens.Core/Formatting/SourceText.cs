@@ -153,8 +153,8 @@ public sealed class SourceText
                 }
                 if (!carry.IsEmpty)
                 {
-                    carry.Append(span[..(lf + 1)], SourceOffsetAt(position));
-                    carry.End();
+                    carry.Append(span[..lf], SourceOffsetAt(position));   // the content only, never its LF
+                    carry.End(terminated: true);
                     span = span[(lf + 1)..];
                     position += lf + 1;
                     continue;
@@ -169,7 +169,7 @@ public sealed class SourceText
             span = Window.Span;
             position = 0;
         }
-        carry.End();
+        carry.End(terminated: false);
     }
 
     private int ReadRaw()
@@ -187,8 +187,8 @@ public sealed class SourceText
         return read;
     }
 
-    /// <summary>A partial line of the copied rest: held up to <see cref="MaxCarryBytes"/>, then written in pieces
-    /// (keeping a trailing CR back so a CRLF split across pieces is still stripped).</summary>
+    /// <summary>A partial line of the copied rest (its content only, never an LF): held up to
+    /// <see cref="MaxCarryBytes"/>, then written in pieces, keeping a trailing CR back since it may precede the LF.</summary>
     private sealed class RestLine(IFormatSink sink)
     {
         private readonly MemoryStream _bytes = new();
@@ -197,35 +197,36 @@ public sealed class SourceText
 
         public bool IsEmpty => _bytes.Length == 0 && !_parts;
 
-        public void Append(ReadOnlySpan<byte> utf8, long offset)
+        public void Append(ReadOnlySpan<byte> content, long offset)
         {
             if (IsEmpty) _offset = offset;
-            _bytes.Write(utf8);
+            _bytes.Write(content);
             if (_bytes.Length <= MaxCarryBytes) return;
             ReadOnlySpan<byte> held = _bytes.GetBuffer().AsSpan(0, (int)_bytes.Length);
-            int keep = held[^1] == (byte)'\r' ? 1 : 0;
-            sink.WriteLinePart(held[..^keep]);
+            bool cr = held[^1] == (byte)'\r';
+            sink.WriteLinePart(cr ? held[..^1] : held);
             _parts = true;
-            byte last = held[^1];
             _bytes.SetLength(0);
-            if (keep == 1) _bytes.WriteByte(last);
+            if (cr) _bytes.WriteByte((byte)'\r');
         }
 
-        /// <summary>Writes the held line (which may end with its LF) and starts a new one.</summary>
-        public void End()
+        /// <summary>Writes the held line and starts a new one. <paramref name="terminated"/>: the source line ended
+        /// with an LF, so one CR before it is dropped; otherwise this is the source's unterminated last line.</summary>
+        public void End(bool terminated)
         {
             if (IsEmpty) return;
-            ReadOnlySpan<byte> held = _bytes.GetBuffer().AsSpan(0, (int)_bytes.Length);
+            int length = (int)_bytes.Length;
+            if (terminated && length > 0 && _bytes.GetBuffer()[length - 1] == (byte)'\r') length--;
             if (_parts)
             {
-                if (!held.IsEmpty && held[^1] == (byte)'\n') held = held[..^1];
-                if (!held.IsEmpty && held[^1] == (byte)'\r' && _bytes.Length > held.Length) held = held[..^1];
-                sink.WriteLinePart(held);
+                sink.WriteLinePart(_bytes.GetBuffer().AsSpan(0, length));
                 sink.EndLine(0, _offset);
             }
             else
             {
-                sink.CopyRaw(held, _offset);
+                _bytes.SetLength(length);
+                if (terminated) _bytes.WriteByte((byte)'\n');   // a CopyRaw chunk ends just after its LF
+                sink.CopyRaw(_bytes.GetBuffer().AsSpan(0, (int)_bytes.Length), _offset);
             }
             _bytes.SetLength(0);
             _parts = false;

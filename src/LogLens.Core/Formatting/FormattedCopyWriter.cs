@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Text;
 
@@ -23,6 +24,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     private long _lastFlushTicks = Environment.TickCount64;
     private bool _disposed;
     private Exception? _failure;   // first I/O failure; once set nothing more is written
+    private bool _partOpen;         // debug check: a line built from WriteLinePart pieces is open
 
     public FormattedCopyWriter(string copyPath, bool trackRecords)
         : this(
@@ -56,6 +58,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             ThrowIfUnusable();
+            Debug.Assert(!_partOpen, "WriteLine while a line built from parts is open");
             AppendLine(utf8, depth, sourceOffset);
             FlushIfNeeded();
         }
@@ -66,6 +69,8 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             ThrowIfUnusable();
+            Debug.Assert(!utf8.Contains((byte)'\n'), "a line part holds an LF");
+            _partOpen = true;
             _textBuffer.Write(utf8);
             FlushIfNeeded();
         }
@@ -76,6 +81,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             ThrowIfUnusable();
+            _partOpen = false;
             AppendLine([], depth, sourceOffset);
             FlushIfNeeded();
         }
@@ -92,6 +98,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             ThrowIfUnusable();
+            Debug.Assert(!_partOpen, "WriteError while a line built from parts is open");
             _errors.Add(error);
             AppendLine(bytes, 0, error.SourceOffset);
             FlushIfNeeded();
@@ -103,6 +110,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         lock (_gate)
         {
             ThrowIfUnusable();
+            Debug.Assert(!_partOpen, "CopyRaw while a line built from parts is open");
             long position = sourceOffset;
             while (!utf8.IsEmpty)
             {

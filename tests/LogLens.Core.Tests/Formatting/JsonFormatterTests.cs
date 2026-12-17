@@ -213,6 +213,41 @@ public class JsonFormatterTests
         Assert.True(sink.LinePartCalls > 1);
     }
 
+    // The rest line "x" + 70,000 'z' starts 39,997 bytes before the end of a 40,000-byte window: what is held
+    // stays under 64 KiB until the chunk carrying its CRLF arrives, and that chunk crosses the threshold.
+    private const int CrossingWindow = 40_000;
+    private static readonly string CrossingTail = "x" + new string('z', 70_000);
+    private static readonly string CrossingInput = "[1 " + CrossingTail + "\r\nend";
+
+    [Fact]
+    public async Task Invalid_RestLineCrossingThePartThresholdWithItsLf_EndsCleanly()
+    {
+        var sink = await Format(CrossingInput, windowBytes: CrossingWindow);
+        Assert.Equal(["[", "  1", "⚠ JSON error at line 1, byte 3: unexpected 'x', expected ',' or ']'", CrossingTail, "end"],
+            sink.Lines);
+        Assert.True(sink.LinePartCalls > 0);
+    }
+
+    [Fact]
+    public async Task Invalid_RestLineCrossingThePartThreshold_KeepsTheCopyInStepWithItsDepthFile()
+    {
+        using var file = TempFile.WithText(CrossingInput);
+        using var doc = LogDocument.Open(file.Path, Manual);
+        using var dir = new TempFolder();
+        string copy = Path.Combine(dir.Path, "copy.json");
+        using (var writer = new FormattedCopyWriter(copy, trackRecords: false))
+        {
+            await new JsonFormatter().FormatAsync(new SourceText(doc, 0, CrossingWindow), writer, new FormatOptions(), null, Ct);
+            writer.Complete();
+            Assert.Equal(5, writer.LinesWritten);
+        }
+        string text = File.ReadAllText(copy);
+        Assert.DoesNotContain('\r', text);
+        Assert.Equal(5, text.Count(c => c == '\n'));
+        Assert.Equal(5, new FileInfo(copy + ".depth").Length);
+        Assert.EndsWith(CrossingTail + "\nend\n", text);
+    }
+
     [Fact]
     public async Task DeepNesting_NoStackOverflow()
     {
