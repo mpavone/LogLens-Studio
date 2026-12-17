@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using LogLens.Core.Documents;
 using LogLens.Core.Text;
@@ -140,17 +141,27 @@ public sealed class SourceText
     /// unchanged: <see cref="IFormatSink.CopyRaw"/> chunks end just after an LF (except the last); a line too long
     /// to hold goes out in <see cref="IFormatSink.WriteLinePart"/> pieces.</summary>
     public void CopyRestTo(IFormatSink sink, int index, CancellationToken ct = default) =>
-        Copy(sink, index, oneLine: false, ct);
+        Copy(sink, [], 0, index, oneLine: false, ct);
+
+    /// <summary>Like <see cref="CopyRestTo(IFormatSink, int, CancellationToken)"/>, after <paramref name="carry"/>:
+    /// bytes read in earlier windows that come just before <c>Window[index]</c> (no LF in them), at source offset
+    /// <paramref name="carryOffset"/>.</summary>
+    internal void CopyRestTo(IFormatSink sink, ReadOnlySpan<byte> carry, long carryOffset, int index,
+        CancellationToken ct = default) =>
+        Copy(sink, carry, carryOffset, index, oneLine: false, ct);
 
     /// <summary>Like <see cref="CopyRestTo"/>, but stops just after the first LF from <c>Window[index]</c> on
     /// (reading further windows as needed), so exactly one line is copied.</summary>
     internal void CopyLineTo(IFormatSink sink, int index, CancellationToken ct = default) =>
-        Copy(sink, index, oneLine: true, ct);
+        Copy(sink, [], 0, index, oneLine: true, ct);
 
-    private void Copy(IFormatSink sink, int index, bool oneLine, CancellationToken ct)
+    private void Copy(IFormatSink sink, ReadOnlySpan<byte> held, long heldOffset, int index, bool oneLine,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
+        Debug.Assert(!held.Contains((byte)'\n'), "a carry holds no LF");
         var carry = new RestLine(sink);
+        if (!held.IsEmpty) carry.Append(held, heldOffset);
         ReadOnlySpan<byte> span = Window.Span[index..];
         int position = index;
         while (true)
