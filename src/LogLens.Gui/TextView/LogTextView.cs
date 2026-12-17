@@ -213,7 +213,7 @@ public sealed partial class LogTextView : Control
         else if (change.Property == LineLabelsProperty)
         {
             _shaped.Labels = LineLabels;
-            _maxLabelChars = 0;
+            _maxLabelChars = LineLabels?.LastLabel?.Length ?? 0;   // seeded: the first frame does not shift the text
             InvalidateArrange();
             InvalidateVisual();
         }
@@ -483,7 +483,7 @@ public sealed partial class LogTextView : Control
         long count = rows.RowCount;
         Viewport.SetRowCount(count);
         ClampSelection(count);
-        if (count > 0) RaiseGutter(rows.DocumentLine(count - 1) + 1, 0);
+        if (count > 0) RaiseGutter(rows.DocumentLine(count - 1) + 1, LineLabels?.LastLabel?.Length ?? 0);
         return renumbered;
     }
 

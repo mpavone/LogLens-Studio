@@ -129,6 +129,7 @@ public partial class DocumentViewModel
         Status.Formatting = FormattingStatus(session);
         if (_recordBookmarks.Count != _bookmarks.Count) ShowRecordBookmarks();   // records formatted since
         UpdateRecordStatus();
+        ContinueGoToLine();   // a go-to waiting for its record
         ContinuePendingTop(resolve: true);
         FormattedStateChanged?.Invoke(this, EventArgs.Empty);
     }

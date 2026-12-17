@@ -76,6 +76,16 @@ public sealed class RecordMap : ILineLabels
         return (array[index].SourceLine + 1).ToString("N0", CultureInfo.InvariantCulture);
     }
 
+    public string? LastLabel
+    {
+        get
+        {
+            int count = Volatile.Read(ref _count);
+            if (count == 0) return null;
+            return (Volatile.Read(ref _records)[count - 1].SourceLine + 1).ToString("N0", CultureInfo.InvariantCulture);
+        }
+    }
+
     private int RecordIndexOf(long formattedLine, out (long SourceLine, long First)[] array)
     {
         int count = Volatile.Read(ref _count);

@@ -32,18 +32,79 @@ public partial class DocumentViewModel
     }
 
     /// <summary>Go to line on a JSON Lines formatted view: the first line of 1-based source line
-    /// <paramref name="oneBasedLine"/>'s record; a source line without a record (empty or blank) moves nothing.</summary>
+    /// <paramref name="oneBasedLine"/>'s record. A source line without a record (empty or blank) moves nothing and says
+    /// so; a line the formatter has not reached yet is gone to once it has (the status says "Waiting for formatting…";
+    /// Esc, another go-to or scrolling cancel the wait). A line past the end of a fully read source goes to the last
+    /// record, as a plain view goes to the last line.</summary>
     private Task<bool> GoToRecord(RecordMap records, long oneBasedLine)
     {
         CancelGoToLine();
-        long line = Math.Max(1, oneBasedLine);
-        long first = records.FirstLineOfSourceLine(line - 1);
-        if (first < 0)
+        long sourceLine = Math.Max(1, oneBasedLine) - 1;
+        long first = RecordFirstLine(records, sourceLine);
+        if (first >= 0 && first < Document.LineCount) return GoTo(first, 0, 0);
+        if (first == NotARecord) return Task.FromResult(SayNotARecord(sourceLine));
+        var pending = new PendingGoTo(0, recordSourceLine: sourceLine);
+        _pendingGoTo = pending;
+        Status.Navigation = WaitingForFormattingNotice;
+        if (first >= 0) ContinueGoToLine();   // formatted, not in the copy document yet: waits for it
+        return pending.Done.Task;
+    }
+
+    public const string WaitingForFormattingNotice = "Waiting for formatting… (Esc to cancel)";
+
+    private const long NotARecord = -1;
+    private const long NotFormattedYet = -2;
+
+    /// <summary>The first formatted line of <paramref name="sourceLine"/>'s record; <see cref="NotARecord"/> when the
+    /// line is known to make no record (below the last record, blank, or formatting ended); <see cref="NotFormattedYet"/>
+    /// while the formatter may still reach it.</summary>
+    private long RecordFirstLine(RecordMap records, long sourceLine)
+    {
+        long first = records.FirstLineOfSourceLine(sourceLine);
+        if (first >= 0) return first;
+        long count = records.Count;
+        long lastFirst = count > 0 ? records.RangeOf(count - 1).First : -1;
+        if (count > 0 && sourceLine < records.SourceLineOf(lastFirst)) return NotARecord;   // records come in source order
+        var session = Session!;
+        if (session.StopReason is not null || session.Completion.IsCompleted) return NotARecord;   // formatting ended
+        if (!session.IsComplete) return NotFormattedYet;   // the first pass goes on
+        // Following the source: the line is a record to come unless it is blank or past the end.
+        var source = FormattedFrom!.Document;
+        if (sourceLine >= source.LineCount) return !source.IsIndexComplete ? NotFormattedYet : count > 0 ? lastFirst : NotARecord;
+        if (!source.TryGetLine(sourceLine, out var text, maxBytes: 4096)) return NotFormattedYet;
+        return !text.IsTruncated && string.IsNullOrWhiteSpace(text.Text) ? NotARecord : NotFormattedYet;
+    }
+
+    /// <summary>A go-to waiting for its record: true once the record's first line is known (the go-to goes on as one of
+    /// that line); a line known to make no record ends the go-to.</summary>
+    private bool ContinueRecordGoTo(PendingGoTo pending)
+    {
+        if (CopyRecords is not { } records) return true;
+        long first = RecordFirstLine(records, pending.RecordSourceLine);
+        if (first == NotFormattedYet) return false;
+        if (first == NotARecord)
         {
-            Status.Navigation = string.Create(CultureInfo.InvariantCulture, $"Line {line:N0} is not a record");
-            return Task.FromResult(false);
+            _pendingGoTo = null;
+            pending.Done.TrySetResult(SayNotARecord(pending.RecordSourceLine));
+            return false;
         }
-        return GoTo(first, 0, 0);
+        pending.Line = first;
+        pending.RecordSourceLine = -1;
+        pending.AwaitCopy = true;
+        Status.Navigation = WaitingForIndexNotice;   // until the copy document has the line
+        return true;
+    }
+
+    private bool SayNotARecord(long sourceLine)
+    {
+        Status.Navigation = string.Create(CultureInfo.InvariantCulture, $"Line {sourceLine + 1:N0} is not a record");
+        return false;
+    }
+
+    /// <summary>The user scrolled: a go-to still waiting for its record gives up (like the formatted view's pending top).</summary>
+    private void CancelRecordGoTo()
+    {
+        if (_pendingGoTo is { RecordSourceLine: >= 0 }) CancelGoToLine();
     }
 
     /// <summary>Bookmarks the caret's record (by its source line), or removes its bookmark.</summary>

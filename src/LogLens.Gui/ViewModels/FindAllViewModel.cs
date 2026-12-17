@@ -130,7 +130,7 @@ public partial class FindAllViewModel : ObservableObject
             ? new FindAllItemList(run.FirstPerRecord, LoadPreview, line => RecordLabel(records, line))
             : new FindAllItemList(results, LoadPreview);
         Results = results;
-        Summary = SearchingSummary(0, 0);
+        Summary = SearchingSummary(0, 0, run.FirstPerRecord is null ? null : (long?)0);
         var timer = new DispatcherTimer(UpdateInterval, DispatcherPriority.Background, (_, _) =>
         {
             if (_run == run && run.Running) Pull(run);
@@ -169,13 +169,13 @@ public partial class FindAllViewModel : ObservableObject
                 IsSearching = false;
                 Pull(run);
                 Capped = capped;
-                Summary = DoneSummary(MatchingLines, cancelled: false);
+                Summary = DoneSummary(MatchingLines, RecordCount(run), cancelled: false);
             }
             else if (_run == run)
             {
                 // Cancelled, results kept: take the lines the search added before it noticed the cancel.
                 Pull(run);
-                Summary = DoneSummary(MatchingLines, cancelled: true);
+                Summary = DoneSummary(MatchingLines, RecordCount(run), cancelled: true);
             }
             run.Cts.Dispose();
             run.Search.Dispose();
@@ -192,7 +192,7 @@ public partial class FindAllViewModel : ObservableObject
         run.Cts.Cancel();
         IsSearching = false;
         Pull(run);
-        Summary = DoneSummary(MatchingLines, cancelled: true);
+        Summary = DoneSummary(MatchingLines, RecordCount(run), cancelled: true);
     }
 
     /// <summary>Drops the results (the document was reloaded or rotated: their line numbers mean nothing now).</summary>
@@ -269,7 +269,7 @@ public partial class FindAllViewModel : ObservableObject
             Items.Grow(firstPerRecord.RowCount);
         }
         else Items.Grow(MatchingLines);
-        if (run.Running) Summary = SearchingSummary(Volatile.Read(ref run.Progress), MatchingLines);
+        if (run.Running) Summary = SearchingSummary(Volatile.Read(ref run.Progress), MatchingLines, RecordCount(run));
     }
 
     /// <summary>UI thread: keeps the first matching line of each record among the lines found since the last pull.</summary>
@@ -347,11 +347,19 @@ public partial class FindAllViewModel : ObservableObject
         return hits.Count > 0 ? (hits[0].MatchStart, hits[0].MatchStart + hits[0].MatchLength) : (-1, -1);
     }
 
-    private static string SearchingSummary(double progress, long lines) =>
-        string.Create(CultureInfo.InvariantCulture, $"Searching… {progress * 100:0}% — {Count(lines)}");
+    private static string SearchingSummary(double progress, long lines, long? records) =>
+        string.Create(CultureInfo.InvariantCulture, $"Searching… {progress * 100:0}% — {Count(lines, records)}");
 
-    private static string DoneSummary(long lines, bool cancelled) =>
-        cancelled ? "Cancelled — " + Count(lines) : lines == 0 ? "No matching lines" : Count(lines);
+    private static string DoneSummary(long lines, long? records, bool cancelled) =>
+        cancelled ? "Cancelled — " + Count(lines, records) : lines == 0 ? "No matching lines" : Count(lines, records);
+
+    /// <summary>JSON Lines: the records with a match so far (the items); null otherwise.</summary>
+    private static long? RecordCount(Run run) => run.FirstPerRecord?.RowCount;
+
+    /// <summary>"12 matching lines", or with <paramref name="records"/> "12 matching lines in 5 records".</summary>
+    private static string Count(long lines, long? records) => records is { } r
+        ? Count(lines) + string.Create(CultureInfo.InvariantCulture, $" in {r:N0} record{(r == 1 ? "" : "s")}")
+        : Count(lines);
 
     private static string Count(long lines) =>
         string.Create(CultureInfo.InvariantCulture, $"{lines:N0} matching line{(lines == 1 ? "" : "s")}");

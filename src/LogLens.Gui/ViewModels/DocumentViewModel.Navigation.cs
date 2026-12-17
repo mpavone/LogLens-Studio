@@ -23,10 +23,16 @@ public partial class DocumentViewModel
     private ImmutableSortedSet<long> _bookmarks = ImmutableSortedSet<long>.Empty;
     private PendingGoTo? _pendingGoTo;
 
-    /// <summary>A go-to waiting for the index to reach its line.</summary>
-    private sealed class PendingGoTo(long line, int matchStart = 0, int matchLength = 0)
+    /// <summary>A go-to waiting for the index to reach its line (or, JSON Lines, for the formatter to reach the record
+    /// of <see cref="RecordSourceLine"/>).</summary>
+    private sealed class PendingGoTo(long line, int matchStart = 0, int matchLength = 0, long recordSourceLine = -1)
     {
-        public long Line { get; } = line;
+        public long Line { get; set; } = line;
+        /// <summary>JSON Lines: the 0-based source line whose record is awaited; -1 once <see cref="Line"/> is known.</summary>
+        public long RecordSourceLine { get; set; } = recordSourceLine;
+        /// <summary>The line is known to come (a formatted record's line): waited for even while the growing copy's
+        /// index has caught up with what was written so far.</summary>
+        public bool AwaitCopy { get; set; }
         public int MatchStart { get; } = matchStart;
         public int MatchLength { get; } = matchLength;
         public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -80,7 +86,8 @@ public partial class DocumentViewModel
     private void ContinueGoToLine()
     {
         if (_pendingGoTo is not { } pending) return;
-        if (pending.Line >= Document.LineCount && !IndexComplete) return;
+        if (pending.RecordSourceLine >= 0 && !ContinueRecordGoTo(pending)) return;
+        if (pending.Line >= Document.LineCount && (!IndexComplete || pending.AwaitCopy)) return;
         _pendingGoTo = null;
         pending.Done.TrySetResult(GoToDocumentLine(pending.Line, pending.MatchStart, pending.MatchLength));
     }

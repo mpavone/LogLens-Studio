@@ -136,6 +136,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     {
         _restoreRow = null;
         ClearPendingTop();   // the formatted view's position to come: the reader moved on
+        CancelRecordGoTo();
     }
 
     /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
