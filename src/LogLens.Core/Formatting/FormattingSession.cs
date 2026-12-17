@@ -214,7 +214,7 @@ public sealed class FormattingSession : IAsyncDisposable
     /// <summary>Same as <see cref="DisposeAsync(bool)"/> with keepForReuse false.</summary>
     public ValueTask DisposeAsync() => DisposeAsync(keepForReuse: false);
 
-    /// <summary>Stops formatting, closes <see cref="Copy"/> and deletes the copy and its .depth file; or, with
+    /// <summary>Stops formatting, closes <see cref="Copy"/> and deletes the copy and its .depth and .offsets files; or, with
     /// <paramref name="keepForReuse"/>, keeps a complete, unchanged JSON or XML copy for a later <see cref="Start"/>
     /// (JSON Lines copies are always deleted). Idempotent; never throws.</summary>
     public async ValueTask DisposeAsync(bool keepForReuse)

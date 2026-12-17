@@ -168,7 +168,7 @@ public class FormattedCopyWriterTests
     [Fact]
     public void TimerFlushFailure_IsLatched_AndRethrownToTheFormatterThread()
     {
-        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), trackRecords: false);
+        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), () => new MemoryStream(), trackRecords: false);
         try
         {
             w.WriteLine(B("x"), 0, 0);
@@ -183,9 +183,36 @@ public class FormattedCopyWriterTests
     [Fact]
     public void Dispose_DoesNotThrow_AfterFailureOnCompletePath()
     {
-        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), trackRecords: false);
+        var w = new FormattedCopyWriter(() => new FailingStream(), () => new MemoryStream(), () => new MemoryStream(), trackRecords: false);
         w.WriteLine(B("x"), 0, 0);
         Assert.Throws<IOException>(() => w.Complete());
         w.Dispose();
+    }
+
+    [Fact]
+    public void OffsetsFile_OneToTwoBytesPerLine_ForSmallDeltas()
+    {
+        using var dir = new TempFolder();
+        string path = Path.Combine(dir.Path, "c.txt");
+        using (var w = new FormattedCopyWriter(path, trackRecords: false))
+        {
+            for (int i = 0; i < 1000; i++) w.WriteLine(B("x"), 0, i * 37L);
+            w.Complete();
+        }
+        long size = new FileInfo(path + ".offsets").Length;
+        Assert.InRange(size, 1000, 2000);
+    }
+
+    [Fact]
+    public void OffsetsFailure_IsLatchedToo()
+    {
+        var w = new FormattedCopyWriter(() => new MemoryStream(), () => new MemoryStream(), () => new FailingStream(), trackRecords: false);
+        try
+        {
+            w.WriteLine(B("x"), 0, 0);
+            Assert.Throws<IOException>(() => w.Complete());
+            Assert.Throws<IOException>(() => w.WriteLine(B("y"), 0, 1));
+        }
+        finally { w.Dispose(); }
     }
 }

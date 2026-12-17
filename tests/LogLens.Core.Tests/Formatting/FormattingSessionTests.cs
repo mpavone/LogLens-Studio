@@ -204,7 +204,8 @@ public sealed class FormattingSessionTests : IDisposable
             () => new FailingStream(new FileStream(copy, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
                 MiB, () => new IOException("No space left on device", enospc)),
             () => new FileStream(copy + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-            track);
+            () => new FileStream(copy + ".offsets", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            track, copy + ".offsets");
         await using var session = Start(source, Json, createWriter: CreateWriter);
 
         await session.Completion;
@@ -225,7 +226,8 @@ public sealed class FormattingSessionTests : IDisposable
             () => new FailingStream(new FileStream(copy, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
                 256 * 1024, () => new IOException("device gone")),
             () => new FileStream(copy + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-            track);
+            () => new FileStream(copy + ".offsets", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            track, copy + ".offsets");
         await using var session = Start(source, Json, createWriter: CreateWriter);
 
         await session.Completion;
@@ -304,6 +306,7 @@ public sealed class FormattingSessionTests : IDisposable
 
         Assert.False(File.Exists(copy));
         Assert.False(File.Exists(copy + ".depth"));
+        Assert.False(File.Exists(copy + ".offsets"));
         Assert.Empty(CacheFiles());
         await session.Completion;       // cancelled sessions complete without throwing
     }
@@ -363,9 +366,9 @@ public sealed class FormattingSessionTests : IDisposable
         await Poll.UntilAsync(() => ReadShared(session.Copy.Path).Contains("\"new\": 1", StringComparison.Ordinal), "the new content");
         Assert.DoesNotContain("old", ReadShared(session.Copy.Path), StringComparison.Ordinal);
         Assert.True(Volatile.Read(ref changed) > 0);
-        await Poll.UntilAsync(() => !File.Exists(oldPath) && !File.Exists(oldPath + ".depth"), "the old copy deleted");
+        await Poll.UntilAsync(() => !File.Exists(oldPath) && !File.Exists(oldPath + ".depth") && !File.Exists(oldPath + ".offsets") && !File.Exists(oldPath + ".offsets"), "the old copy deleted");
         await Poll.UntilAsync(() => session.Records!.Count == 1, "the new record map");
-        Assert.Equal(2, CacheFiles().Length);
+        Assert.Equal(3, CacheFiles().Length);
     }
 
     [Fact]
@@ -388,14 +391,17 @@ public sealed class FormattingSessionTests : IDisposable
         string fresh = CacheDirectory.NewCopyPath();
         File.WriteAllText(old, "x");
         File.WriteAllText(old + ".depth", "x");
+        File.WriteAllText(old + ".offsets", "x");
         File.WriteAllText(fresh, "x");
         File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-25));
         File.SetLastWriteTimeUtc(old + ".depth", DateTime.UtcNow.AddHours(-25));
+        File.SetLastWriteTimeUtc(old + ".offsets", DateTime.UtcNow.AddHours(-25));
 
         FormattingSession.RemoveStaleCopies();
 
         Assert.False(File.Exists(old));
         Assert.False(File.Exists(old + ".depth"));
+        Assert.False(File.Exists(old + ".offsets"));
         Assert.True(File.Exists(fresh));
     }
 
@@ -410,8 +416,10 @@ public sealed class FormattingSessionTests : IDisposable
         await first.DisposeAsync(keepForReuse: true);
         Assert.True(File.Exists(copy));
         Assert.True(File.Exists(copy + ".depth"));
+        Assert.True(File.Exists(copy + ".offsets"));
 
         await using var second = Start(source, Json);
+        Assert.Equal(first.Positions.ExactSourceOffsetOf(1), second.Positions.ExactSourceOffsetOf(1));
 
         Assert.True(second.IsComplete);
         Assert.True(second.Completion.IsCompletedSuccessfully);

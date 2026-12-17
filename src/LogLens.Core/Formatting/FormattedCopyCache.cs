@@ -82,10 +82,10 @@ internal static class FormattedCopyCache
         foreach (var copy in all) DeleteFiles(copy.CopyPath);
     }
 
-    /// <summary>Deletes a copy and its .depth file; a failure is ignored (stale cleanup removes them later).</summary>
+    /// <summary>Deletes a copy and its .depth and .offsets files; a failure is ignored (stale cleanup removes them later).</summary>
     internal static void DeleteFiles(string copyPath)
     {
-        foreach (string file in (string[])[copyPath, copyPath + ".depth"])
+        foreach (string file in (string[])[copyPath, copyPath + ".depth", copyPath + ".offsets"])
         {
             try { File.Delete(file); }
             catch (IOException) { }

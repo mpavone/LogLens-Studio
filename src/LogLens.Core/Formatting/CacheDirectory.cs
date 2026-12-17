@@ -29,7 +29,7 @@ public static class CacheDirectory
     public static string NewCopyPath() =>
         Path.Combine(FormattedCopies(), $"fmt-{Environment.ProcessId}-{Guid.NewGuid():N}.txt");
 
-    /// <summary>Deletes copies (and their .depth files) not modified for <paramref name="olderThan"/>; returns how many files went.</summary>
+    /// <summary>Deletes copies (and their .depth and .offsets files) not modified for <paramref name="olderThan"/>; returns how many files went.</summary>
     public static int RemoveStale(TimeSpan olderThan)
     {
         int removed = 0;
@@ -38,7 +38,8 @@ public static class CacheDirectory
         {
             foreach (string file in Directory.EnumerateFiles(FormattedCopies(), "fmt-*"))
             {
-                if (!file.EndsWith(".txt", StringComparison.Ordinal) && !file.EndsWith(".txt.depth", StringComparison.Ordinal)) continue;
+                if (!file.EndsWith(".txt", StringComparison.Ordinal) && !file.EndsWith(".txt.depth", StringComparison.Ordinal)
+                    && !file.EndsWith(".txt.offsets", StringComparison.Ordinal)) continue;
                 try
                 {
                     if (File.GetLastWriteTimeUtc(file) >= limit) continue;

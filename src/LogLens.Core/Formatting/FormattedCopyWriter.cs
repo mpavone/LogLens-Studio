@@ -5,7 +5,7 @@ using System.Text;
 namespace LogLens.Core.Formatting;
 
 /// <summary>
-/// Writes the formatted copy (UTF-8, LF) and its ".depth" companion (one byte per line). One formatter thread
+/// Writes the formatted copy (UTF-8, LF) and its ".depth" companion (one byte per line) and its ".offsets" companion (one source-offset delta varint per line). One formatter thread
 /// writes; flushing happens at 64 KiB buffered or 50 ms after the last flush, also while the formatter is blocked.
 /// </summary>
 public sealed class FormattedCopyWriter : IFormatSink, IDisposable
@@ -16,8 +16,12 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
     private readonly object _gate = new();
     private readonly Stream _text;
     private readonly Stream _depths;
+    private readonly Stream _offsets;
     private readonly MemoryStream _textBuffer = new();
     private readonly MemoryStream _depthBuffer = new();
+    private readonly MemoryStream _offsetBuffer = new();
+    private long _offsetBytes;      // bytes appended to the .offsets file so far, buffered ones included
+    private long _previousOffset;   // source offset of the last line, the base of the next delta
     private readonly List<FormatError> _errors = [];
     private readonly Timer _timer;
     private long _linesWritten;
@@ -30,20 +34,25 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         : this(
             () => new FileStream(copyPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
             () => new FileStream(copyPath + ".depth", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-            trackRecords)
+            () => new FileStream(copyPath + ".offsets", FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
+            trackRecords, copyPath + ".offsets")
     {
     }
 
-    internal FormattedCopyWriter(Func<Stream> openText, Func<Stream> openDepths, bool trackRecords)
+    internal FormattedCopyWriter(Func<Stream> openText, Func<Stream> openDepths, Func<Stream> openOffsets, bool trackRecords,
+        string? offsetsPath = null)
     {
+        Positions = new PositionMap(offsetsPath);
         _text = openText();
         try { _depths = openDepths(); }
         catch { _text.Dispose(); throw; }
+        try { _offsets = openOffsets(); }
+        catch { _text.Dispose(); _depths.Dispose(); throw; }
         Records = trackRecords ? new RecordMap() : null;
         _timer = new Timer(_ => FlushIfDue(), null, FlushMilliseconds, FlushMilliseconds);
     }
 
-    public PositionMap Positions { get; } = new();
+    public PositionMap Positions { get; }
     public RecordMap? Records { get; }
 
     public long LinesWritten => Volatile.Read(ref _linesWritten);
@@ -145,17 +154,35 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
             Flush();
             try { _text.Dispose(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             try { _depths.Dispose(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { _offsets.Dispose(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
     private void AppendLine(ReadOnlySpan<byte> utf8, int depth, long sourceOffset)
     {
-        Positions.Observe(_linesWritten, sourceOffset);
+        Positions.Observe(_linesWritten, sourceOffset, _offsetBytes);
+        _offsetBytes += WriteZigzag(_offsetBuffer, sourceOffset - _previousOffset);
+        _previousOffset = sourceOffset;
         _textBuffer.Write(utf8);
         _textBuffer.WriteByte((byte)'\n');
         _depthBuffer.WriteByte((byte)Math.Clamp(depth, 0, 255));
         long lines = ++_linesWritten;
         Records?.UpdateLinesWritten(lines);
+    }
+
+    /// <summary>Appends the zigzag LEB128 varint of <paramref name="value"/>; returns its length in bytes.</summary>
+    private static int WriteZigzag(Stream to, long value)
+    {
+        ulong v = (ulong)((value << 1) ^ (value >> 63));
+        int length = 1;
+        while (v >= 0x80)
+        {
+            to.WriteByte((byte)(v | 0x80));
+            v >>= 7;
+            length++;
+        }
+        to.WriteByte((byte)v);
+        return length;
     }
 
     private void FlushIfNeeded()
@@ -192,10 +219,13 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         {
             if (_failure is null)
             {
+                _offsets.Write(_offsetBuffer.GetBuffer(), 0, (int)_offsetBuffer.Length);
+                _offsets.Flush();
                 _depths.Write(_depthBuffer.GetBuffer(), 0, (int)_depthBuffer.Length);
                 _depths.Flush();
                 _text.Write(_textBuffer.GetBuffer(), 0, (int)_textBuffer.Length);
                 _text.Flush();
+                Positions.MarkFlushed(_linesWritten);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -206,6 +236,7 @@ public sealed class FormattedCopyWriter : IFormatSink, IDisposable
         {
             _textBuffer.SetLength(0);
             _depthBuffer.SetLength(0);
+            _offsetBuffer.SetLength(0);
         }
     }
 }
