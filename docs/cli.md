@@ -558,8 +558,8 @@ itself prints its first line in under a millisecond). Files are never loaded who
   (on fewer than 20 rows its end is cut), and a line longer than the viewer reads is shown without a marker
   that it was cut. The viewer starts in about 0.3 s (see [perf/phase4.md](perf/phase4.md)).
 - No `filter` command, log profiles (`--profile`, `profiles list`), level or time-range filtering, and
-  `stats` shows no time range or counts per level: these come with profiles in Phase 5. So do colours and
-  highlighting.
+  `stats` shows no time range or counts per level; no colours or highlighting rules. These are not part of
+  the first release.
 - Not yet packaged as a self-contained executable (Phase 7): a .NET 10 runtime or SDK is needed.
 - `tail -f` checks the file by polling (about twice a second); with `--lock detached`, growth just
   before a rotation can be lost (see above).

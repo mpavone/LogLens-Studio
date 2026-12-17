@@ -168,8 +168,6 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 | 2 | Command-line tool `loglens` | Done |
 | 3 | Desktop viewer LogLens Studio | In progress |
 | 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
-| 5 | Log format profiles: timestamps, levels, go to time, highlighting | Planned |
-| 6 | Editing in LogLens Studio (for configuration files too) | Planned |
 | 7 | Installers and self-contained executables | Planned |
 
 The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs/superpowers/specs/2026-12-09-loglens-design.md).

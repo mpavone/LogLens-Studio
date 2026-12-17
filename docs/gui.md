@@ -3,7 +3,7 @@
 LogLens Studio (`loglens-studio`) is LogLens's desktop window for reading log files of any size (tens of GB included). It
 shows the first lines of a file at once, indexes the rest in the background, and lets you jump, search,
 filter, bookmark, copy and export without loading the file into memory. It is **read-only**: it never
-writes to the files it shows (editing comes in a later phase), and it never locks them.
+writes to the files it shows, and it never locks them.
 
 Who it is for: developers reading logs on their own machine, and support staff who receive log files
 from customers and need to find the interesting part quickly. For servers and scripts, use the
@@ -208,7 +208,7 @@ selection first moves the caret there; inside the selection, the selection is ke
 
 The two find items work on a selection within one line, of at most 256 characters; the label shows its first
 30. The **Edit** menu has Copy, Select All and the two find items too. There is no Cut, Paste or Delete:
-LogLens Studio does not change files (editing comes in a later phase).
+LogLens Studio does not change files.
 
 - Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
   several code points counts as one).
@@ -327,11 +327,12 @@ Undo: `rm ~/.local/share/applications/loglens-studio.desktop ~/.local/share/icon
 
 ## Known limitations
 
-Features planned for later phases:
+Planned for a later phase:
 
-- **Phase 5 (format profiles):** go to a time, next/previous error, filter by level, highlighting rules.
-- **Phase 6 (editing):** edit mode, saving, IME composition.
 - **Phase 7:** installers, a macOS `.app` bundle, self-contained executables.
+
+Not part of the first release: log format profiles (go to a time, next/previous error, filter by level,
+highlighting rules) and editing.
 
 Current limitations:
 
