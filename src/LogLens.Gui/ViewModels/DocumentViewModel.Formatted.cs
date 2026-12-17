@@ -215,11 +215,11 @@ public partial class DocumentViewModel
         return () =>
         {
             if (sourceOffset <= 0) return 0;
-            long line = positions.ExactFormattedLineOf(sourceOffset);
             // A line written after the offset proves the mapping final (the next line may share the offset: a
-            // transcoded source gives every line of a window the window's start).
-            if (positions.HasPassed(sourceOffset) || FormattingEnded(session)) return line;
-            return null;
+            // transcoded source gives every line of a window the window's start). Checked first: the lines up to
+            // the offset are all written then, when the map is asked.
+            if (!positions.HasPassed(sourceOffset) && !FormattingEnded(session)) return null;
+            return positions.ExactFormattedLineOf(sourceOffset);
         };
     }
 
