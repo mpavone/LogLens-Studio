@@ -177,6 +177,29 @@ public sealed class FormattedViewToggleTests : IDisposable
     });
 
     [Fact]
+    public void Toggle_IndentedSource_KeepsTheLine() => HeadlessApp.RunAsync(async () =>
+    {
+        // Line k + 1 = "  {\"a\":k}," (indented); formatted: line 0 "[", record k = lines 1 + 3k .. 3 + 3k.
+        var text = new StringBuilder("[\n");
+        for (int k = 0; k < 1_000; k++) text.Append("  {\"a\":").Append(k).Append('}').Append(k < 999 ? ",\n" : "\n");
+        text.Append("]\n");
+        var (main, source) = await OpenAsync(NewFile("ind.json", text.ToString()));
+        source.ReportViewport(1, 0);   // record 0
+
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        await Poll.UntilAsync(() => formatted.TopRow == 1, $"the formatted top at record 0 (top {formatted.TopRow})");
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+
+        source.ReportViewport(501, 0);   // record 500
+        formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        await Poll.UntilAsync(() => formatted.TopRow == 1 + 3 * 500, $"the formatted top at record 500 (top {formatted.TopRow})");
+        Assert.Equal("  {", formatted.Document.GetLine(formatted.TopRow).Text);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Toggle_Off_RestoresSource() => HeadlessApp.RunAsync(async () =>
     {
         var (main, source) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));

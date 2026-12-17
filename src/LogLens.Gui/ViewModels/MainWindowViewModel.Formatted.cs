@@ -34,9 +34,25 @@ public partial class MainWindowViewModel
 
     private bool CanToggleFormattedView() => IsFormattable(SelectedTab?.Format);
 
+    /// <summary>The formatted view keeps the top line: JSON and XML at its first token (an indented line's leading
+    /// blanks belong to no formatted line), read on the thread pool.</summary>
     private async Task SwitchToFormattedAsync(DocumentViewModel source)
     {
-        if (TryShowFormatted(source, source, TopAt(source, source.TopLineStartOffset(), source.TopLine)) is { } error)
+        long line = source.TopLine;
+        long offset = 0;
+        if (source.Format?.Format is not DocumentFormat.JsonLines && IsFormattable(source.Format))
+        {
+            var document = source.Document;
+            try
+            {
+                offset = await Task.Run(() => DocumentViewModel.FirstTokenOffset(document, line));
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or UnauthorizedAccessException)
+            {
+                // Unreadable now: the top of the copy.
+            }
+        }
+        if (TryShowFormatted(source, source, TopAt(source, offset, line)) is { } error)
             await TabPrompt.ShowMessageAsync(FormattedViewTitle, error);
     }
 

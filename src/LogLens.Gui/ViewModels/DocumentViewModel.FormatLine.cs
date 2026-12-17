@@ -73,8 +73,8 @@ public partial class DocumentViewModel
     }
 
     /// <summary>Thread pool: the byte offset of the first non-blank char of <paramref name="line"/> (its start when blank
-    /// or unknown).</summary>
-    private static long FirstTokenOffset(ITextDocument doc, long line)
+    /// or unknown; the line is read up to 64 KiB).</summary>
+    internal static long FirstTokenOffset(ITextDocument doc, long line)
     {
         if (!doc.TryGetLine(Math.Max(0, line), out var text)) return 0;
         int blanks = 0;

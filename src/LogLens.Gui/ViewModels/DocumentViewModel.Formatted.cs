@@ -269,10 +269,6 @@ public partial class DocumentViewModel
         }
     }
 
-    /// <summary>The source byte offset where the top line starts.</summary>
-    internal long TopLineStartOffset() =>
-        Document.TryGetLine(TopLine, out var text, maxBytes: 1) ? Math.Max(0, text.StartOffset) : 0;
-
     /// <summary>Formatted tab: the source offset of the top line's token (exact); while a top line is still awaited, the
     /// place it stands for.</summary>
     internal long TopSourceOffset()
