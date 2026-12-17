@@ -87,30 +87,56 @@ public sealed class PositionMap
         return value;
     }
 
-    /// <summary>The last formatted line whose source offset is at or before <paramref name="sourceOffset"/> (0 when none).</summary>
+    /// <summary>The formatted line whose source offset is the largest at or before <paramref name="sourceOffset"/>; the
+    /// first of them when several share it (a transcoded source gives every line of a window the window's start), 0 when
+    /// none.</summary>
     public long ExactFormattedLineOf(long sourceOffset)
     {
-        int found = FindCheckpoint(sourceOffset, out Checkpoint checkpoint, out int count);
+        int found = FindCheckpoint(sourceOffset, out Checkpoint checkpoint, out _);
         if (found < 0) return 0;
         long first = (long)found * CheckpointEvery;
+        var (line, value) = ScanBlock(found, checkpoint, sourceOffset);
+        if (value != checkpoint.SourceOffset || found == 0) return line;
+        // The checkpoint's offset is the largest: its tie may start before the checkpoint, at the end of the block
+        // before (FindCheckpoint gave the first checkpoint of the tie).
+        Checkpoint[] array = Volatile.Read(ref _checkpoints);
+        var (previous, previousValue) = ScanBlock(found - 1, array[found - 1], value);
+        return previousValue == value ? previous : first;
+    }
+
+    /// <summary>The first line of block <paramref name="index"/> with the largest offset at or before
+    /// <paramref name="sourceOffset"/>, and that offset; the checkpoint's line when the offsets file cannot tell.</summary>
+    private (long Line, long Value) ScanBlock(int index, Checkpoint checkpoint, long sourceOffset)
+    {
+        long first = (long)index * CheckpointEvery;
         long flushed = Volatile.Read(ref _flushedLines);
-        if (first >= flushed || checkpoint.FilePosition < 0) return first;
+        if (first >= flushed || checkpoint.FilePosition < 0) return (first, checkpoint.SourceOffset);
 
         int lines = (int)Math.Min(CheckpointEvery, flushed - first);
         byte[]? block = ReadBlock(checkpoint.FilePosition, lines);
-        if (block is null) return first;
-        long value = checkpoint.SourceOffset, best = first;
+        if (block is null) return (first, checkpoint.SourceOffset);
+        long value = checkpoint.SourceOffset, best = first, bestValue = checkpoint.SourceOffset;
         int at = 0;
-        if (!TryReadVarint(block, ref at, out _)) return first;
+        if (!TryReadVarint(block, ref at, out _)) return (first, checkpoint.SourceOffset);
         for (int i = 1; i < lines; i++)
         {
             if (!TryReadVarint(block, ref at, out long delta)) break;
             value += delta;
-            if (value <= sourceOffset) best = first + i;
+            if (value <= sourceOffset && value > bestValue) (best, bestValue) = (first + i, value);
         }
-        return best;
+        return (best, bestValue);
     }
 
+    /// <summary>Whether a line already written starts after <paramref name="sourceOffset"/>: the lines at or before it
+    /// are final then.</summary>
+    public bool HasPassed(long sourceOffset)
+    {
+        long flushed = Volatile.Read(ref _flushedLines);
+        return flushed > 0 && ExactSourceOffsetOf(flushed - 1) > sourceOffset;
+    }
+
+    /// <summary>The first checkpoint whose source offset is the largest at or before <paramref name="sourceOffset"/>
+    /// (-1 when none).</summary>
     private int FindCheckpoint(long sourceOffset, out Checkpoint checkpoint, out int count)
     {
         count = Volatile.Read(ref _count);
@@ -121,6 +147,20 @@ public sealed class PositionMap
             int mid = lo + (hi - lo) / 2;
             if (array[mid].SourceOffset <= sourceOffset) { found = mid; lo = mid + 1; }
             else hi = mid - 1;
+        }
+        if (found > 0)
+        {
+            // The first checkpoint of the tie: the first with an offset at or above the found one's.
+            long value = array[found].SourceOffset;
+            lo = 0;
+            hi = found;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (array[mid].SourceOffset >= value) hi = mid;
+                else lo = mid + 1;
+            }
+            if (array[lo].SourceOffset == value) found = lo;   // offsets out of order: keep the found one
         }
         checkpoint = found < 0 ? default : array[found];
         return found;

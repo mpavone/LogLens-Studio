@@ -141,6 +141,42 @@ public sealed class FormattedViewToggleTests : IDisposable
     });
 
     [Fact]
+    public void Toggle_Utf16Source_KeepsTheTopNearTheTop() => HeadlessApp.RunAsync(async () =>
+    {
+        // Transcoded: every formatted line of a window maps to the window's start, so the toggle lands at the window's
+        // first line, never past the place.
+        var text = new StringBuilder("[\n");
+        for (int k = 0; k < 3_000; k++) text.Append("{\"id\":").Append(k).Append(",\"name\":\"r").Append(k).Append("\"}").Append(k < 2_999 ? ",\n" : "\n");
+        text.Append("]\n");
+        string path = Path.Combine(_dir, "u16.json");
+        File.WriteAllText(path, text.ToString(), Encoding.Unicode);
+        var (main, source) = await OpenAsync(path);
+        Assert.Equal(DocumentFormat.Json, source.Format!.Format);
+
+        var formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        await Poll.UntilAsync(() => formatted.Document.LineCount > 12_000, "the copy lines");
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, formatted.TopRow);
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Equal(0, source.TopRow);
+
+        source.ReportViewport(1_000, 0);
+        formatted = await ToggleOnAsync(main);
+        await WaitForCopyAsync(formatted);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(formatted.TopRow <= 4 * 1_000 - 3, $"formatted top {formatted.TopRow}");   // UTF-8 gives 4 * line - 3
+        long top = formatted.TopRow;
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.True(source.TopRow <= 1_000, $"source top {source.TopRow}");
+        formatted = await ToggleOnAsync(main);   // the round trip lands where it was
+        await WaitForCopyAsync(formatted);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(top, formatted.TopRow);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Toggle_Off_RestoresSource() => HeadlessApp.RunAsync(async () =>
     {
         var (main, source) = await OpenAsync(NewFile("x.json", "{\"a\":1}\n"));

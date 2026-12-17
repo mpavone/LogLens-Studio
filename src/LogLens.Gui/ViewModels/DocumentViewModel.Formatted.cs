@@ -216,8 +216,9 @@ public partial class DocumentViewModel
         {
             if (sourceOffset <= 0) return 0;
             long line = positions.ExactFormattedLineOf(sourceOffset);
-            // The next line written proves the mapping final: it starts after the offset.
-            if (positions.ExactSourceOffsetOf(line + 1) > sourceOffset || FormattingEnded(session)) return line;
+            // A line written after the offset proves the mapping final (the next line may share the offset: a
+            // transcoded source gives every line of a window the window's start).
+            if (positions.HasPassed(sourceOffset) || FormattingEnded(session)) return line;
             return null;
         };
     }
