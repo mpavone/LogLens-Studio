@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using LogLens.Core.Documents;
 
-namespace LogLens.Gui.TextView;
+namespace LogLens.Core.Viewing;
 
 /// <summary>
 /// Display lines of the rows around the viewport, fetched on the thread pool so the UI thread never does

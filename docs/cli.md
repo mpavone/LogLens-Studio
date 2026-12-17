@@ -70,7 +70,7 @@ Options:
 
 Commands:
   lines <file> <ranges>    Print selected lines of a file.
-  view <file>              View a file (prints it whole until the interactive viewer exists).
+  view <file>              View a file in the interactive viewer (prints it when output is not a terminal).
   head <file>              Print the first lines of a file.
   tail <file>              Print the last lines of a file.
   search <pattern> <file>  Print the lines of files (or standard input) that match a pattern.
@@ -130,24 +130,109 @@ $ loglens lines app.log 5-3
 loglens: invalid line range '5-3' (expected N, N-M or N-)
 ```
 
-### view, or just a file name
+### view, or just a file name: the terminal viewer
 
 ```
-loglens view <file>
+loglens view [-N] <file>
 loglens <file>
 ```
 
-Both print the whole file, like `lines <file>`; global options work in both forms
-(`loglens --lock detached app.log`). (An interactive terminal viewer replaces this in a later phase.)
-A sub-command name wins over a file of the same name: use `loglens view lines` for a file called
-`lines`.
+On a terminal (standard input and standard output are both terminals) this opens the **interactive
+viewer**, modelled on `less`: it shows a screenful of the file at once, whatever its size, and indexes
+the rest in the background, so you can scroll, jump, search and filter while it indexes. Like the other
+commands it never locks the file, and it never writes to it. `q` or `Esc` leaves it and restores the
+terminal (so do SIGTERM and SIGHUP, for example when an SSH connection drops); the exit code is 0, or 2
+when the file cannot be opened (the same message as `lines`, printed before the screen starts).
+
+When output is **not** a terminal (a pipe or a file) or standard input is not one, `view` prints the whole
+file, like `lines <file>`; so does `LOGLENS_NO_TUI=1`, an escape hatch for terminals the viewer does not
+work well in. Over SSH, ask for a terminal with `ssh -t host loglens view big.log`: a command given to
+`ssh host …` runs without a TTY, so without `-t` the file is printed instead. A sub-command name wins over a
+file of the same name: use `loglens view lines` for a file called `lines`.
 
 ```
 $ loglens app.log | wc -l
 91273
 $ loglens view app.log | tail -n 1
 LOGLENS-LOGGEN END OF LOG seed=1
+$ LOGLENS_NO_TUI=1 loglens app.log | head -n 1
+2026-12-09 00:00:00,002 [24] INFO Contoso.Web.RequestLogger - Request 51180 GET /api/orders/91958 completed with 200 in 815 ms
 ```
+
+Options of `view` (global options work too, `loglens --lock detached app.log`):
+
+| Option | Effect |
+|---|---|
+| `-N`, `--line-numbers` | Show line numbers in a left column (the `#` key switches them on and off). |
+| `--lock <detached\|none>` | Read mode, as for the other commands (see "Read modes" below). |
+| `--encoding <name>` | Force the text encoding (see "Encodings" below). |
+
+The screen has the lines of the file and, on the last row, a status line: file name, position
+(`line N / M (P%)`), the indexing progress while the file is being indexed, `FOLLOW`, `[Detached]`,
+`file deleted` and a notice such as `Pattern not found` or `search hit BOTTOM, continuing at TOP`. When the
+terminal is too narrow for all of it (an 80-column window often is), the notice and the modes (`FOLLOW`,
+the filter, indexing, `[Detached]`, `file deleted`) are kept first, then the position, and the file name is
+shortened in the middle with `…`. While a file is indexed, the log rows are redrawn only when they change
+and the status line at most about 4 times a second, which keeps the traffic low over SSH. Press
+`h` for the key list. Long lines are cut at the right edge (`Left` / `Right` scroll sideways); control
+characters are shown as visible symbols, tabs are expanded to 8 columns, and at most the first 64 KiB of a
+line are read, so a file with a line of many MB and no line break does not slow the viewer down.
+
+#### Keys
+
+| Key | Action |
+|---|---|
+| `j`, `Down`, `Enter` / `k`, `Up` | One line down / up |
+| `f`, `PgDn`, `Space` / `b`, `PgUp` | One page down / up |
+| `d` / `u` | Half a page down / up |
+| `g`, `Home` / `G`, `End` | Start / end of the file |
+| `:` *N* `Enter`, or *N* `g` | Go to line *N* (waits for the index if the line is not indexed yet; Ctrl+C cancels) |
+| `Left` / `Right` | Scroll sideways by half a screen |
+| `/` *text* / `?` *text* | Search forward / backward from the screen |
+| `n` / `N` | Next / previous match |
+| `&` *text* | Filter: show only the matching lines, with their line numbers; `&` and `Enter` on an empty text leaves the filter |
+| `L` | Find all: a full-screen list of the matching lines of the current search (`Enter` goes to a line, `q` or `Esc` closes the list) |
+| `F` | Follow the end of the file, like `tail -f` (any key stops it) |
+| `#` | Line numbers on / off |
+| `Ctrl+C` | Stop a running search (or a go-to waiting for the index); it never quits the viewer |
+| Mouse wheel | Scroll 3 lines |
+| `h`, `F1` | Help (any key closes it) |
+| `q`, `Esc` | Quit |
+
+In the search prompts (`/`, `?`, `&`): `Ctrl+R` switches regular expressions on or off, `Ctrl+E` exact case,
+`Ctrl+W` whole word; the prompt shows the active flags. By default a search is literal and ignores case
+unless the text has an upper-case letter ("smart case", like `less -i`). `Esc` or `Ctrl+C` (or
+`Backspace` on an empty text) closes the prompt without running it.
+
+- **`G` and `F` on a file that is still being indexed** show the real last lines at once (the rows are read
+  from the end of the file); the status line shows `line ? / ?` with the position by bytes until the index
+  reaches the screen. Scrolling up from there works without waiting.
+- **The filter and Find all are one result set**: the lines of one search feed both the `&` view and the `L`
+  list, up to 1,000,000 lines. With a filter and `F` (follow), new matching lines are added as the file
+  grows, like `tail -f | grep`; if the file is truncated or rotated, the filter is run again on the new file.
+- **A file that changes**: appended lines appear (follow keeps the end in view), a truncated or rotated
+  file is reloaded with a notice in the status line, and a deleted file is shown as deleted.
+- **Selecting text**: the viewer has no selection of its own. Hold `Shift` while dragging with the mouse
+  (in most terminals) to select with the terminal's own selection and copy as usual.
+- **Colours** follow the terminal's default foreground and background. The status line is in reverse
+  video, the current match in reverse video and the other matches on the screen underlined, so a 16-colour
+  terminal is enough.
+
+#### Manual checks
+
+The viewer is tested with a headless terminal and with a pseudo-terminal on Linux (a start-up and exit smoke
+test: `q`, Ctrl+C, SIGTERM and SIGHUP restore the terminal). These have **not** been done yet; please check
+and report:
+
+- A real SSH session (`ssh -t host loglens view big.log`), including closing the connection while the viewer
+  runs (the remote process must end and leave no terminal in a bad state).
+- `TERM=xterm-256color` in a real terminal emulator, and a 16-colour terminal (`TERM=xterm`, or the Linux
+  console).
+- PuTTY, Windows Terminal (Windows has never been run), macOS Terminal.
+- Resizing the window while it runs, including very small sizes: the screen redraws and the status line
+  stays in place.
+- Shift+drag selection and copy in each terminal above.
+- Wide, combining and right-to-left characters on the terminal's own font.
 
 ### head and tail: first or last lines
 
@@ -467,8 +552,11 @@ itself prints its first line in under a millisecond). Files are never loaded who
 
 ## Known limitations
 
-- No interactive viewer yet: `view` / `loglens <file>` print the whole file. The terminal viewer (TUI)
-  comes in Phase 4.
+- The terminal viewer is only verified on Linux (headless tests and a pseudo-terminal); Windows, macOS and
+  real SSH sessions are not (see "Manual checks"). On a very narrow terminal parts of the status line are
+  left out (lowest priority first: the file name, then the position), the help screen is not paginated
+  (on fewer than 20 rows its end is cut), and a line longer than the viewer reads is shown without a marker
+  that it was cut. The viewer starts in about 0.3 s (see [perf/phase4.md](perf/phase4.md)).
 - No `filter` command, log profiles (`--profile`, `profiles list`), level or time-range filtering, and
   `stats` shows no time range or counts per level: these come with profiles in Phase 5. So do colours and
   highlighting.

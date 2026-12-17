@@ -38,6 +38,26 @@ public class SearchEngineTests
     }
 
     [Fact]
+    public async Task FindAllAsync_FromLine_SkipsEarlierLines()
+    {
+        using var f = TempFile.WithText("a\nerr\nerr\nb\nerr\n");
+        using var doc = await OpenIndexed(f.Path);
+        var hits = new List<SearchHit>();
+        await foreach (var hit in new SearchEngine().FindAllAsync(doc, new SearchQuery("err"), 2, ct: Ct)) hits.Add(hit);
+        Assert.Equal([2L, 4L], hits.Select(h => h.Line).ToArray());
+    }
+
+    [Fact]
+    public async Task FindAllAsync_FromLinePastTheEnd_HasNoHits()
+    {
+        using var f = TempFile.WithText("err\nerr\n");
+        using var doc = await OpenIndexed(f.Path);
+        var hits = new List<SearchHit>();
+        await foreach (var hit in new SearchEngine().FindAllAsync(doc, new SearchQuery("err"), 2, ct: Ct)) hits.Add(hit);
+        Assert.Empty(hits);
+    }
+
+    [Fact]
     public async Task FindNext_DoesNoLineWorkOnCallerThread()
     {
         using var f = TempFile.WithText(FirstDoc);

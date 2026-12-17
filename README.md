@@ -8,7 +8,8 @@ tens of GB, where ordinary editors become slow or unusable because they load the
 memory. It comes in two front-ends that share one engine:
 
 - **LogLens Studio** (`loglens-studio`): a desktop window for developers and support staff.
-- **`loglens`**: a command-line tool for servers and scripts, for example over SSH.
+- **`loglens`**: a command-line tool for servers and scripts, for example over SSH, with an interactive
+  terminal viewer (`loglens view app.log`).
 
 ![A 10 GiB log open in LogLens Studio](docs/perf/screenshots/phase3-10gib.png)
 
@@ -82,9 +83,13 @@ start again from the new beginning of the file).
 
 - `lines`, `head`, `tail` (with `-f` to follow), `search` (grep-like: regex, ignore case, whole word,
   context, count, several files and globs, standard input) and `stats`.
+- **Terminal viewer** (`loglens view <file>`, or just `loglens <file>` on a terminal), modelled on `less`:
+  scroll, go to line, search forward and backward, a filtered view of the matching lines, a find-all list,
+  follow (`F`), `G` to the real end of a file that is still being indexed. It works over SSH; in a pipe
+  `loglens <file>` still prints the file.
 - Read-only: it never writes to the files it reads.
 
-See the guides: [LogLens Studio](docs/gui.md) and [the command-line tool](docs/cli.md).
+See the guides: [LogLens Studio](docs/gui.md) and [the command-line tool and terminal viewer](docs/cli.md).
 
 ## Performance
 
@@ -101,6 +106,11 @@ file fits in the operating system's file cache; the 50 GiB file does not, so it 
 | Memory after indexing | 136 MB | 680 MB |
 | Find all `for order 42` | 9,766 lines in 1.0 s | 48,961 lines in 13.8 s |
 | Window responsiveness during find all (p95) | 41 ms | 22 ms |
+
+The terminal viewer (headless, 80x24 screen) draws its first screen in about 5 ms after the open and
+shows the end of a 10 GiB file in 3 ms while it is still being indexed; the whole `loglens view` process
+takes about 0.33 s to show its first screen under a pseudo-terminal, most of it start-up
+([docs/perf/phase4.md](docs/perf/phase4.md)).
 
 With the command-line tool on the 50 GiB log, `loglens head` prints in 0.07 s. Commands that need
 the whole line index (`stats`, `tail`, a range deep in the file) take about 38 s. A full `search` takes
@@ -157,7 +167,7 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 | 1 | Core engine: indexing, encodings, reading, search, file watching | Done |
 | 2 | Command-line tool `loglens` | Done |
 | 3 | Desktop viewer LogLens Studio | In progress |
-| 4 | Interactive terminal viewer (TUI) | Planned |
+| 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
 | 5 | Log format profiles: timestamps, levels, go to time, highlighting | Planned |
 | 6 | Editing in LogLens Studio (for configuration files too) | Planned |
 | 7 | Installers and self-contained executables | Planned |

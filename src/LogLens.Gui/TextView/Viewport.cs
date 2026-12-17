@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 namespace LogLens.Gui.TextView;
 
 /// <summary>How <see cref="Viewport.ScrollTo"/> positions the requested row.</summary>

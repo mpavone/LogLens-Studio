@@ -1,6 +1,6 @@
-using LogLens.Gui.TextView;
+using LogLens.Core.Viewing;
 
-namespace LogLens.Gui.Tests;
+namespace LogLens.Core.Tests.Viewing;
 
 public sealed class DisplayTextTests
 {

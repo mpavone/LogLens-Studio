@@ -1,4 +1,4 @@
-namespace LogLens.Gui.TextView;
+namespace LogLens.Core.Viewing;
 
 /// <summary>
 /// Rows of the filtered view: row n shows the n-th matching line of a find-all, in document order. The lines are kept
@@ -74,7 +74,7 @@ public sealed class FilteredRowSource : IRowSource
 
     /// <summary>Writer: adds the next matching line (greater than the previous one) and publishes its row.</summary>
     /// <exception cref="ArgumentException">The line is negative or not after the previous one.</exception>
-    internal void Append(long line)
+    public void Append(long line)
     {
         if (line < 0 || line <= _last)
             throw new ArgumentException($"Line {line} is not after line {_last}.", nameof(line));
@@ -96,5 +96,5 @@ public sealed class FilteredRowSource : IRowSource
     }
 
     /// <summary>Raises <see cref="Changed"/> on the calling thread (the rows grew).</summary>
-    internal void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
+    public void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
 }

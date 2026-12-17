@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using LogLens.Core.Viewing;
 using System.Globalization;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -22,7 +22,7 @@ namespace LogLens.Gui.ViewModels;
 /// </remarks>
 public partial class FindAllViewModel : ObservableObject
 {
-    public const long MaxMatchingLines = 1_000_000;
+    public const long MaxMatchingLines = MatchingLineSearch.MaxMatchingLines;
     public const string CappedNote = "Showing the first 1,000,000 matching lines";
     public const int MaxPreviewChars = 200;
 
@@ -39,10 +39,11 @@ public partial class FindAllViewModel : ObservableObject
     private DispatcherTimer? _timer;    // pulls the counts while _run is running
 
     /// <summary>One find-all: its query, results and state.</summary>
-    private sealed class Run(SearchQuery query, FilteredRowSource results)
+    private sealed class Run(SearchQuery query, MatchingLineSearch search)
     {
         public SearchQuery Query { get; } = query;
-        public FilteredRowSource Results { get; } = results;
+        public MatchingLineSearch Search { get; } = search;
+        public FilteredRowSource Results => Search.Results;
         public CancellationTokenSource Cts { get; } = new();
         /// <summary>UI thread: the search has not ended nor been cancelled.</summary>
         public bool Running { get; set; } = true;
@@ -104,8 +105,8 @@ public partial class FindAllViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(query);
         Cancel();
-        var results = new FilteredRowSource();
-        var run = new Run(query, results);
+        var run = new Run(query, new MatchingLineSearch(_doc, query, live: false, _engine));
+        var results = run.Results;
         _run = run;
         var ct = run.Cts.Token;
         IsOpen = true;
@@ -163,6 +164,7 @@ public partial class FindAllViewModel : ObservableObject
                 Summary = DoneSummary(MatchingLines, cancelled: true);
             }
             run.Cts.Dispose();
+            run.Search.Dispose();
         }
     }
 
@@ -239,30 +241,7 @@ public partial class FindAllViewModel : ObservableObject
     {
         // Validates the query too (the engine compiles it again).
         run.Matcher = TextMatcher.Create(run.Query with { RegexTimeout = SearchViewModel.HighlightRegexTimeout });
-        var results = run.Results;
-        long last = -1, count = 0;
-        long notified = Stopwatch.GetTimestamp();
-        try
-        {
-            await foreach (var hit in _engine.FindAllAsync(_doc, run.Query, new ProgressSink(run), ct).ConfigureAwait(false))
-            {
-                if (hit.Line == last) continue;
-                if (count == MaxMatchingLines) return true;
-                results.Append(hit.Line);
-                last = hit.Line;
-                count++;
-                if (Stopwatch.GetElapsedTime(notified) >= UpdateInterval)
-                {
-                    notified = Stopwatch.GetTimestamp();
-                    results.NotifyChanged();
-                }
-            }
-            return false;
-        }
-        finally
-        {
-            results.NotifyChanged();
-        }
+        return await run.Search.RunAsync(new ProgressSink(run), ct).ConfigureAwait(false);
     }
 
     /// <summary>UI thread: takes the counts found so far into the panel.</summary>

@@ -5,6 +5,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="LogLens.Core.Tests" />
+    <InternalsVisibleTo Include="LogLens.Gui.Tests" />
+    <InternalsVisibleTo Include="LogLens.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4,6 +4,7 @@ using LogLens.Cli.Tests.TestSupport;
 namespace LogLens.Cli.Tests;
 
 /// <summary>Ctrl+C: cancels even a read blocked on standard input; a second press terminates.</summary>
+[Collection(nameof(InterruptHandler))]   // InterruptHandler.Suspended is process-wide
 public class InterruptTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -59,6 +60,28 @@ public class InterruptTests
         Assert.True(handler.OnInterrupt());   // suppress termination: the command ends itself
         Assert.True(cts.IsCancellationRequested);
         Assert.False(handler.OnInterrupt());  // default handling: terminate now
+    }
+
+    /// <summary>RF 4: while the terminal viewer runs, Ctrl+C is a key for Terminal.Gui, never a cancel or exit 130.</summary>
+    [Fact]
+    public void CtrlC_WhileSuspended_DoesNotCancel()
+    {
+        using var cts = new CancellationTokenSource();
+        var handler = new InterruptHandler(cts);
+        InterruptHandler.Suspended = true;
+        try
+        {
+            Assert.True(handler.OnInterrupt());   // suppress termination
+            Assert.True(handler.OnInterrupt());   // also on further presses
+            Assert.False(cts.IsCancellationRequested);
+        }
+        finally
+        {
+            InterruptHandler.Suspended = false;
+        }
+        Assert.True(handler.OnInterrupt());       // normal again: the first press after the viewer cancels
+        Assert.True(cts.IsCancellationRequested);
+        Assert.False(handler.OnInterrupt());
     }
 
     [Fact]

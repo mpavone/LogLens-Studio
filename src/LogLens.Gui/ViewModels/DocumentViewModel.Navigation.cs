@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Collections.Immutable;
 using System.Globalization;
 using CommunityToolkit.Mvvm.Input;

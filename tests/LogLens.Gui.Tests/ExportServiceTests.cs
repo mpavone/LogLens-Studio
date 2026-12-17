@@ -1,3 +1,4 @@
+using LogLens.Core.Viewing;
 using System.Text;
 using LogLens.Core.Documents;
 using LogLens.Gui.Tests.TestSupport;
