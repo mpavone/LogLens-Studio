@@ -4,8 +4,8 @@ using LogLens.Gui.Settings;
 
 namespace LogLens.Gui.ViewModels;
 
-/// <summary>The formatted-view menu items. Task 9 fills in the toggle, format line, error navigation, reformat and
-/// save; here they exist and are enabled or disabled by the tab's format.</summary>
+/// <summary>The formatted-view settings, format detection and View As; the switching itself is in
+/// MainWindowViewModel.Formatted.cs.</summary>
 public partial class MainWindowViewModel
 {
     /// <summary>View › Enable Formatted View: <c>formattedView.enabled</c>. When false the other formatted-view items are
@@ -13,21 +13,26 @@ public partial class MainWindowViewModel
     public bool IsFormattedViewEnabled => Settings.FormattedView.Enabled;
 
     [RelayCommand]
-    private void ToggleFormattedViewEnabled()
+    private async Task ToggleFormattedViewEnabled()
     {
         bool enabled = !IsFormattedViewEnabled;
         UpdateSettings(Settings with { FormattedView = Settings.FormattedView with { Enabled = enabled } });
+        // Switched off: every formatted tab shows its source again (the copies are disposed after).
+        List<Task> switching = enabled ? [] : Tabs.Where(t => t.FormattedFrom is not null).ToList().Select(t => SwitchToSourceAsync(t)).ToList();
         foreach (var tab in Tabs) ConfigureFormat(tab);
         NotifyFormatCommands();
+        await Task.WhenAll(switching);
     }
 
     /// <summary>Starts (or, when the feature is off, clears) the format detection of <paramref name="tab"/>.</summary>
     private void ConfigureFormat(DocumentViewModel tab)
     {
+        if (tab.FormattedFrom is not null) return;   // shows a copy: its format is the source's
         DocumentFormat? chosen = null;
+        string full = RecentFileList.FullPath(tab.Path);
         foreach (var (path, name) in Settings.FormatOverrides)
         {
-            if (!RecentFileList.PathComparer.Equals(path, RecentFileList.FullPath(tab.Path))) continue;
+            if (!RecentFileList.PathComparer.Equals(path, full)) continue;
             if (Enum.TryParse<DocumentFormat>(name, out var f) && Enum.IsDefined(f)) chosen = f;
             break;
         }
@@ -39,16 +44,10 @@ public partial class MainWindowViewModel
         ToggleFormattedViewCommand.NotifyCanExecuteChanged();
         ViewAsCommand.NotifyCanExecuteChanged();
         FormatLineCommand.NotifyCanExecuteChanged();
+        NextFormatErrorCommand.NotifyCanExecuteChanged();
+        ReformatCommand.NotifyCanExecuteChanged();
+        SaveFormattedAsCommand.NotifyCanExecuteChanged();
     }
-
-    /// <summary>View › Formatted View (Ctrl+Shift+B, the status bar label): enabled for JSON, JSON Lines and XML.</summary>
-    [RelayCommand(CanExecute = nameof(CanToggleFormattedView))]
-    private void ToggleFormattedView()
-    {
-    }
-
-    private bool CanToggleFormattedView() =>
-        SelectedTab?.Format?.Format is DocumentFormat.Json or DocumentFormat.JsonLines or DocumentFormat.Xml;
 
     /// <summary>View › View As ▸: chooses the format of the selected tab and remembers it for the file.</summary>
     [RelayCommand(CanExecute = nameof(CanViewAs))]
@@ -64,7 +63,7 @@ public partial class MainWindowViewModel
         UpdateSettings(Settings with { FormatOverrides = overrides });
     }
 
-    private bool CanViewAs() => IsFormattedViewEnabled && SelectedTab is not null;
+    private bool CanViewAs() => IsFormattedViewEnabled && SelectedTab is { FormattedFrom: null };
 
     /// <summary>View › Format Line (Ctrl+Shift+J).</summary>
     [RelayCommand(CanExecute = nameof(CanFormatLine))]
@@ -73,26 +72,6 @@ public partial class MainWindowViewModel
     }
 
     private bool CanFormatLine() => IsFormattedViewEnabled && SelectedTab is not null;
-
-    /// <summary>Go › Next Format Error (F8).</summary>
-    [RelayCommand(CanExecute = nameof(Never))]
-    private void NextFormatError()
-    {
-    }
-
-    /// <summary>View › Reformat (F5).</summary>
-    [RelayCommand(CanExecute = nameof(Never))]
-    private void Reformat()
-    {
-    }
-
-    /// <summary>File › Save Formatted As….</summary>
-    [RelayCommand(CanExecute = nameof(Never))]
-    private void SaveFormattedAs()
-    {
-    }
-
-    private static bool Never() => false;
 
     /// <summary>Keeps the overrides of the recent files only.</summary>
     private AppSettings PruneFormatOverrides(AppSettings settings)

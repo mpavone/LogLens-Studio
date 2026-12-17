@@ -53,6 +53,11 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string? _navigation;
 
+    /// <summary>The formatted view's state: "Formatting 42%", "Formatted with errors (3)", "Formatted view incomplete: …",
+    /// "Source changed — reformat (F5)"; null when none.</summary>
+    [ObservableProperty]
+    private string? _formatting;
+
     /// <summary>The detected format ("JSON", "JSON Lines", "XML", "YAML", "CSV ;", "TSV"); null = Text or the
     /// formatted view is off.</summary>
     [ObservableProperty]

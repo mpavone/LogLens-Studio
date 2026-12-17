@@ -3,6 +3,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 using LogLens.Core.IO;
 using LogLens.Gui.Settings;
 using LogLens.Gui.TextView;
@@ -54,14 +55,24 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="time">Clock of the <see cref="ModifiedNotice"/> timeout (test seam; the system clock by default).</param>
     internal DocumentViewModel(LogDocument doc, bool looksBinary, TimeProvider? time = null)
+        : this(doc, looksBinary, time, formattedFrom: null, session: null)
+    {
+    }
+
+    /// <summary>With <paramref name="formattedFrom"/>: the formatted view of that tab over <paramref name="session"/>'s
+    /// copy (<paramref name="doc"/>), which the session owns and disposes.</summary>
+    private DocumentViewModel(LogDocument doc, bool looksBinary, TimeProvider? time, DocumentViewModel? formattedFrom,
+        FormattingSession? session)
     {
         _dispatcher = Dispatcher.UIThread;
         _time = time ?? TimeProvider.System;
         _modifiedTimer = _time.CreateTimer(_ => _dispatcher.Post(ClearModifiedIfExpired), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Document = doc;
-        Path = doc.Path;
-        Title = System.IO.Path.GetFileName(doc.Path);
+        FormattedFrom = formattedFrom;
+        Session = session;
+        Path = formattedFrom?.Path ?? doc.Path;   // the source's: overrides, recent files, the Save As name
+        Title = formattedFrom is null ? System.IO.Path.GetFileName(doc.Path) : formattedFrom.Title + FormattedTitleSuffix;
         _documentRows = new DocumentRowSource(doc);
         Rows = _documentRows;
         Notification = looksBinary ? BinaryWarning : null;
@@ -72,6 +83,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         doc.Changed += OnDocumentChanged;
         UpdateStatus();   // after subscribing: what happened before is read here, what happens after arrives as events
         _lastRowCount = Rows.RowCount;
+        if (session is not null) AttachSession(session);
     }
 
     /// <summary>Opens <paramref name="path"/> on the thread pool (encoding detection, binary check) and returns the
@@ -120,7 +132,11 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     internal bool IsRestoringTopRow => _restoreRow is not null;
 
     /// <summary>The user scrolled the view (wheel, keys, scroll bar): stop restoring the pre-reload top row.</summary>
-    public void OnUserScrolled() => _restoreRow = null;
+    public void OnUserScrolled()
+    {
+        _restoreRow = null;
+        _pendingTop = null;   // the formatted view's position to come: the reader moved on
+    }
 
     /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
     [ObservableProperty]
@@ -241,10 +257,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         CancelExport();
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
+        DetachSession();
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
         await StopExportAsync();   // the export may be inside a read: the document stays open until it stopped
-        await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
+        // A formatted copy belongs to its session, which disposes it.
+        if (FormattedFrom is null) await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
         GC.SuppressFinalize(this);
     }
 
@@ -273,7 +291,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 ScheduleStatusUpdate();
                 break;
             case DocumentChangeKind.Appended:
-                ShowModified();
+                if (FormattedFrom is null) ShowModified();   // a formatted copy grows as it is written
                 UpdateStatus();
                 break;
             case DocumentChangeKind.Reloaded:
@@ -304,6 +322,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         }
         RestoreTopRow(final: e.Kind == DocumentChangeKind.IndexCompleted);
         ContinueGoToLine();
+        ContinuePendingTop();
 
         long count = Rows.RowCount;
         bool grew = count > _lastRowCount;

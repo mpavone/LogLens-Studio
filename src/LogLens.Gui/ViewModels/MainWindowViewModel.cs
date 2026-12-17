@@ -111,9 +111,9 @@ public partial class MainWindowViewModel : ObservableObject
             return null;
         }
         Tabs.Add(tab);
-        AddRecent(full);   // before the detection: the format override of the file is looked up in the settings
         ConfigureFormat(tab);
         SelectedTab = tab;
+        AddRecent(full);
         return tab;
     }
 
@@ -192,7 +192,8 @@ public partial class MainWindowViewModel : ObservableObject
         UpdateSettings(Settings with { FontFamily = family, FontSize = size });
     }
 
-    /// <summary>Closes <paramref name="tab"/> (the selected one when null), selects its neighbour and disposes the document.</summary>
+    /// <summary>Closes <paramref name="tab"/> (the selected one when null), selects its neighbour and disposes the document
+    /// (a formatted tab: also its source tab, and its copy is deleted).</summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task CloseTabAsync(DocumentViewModel? tab)
     {
@@ -204,7 +205,7 @@ public partial class MainWindowViewModel : ObservableObject
         Tabs.RemoveAt(index);
         if (wasSelected || SelectedTab is null)
             SelectedTab = Tabs.Count == 0 ? null : Tabs[Math.Min(index, Tabs.Count - 1)];
-        await tab.DisposeAsync();
+        await DisposeTabAsync(tab);
     }
 
     /// <summary>Disposes every open document (window closing).</summary>
@@ -214,7 +215,7 @@ public partial class MainWindowViewModel : ObservableObject
         var tabs = Tabs.ToList();
         Tabs.Clear();
         SelectedTab = null;
-        foreach (var tab in tabs) await tab.DisposeAsync();
+        foreach (var tab in tabs) await DisposeTabAsync(tab);
     }
 
     private sealed class ForwardingPrompt(MainWindowViewModel owner) : IUserPrompt

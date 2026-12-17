@@ -73,7 +73,7 @@ public sealed class FormattedViewSettingsTests : IDisposable
 
         Assert.Null(tab.Format);
         Assert.Null(tab.Status.FormatLabel);
-        foreach (var header in new[] { "Forma_tted View", "View A_s", "Format _Line", "Next _Format Error", "Save Formatted _As…", "_Reformat" })
+        foreach (var header in new[] { "Forma_tted View", "View A_s", "Format Li_ne", "Next _Format Error", "Save Formatted _As…", "_Reformat" })
             Assert.False(Item(window, header).IsVisible, header);
         Assert.True(Item(window, "Enable Formatted Vie_w").IsVisible);
 

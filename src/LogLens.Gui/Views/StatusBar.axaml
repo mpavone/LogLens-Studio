@@ -13,6 +13,8 @@
     <TextBlock Text="{Binding Navigation}"
                IsVisible="{Binding Navigation, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding Search}" IsVisible="{Binding Search, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock Text="{Binding Formatting}"
+               IsVisible="{Binding Formatting, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Text="{Binding ExternalChange}"
                IsVisible="{Binding ExternalChange, Converter={x:Static ObjectConverters.IsNotNull}}" />

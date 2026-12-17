@@ -70,6 +70,10 @@ public partial class DocumentViewModel
         {
             result = await Task.Run(() => FormatDetector.Detect(Document, Path));   // reads at most 64 KiB
         }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            return;   // the tab closed meanwhile: nothing to report
+        }
         catch (Exception ex)
         {
             Trace.TraceWarning($"LogLens: format detection of {Path} failed: {ex.Message}");
