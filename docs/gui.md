@@ -233,6 +233,83 @@ written to a temporary file that replaces the target only when complete, so a ca
 export leaves the target untouched. Exporting onto the open file itself is refused. If the file is
 reloaded or rotated during the export, nothing is written and you are told why.
 
+## Formatted view
+
+JSON, JSON Lines and XML files are often written compact, on one huge line. LogLens Studio can show them
+**formatted**: indented, one value or element per line, coloured. It is a view only: the file on disk is never
+changed. YAML and CSV are not formatted yet.
+
+### Turning the feature on and off
+
+**View › Enable Formatted View** switches the whole feature on or off (setting `formattedView.enabled`, on by
+default). When it is off, LogLens Studio behaves as without the feature: it does not look at the format of the files
+you open, and the other formatted-view items, labels and panels are hidden. Turning it off also shows the source
+again in every tab that was formatted. The choice is saved in the settings.
+
+### Formatted toggle and View As
+
+- **View › Formatted View** (Ctrl+Shift+B) switches the selected tab between the source and its formatted text.
+  The tab title gets the suffix ` · formatted` and the status bar shows the format (`JSON`, `JSON Lines`, `XML`;
+  `JSON (with comments)` when the file has comments, which are accepted, like trailing commas). The formatted
+  text appears at once, from the lines written so far; the status bar shows *"Formatting N%"* until it is complete.
+  You can scroll, search and copy meanwhile. Switching keeps the place you were reading.
+- The format is detected from the first 64 KiB of the file and its extension. **View › View As ▸** (Text, JSON,
+  JSON Lines, XML, …) overrides the detection; the choice is remembered for the file as long as it is among the
+  recent files.
+- Formatted text is UTF-8 with LF line endings, indented by 2 spaces (setting `formattedView.indent`: 2 or 4).
+  Strings and numbers are copied exactly; the order of members and duplicate keys are kept.
+- Input that is not valid is formatted up to the first error. Then a line such as
+  `⚠ JSON error at line 1, byte 5,321,004: unexpected '}'` is written, followed by the rest of the source
+  unchanged. The status bar shows *"Formatted with errors (N)"*; **Go › Next Format Error** (F8) jumps to the
+  error. In JSON Lines each bad line is marked and formatting goes on with the next line.
+- **File › Save Formatted As…** writes the complete formatted text to a new file you choose, once formatting is
+  complete.
+
+### JSON Lines records
+
+In a JSON Lines file a record is one source line, which is several lines once formatted, separated by a blank
+line. In the formatted view everything that numbers or selects lines works on whole records:
+
+- The gutter shows the **source line number** on the first line of each record; its other lines show a marker
+  instead of a number. The status bar shows **"record N / M"** (N is the source line).
+- **Go to Line** (Ctrl+G) takes a source line number and shows that record.
+- **Find All** lists one entry per matching record and counts **"N matching lines in M records"**. In the filtered
+  view every kept record is shown complete.
+- Bookmarks are set on records and survive switching between the views.
+- A JSON Lines file that is still being written is followed: new complete lines are formatted and appended.
+
+A single JSON or XML document has no natural record: its formatted view numbers the formatted lines.
+
+### Syntax colouring
+
+The formatted view is coloured by token: keys and attribute names, strings, numbers, `true` / `false` / `null`,
+punctuation, element names, comments and error marks, in the light and dark theme. The plain text is not coloured.
+
+### Format Line
+
+For a log line that contains a JSON or XML payload, **View › Format Line** (Ctrl+Shift+J, or **Format Line** in the
+context menu of the text) opens a panel below the text with that payload formatted and coloured, without
+switching the document. It works in the plain and in the formatted view, and follows the selected line. **Copy**
+copies the formatted payload (not over 64 MB); ✕ closes the panel. A line without a payload shows
+**"No JSON or XML found on this line"**.
+
+### Temporary copies, space and limits
+
+- The formatted text is written to a **temporary copy** in the cache directory: `%LOCALAPPDATA%\LogLens\formatted`
+  on Windows, `$XDG_CACHE_HOME/loglens/formatted` (or `~/.cache/loglens/formatted`) on Linux,
+  `~/Library/Caches/LogLens/formatted` on macOS. The copy and its two small side files (`.depth`, `.offsets`) are
+  deleted when you switch back to the source, close the tab or exit; copies of a crashed session are removed at
+  the next start, after 24 hours.
+- **Space check.** The copy is estimated at 3 times the size of the source. LogLens Studio refuses to format when
+  the free space minus that estimate would be under 1 GiB, or when the estimate is over `formattedView.maxTempGiB`
+  (0, the default, means no limit besides the free space), and tells you the numbers. If the disk fills while
+  writing, the status bar says *"Formatted view incomplete: disk full"* and the part written stays readable.
+- **Staleness.** A JSON or XML file is formatted once. If it changes afterwards, the status bar says
+  *"Source changed — reformat (F5)"*; **View › Reformat** (F5) formats it again. JSON Lines follows the file and is
+  never stale.
+- A finished copy of an unchanged JSON or XML file is reused when you switch the formatted view off and on again.
+- Format Line reads at most 16 Mi characters of a line.
+
 ## Settings
 
 Settings are stored in `settings.json` in the per-user configuration folder:
@@ -265,6 +342,9 @@ left in place.
 | `fontSize` | Font size in points | `13` | 6–72 |
 | `tabWidth` | Tab stop every N columns | `4` | 1–16 |
 | `defaultLockMode` | Read mode for opened files (see [Read modes](#read-modes-no-locking)) | `"none"` | `"none"`, `"detached"` |
+| `formattedView.enabled` | The [formatted view](#formatted-view) is available | `true` | `true`, `false` |
+| `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
+| `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
 The file is written by LogLens Studio when you change the font or open a file (recent files). A missing file
@@ -288,6 +368,10 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Go to line | Ctrl+G |
 | Toggle bookmark | Ctrl+F2 |
 | Next / previous bookmark | F2 / Shift+F2 |
+| Formatted view on / off | Ctrl+Shift+B |
+| Format Line | Ctrl+Shift+J |
+| Reformat | F5 |
+| Next format error | F8 |
 | Find (open the search bar) | Ctrl+F |
 | Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
 | Find all | Ctrl+Shift+A, Alt+Enter |

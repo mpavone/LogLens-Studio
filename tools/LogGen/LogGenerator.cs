@@ -53,6 +53,7 @@ public sealed class LogGenerator
     private long _nextLongLine;
     private ulong _rng;
     private long _clockMs;
+    private long _records;
 
     private LogGenerator(LogGenOptions options, Stream output)
     {
@@ -94,9 +95,21 @@ public sealed class LogGenerator
         _output.Write(preamble);
         _written = preamble.Length;
 
+        bool document = _options.Format is LogFormat.JsonDoc or LogFormat.XmlDoc;
+        if (_options.Format == LogFormat.JsonDoc) Append("{\"records\":[");
+        else if (_options.Format == LogFormat.XmlDoc)
+        {
+            Append(_options.Encoding == LogEncoding.Utf16LE
+                ? "<?xml version=\"1.0\" encoding=\"utf-16\"?>"
+                : "<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+            Append(_newLine);
+            Append("<log>");
+            Append(_newLine);
+        }
+
         while (_written < _options.SizeBytes)
         {
-            if (_options.LongLines && _written >= _nextLongLine)
+            if (_options.LongLines && !document && _options.Format != LogFormat.Jsonl && _written >= _nextLongLine)
             {
                 WriteLongLine();
                 while (_nextLongLine <= _written) _nextLongLine += _options.LongLineInterval;
@@ -107,8 +120,24 @@ public sealed class LogGenerator
             }
             if (_charCount >= FlushThreshold) Flush();
         }
-        Append(EndMarker(_options.Seed));
-        Append(_newLine);
+        switch (_options.Format)
+        {
+            case LogFormat.JsonDoc:
+                Append(_options.SingleLine ? "]}" : _newLine + "]}" + _newLine);
+                break;
+            case LogFormat.XmlDoc:
+                Append("</log>");
+                Append(_newLine);
+                break;
+            case LogFormat.Jsonl:
+                Append("{\"end\":\"" + EndMarker(_options.Seed) + "\"}");
+                Append(_newLine);
+                break;
+            default:
+                Append(EndMarker(_options.Seed));
+                Append(_newLine);
+                break;
+        }
         Flush();
         _output.Flush();
         return _written;
@@ -123,8 +152,38 @@ public sealed class LogGenerator
         string logger = Loggers[Next(Loggers.Length)];
 
         bool timeout;
-        if (_options.Format == LogFormat.Json)
+        if (_options.Format == LogFormat.XmlDoc)
         {
+            Append("<record time=\"");
+            AppendTimestamp('T', '.');
+            Append("Z\" level=\"");
+            Append(level);
+            Append("\" thread=\"");
+            AppendNumber(thread, 1);
+            Append("\"><logger>");
+            Append(logger);
+            Append("</logger><message>");
+            timeout = AppendMessage(level);
+            Append("</message>");
+            if (level == "ERROR")
+            {
+                Append("<exception>");
+                AppendStackTrace(timeout, _newLine);
+                Append("</exception>");
+            }
+            Append("</record>");
+            Append(_newLine);
+            return;
+        }
+
+        if (_options.Format is LogFormat.Json or LogFormat.JsonDoc or LogFormat.Jsonl)
+        {
+            if (_options.Format == LogFormat.JsonDoc)
+            {
+                if (_records > 0) Append(",");
+                if (!_options.SingleLine) Append(_newLine);
+                _records++;
+            }
             Append("{\"time\":\"");
             AppendTimestamp('T', '.');
             Append("Z\",\"level\":\"");
@@ -143,7 +202,7 @@ public sealed class LogGenerator
                 Append("\"");
             }
             Append("}");
-            Append(_newLine);
+            if (_options.Format != LogFormat.JsonDoc) Append(_newLine);
             return;
         }
 

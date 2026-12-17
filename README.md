@@ -77,6 +77,8 @@ start again from the new beginning of the file).
 - **Find all** with a result list, and a **filtered view** that shows only the matching lines with their
   original line numbers.
 - Copy and export (selection or filtered lines) without loading the file.
+- **Formatted view**: JSON, JSON Lines and XML shown indented and coloured, on files of any size, with
+  whole records for JSON Lines and **Format Line** for a JSON or XML payload inside a log line.
 - Full Unicode display (emoji, CJK, right-to-left), light and dark theme.
 
 **`loglens` (command line)**
