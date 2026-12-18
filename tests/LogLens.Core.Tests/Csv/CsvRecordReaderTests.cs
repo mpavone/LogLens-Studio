@@ -55,11 +55,9 @@ public class CsvRecordReaderTests
             Assert.Equal(3, CsvRecordReader.Read(doc, index, 0).Cells.Count);
             Assert.Equal(5, CsvRecordReader.Read(doc, index, 1).Cells.Count);
             Assert.Single(CsvRecordReader.Read(doc, index, 2).Cells);
-            if (index.RecordCount > 3)
-            {
-                var empty = CsvRecordReader.Read(doc, index, 3);
-                Assert.Equal("", Assert.Single(empty.Cells).Text);
-            }
+            Assert.Equal(4, index.RecordCount);   // the empty line is a record of one empty field
+            var empty = CsvRecordReader.Read(doc, index, 3);
+            Assert.Equal("", Assert.Single(empty.Cells).Text);
         }
     }
 
@@ -128,6 +126,34 @@ public class CsvRecordReaderTests
             Assert.Equal(65536, CsvRecordReader.ReadCell(doc, index, 0, 1).Length);
             Assert.Equal("c", CsvRecordReader.ReadCell(doc, index, 0, 2));
             Assert.Equal("", CsvRecordReader.ReadCell(doc, index, 0, 9));
+        }
+    }
+
+    [Fact]
+    public async Task Reader_CellCut_NeverSplitsASurrogatePair()
+    {
+        var (f, doc, index) = await Open("ab😀c,d\n", new CsvDialect(','));
+        using (f) using (doc) using (index)
+        {
+            var cut = CsvRecordReader.Read(doc, index, 0, maxCellChars: 3).Cells[0];
+            Assert.Equal("ab", cut.Text);
+            Assert.True(cut.Truncated);
+            Assert.Equal("ab😀", CsvRecordReader.Read(doc, index, 0, maxCellChars: 4).Cells[0].Text);
+            Assert.Equal("ab", CsvRecordReader.ReadCell(doc, index, 0, 0, maxChars: 3));
+        }
+    }
+
+    [Fact]
+    public async Task Reader_NonPositiveLimits_DoNotThrow()
+    {
+        var (f, doc, index) = await Open("a,b\n", new CsvDialect(','));
+        using (f) using (doc) using (index)
+        {
+            var none = CsvRecordReader.Read(doc, index, 0, maxRecordBytes: 0);
+            Assert.True(none.Truncated);
+            Assert.Equal("", Assert.Single(none.Cells).Text);
+            Assert.True(CsvRecordReader.Read(doc, index, 0, maxRecordBytes: -5).Truncated);
+            Assert.All(CsvRecordReader.Read(doc, index, 0, maxCellChars: 0).Cells, c => Assert.Equal("", c.Text));
         }
     }
 }

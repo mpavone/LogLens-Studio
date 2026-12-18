@@ -1,5 +1,6 @@
 using System.Text;
 using LogLens.Core.Documents;
+using LogLens.Core.Text;
 
 namespace LogLens.Core.Csv;
 
@@ -8,6 +9,9 @@ namespace LogLens.Core.Csv;
 /// malformed data.</summary>
 public static class CsvRecordReader
 {
+    /// <summary>The cells of <paramref name="record"/> (0 ≤ record &lt; <see cref="CsvRecordIndex.RecordCount"/>), each
+    /// cut at <paramref name="maxCellChars"/> chars (never inside a surrogate pair), decoded from at most
+    /// <paramref name="maxRecordBytes"/> bytes of the record. Non-positive limits are treated as 0.</summary>
     public static CsvRecord Read(ITextDocument doc, CsvRecordIndex index, long record, int maxCellChars = 4096,
         int maxRecordBytes = 1 << 20)
     {
@@ -16,6 +20,15 @@ public static class CsvRecordReader
         var (text, truncated) = Decode(doc, index, record, maxRecordBytes);
         var cells = Parse(text, index.Dialect, maxCellChars, int.MaxValue);
         return new CsvRecord(record, cells, index.IsMalformed(record), truncated);
+    }
+
+    /// <summary>Like <see cref="Read"/>, from the record's bytes already read by the caller (<paramref name="bytes"/>
+    /// start at the record start, preamble excluded, and end at its end unless <paramref name="truncated"/>).</summary>
+    internal static CsvRecord Read(CsvRecordIndex index, long record, ReadOnlySpan<byte> bytes, bool truncated,
+        bool malformed, int maxCellChars)
+    {
+        string text = DecodeBytes(index.Encoding, bytes, truncated);
+        return new CsvRecord(record, Parse(text, index.Dialect, maxCellChars, int.MaxValue), malformed, truncated);
     }
 
     /// <summary>Full text of one cell, up to <paramref name="maxChars"/>; empty when the record has fewer columns.</summary>
@@ -32,24 +45,28 @@ public static class CsvRecordReader
     private static (string Text, bool Truncated) Decode(ITextDocument doc, CsvRecordIndex index, long record, int maxRecordBytes)
     {
         var enc = index.Encoding;
+        maxRecordBytes = Math.Max(0, maxRecordBytes);
         long start = Math.Max(index.RecordStart(record), enc.PreambleLength);
         long end = index.RecordEnd(record);
         long length = Math.Max(0, end - start);
         bool truncated = length > maxRecordBytes;
         int count = (int)Math.Min(length, maxRecordBytes);
-        int unit = enc.CodeUnitSize;
-        count -= count % unit;
+        count -= count % enc.CodeUnitSize;
         var buffer = new byte[count];
         int read = count == 0 ? 0 : doc.ReadBytes(start, buffer);
-        read -= read % unit;
-        string text = enc.Encoding.GetString(buffer, 0, read);
+        return (DecodeBytes(enc, buffer.AsSpan(0, read), truncated), truncated);
+    }
+
+    private static string DecodeBytes(DetectedEncoding enc, ReadOnlySpan<byte> bytes, bool truncated)
+    {
+        string text = enc.Encoding.GetString(bytes[..(bytes.Length - bytes.Length % enc.CodeUnitSize)]);
         if (!truncated)
         {
             // Strip only the record terminator: LF, and a CR right before it.
             if (text.EndsWith('\n')) text = text[..^1];
             if (text.EndsWith('\r')) text = text[..^1];
         }
-        return (text, truncated);
+        return text;
     }
 
     private static List<CsvCell> Parse(string s, CsvDialect dialect, int maxCellChars, int maxCells)
@@ -63,7 +80,8 @@ public static class CsvRecordReader
         void Append(char c)
         {
             if (c is '\r' or '\n') lineBreak = true;
-            if (sb.Length < maxCellChars) sb.Append(c);
+            // Once cut, nothing more is kept; a high surrogate that would be the last char kept is cut too.
+            if (!cut && sb.Length < maxCellChars && !(char.IsHighSurrogate(c) && sb.Length == maxCellChars - 1)) sb.Append(c);
             else cut = true;
         }
 
