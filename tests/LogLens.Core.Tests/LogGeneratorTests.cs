@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Xml;
 using System.Text.RegularExpressions;
 using LogGen;
 
@@ -83,6 +85,44 @@ public class LogGeneratorTests
         var lengths = Encoding.UTF8.GetString(bytes).Split('\n').Select(l => l.Length).ToList();
         Assert.Equal(2, lengths.Count(n => n >= LogGenerator.LongLineLength));
         Assert.Equal(100L * 1024 * 1024, new LogGenOptions().LongLineInterval);
+    }
+
+    [Fact]
+    public void JsonDoc_IsValidJson()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.JsonDoc });
+        using var doc = JsonDocument.Parse(bytes);
+        Assert.True(doc.RootElement.GetProperty("records").GetArrayLength() > 100);
+        Assert.Contains((byte)'\n', bytes);
+    }
+
+    [Fact]
+    public void JsonDocSingleLine_HasOneLine()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.JsonDoc, SingleLine = true });
+        Assert.DoesNotContain((byte)'\n', bytes);
+        using var doc = JsonDocument.Parse(bytes);
+        Assert.True(doc.RootElement.GetProperty("records").GetArrayLength() > 100);
+    }
+
+    [Fact]
+    public void Jsonl_EachLineParses()
+    {
+        var text = Encoding.UTF8.GetString(Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.Jsonl }));
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(lines.Length > 100);
+        foreach (var line in lines) using (JsonDocument.Parse(line)) { }
+    }
+
+    [Fact]
+    public void XmlDoc_IsWellFormed()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.XmlDoc });
+        using var reader = XmlReader.Create(new MemoryStream(bytes), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        int records = 0;
+        while (reader.Read())
+            if (reader.NodeType == XmlNodeType.Element && reader.Name == "record") records++;
+        Assert.True(records > 100);
     }
 
     [Theory]

@@ -29,7 +29,7 @@
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:FindAllItem">
             <StackPanel Orientation="Horizontal" Spacing="12">
-              <TextBlock Text="{Binding LineNumber, StringFormat={}{0:N0}}" MinWidth="80" TextAlignment="Right"
+              <TextBlock Text="{Binding Label}" MinWidth="80" TextAlignment="Right"
                          Opacity="0.7" />
               <TextBlock Text="{Binding Preview}" />
             </StackPanel>

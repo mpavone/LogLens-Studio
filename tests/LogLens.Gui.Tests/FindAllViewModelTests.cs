@@ -135,30 +135,6 @@ public sealed class FindAllViewModelTests
     });
 
     [Fact]
-    [Trait("Category", "Timing")]
-    public void Cancel_MidRun_StopsWithin200ms() => HeadlessApp.RunAsync(async () =>
-    {
-        // 64 KiB chunks read with a 10 ms delay each: the search takes seconds and can be cancelled midway.
-        await using var f = await Fixture.OpenAsync(Log(1_000_000, 1000, " needle7"), TimeSpan.FromMilliseconds(10));
-        var run = f.FindAll.RunAsync(new SearchQuery(@"ne+dle\d", SearchMode.Regex));
-        await Poll.UntilAsync(() => f.FindAll.MatchingLines > 0, "first results");
-        Assert.True(f.FindAll.IsSearching, "the search ended before it could be cancelled");
-
-        var sw = Stopwatch.StartNew();
-        f.FindAll.Cancel();
-        await run;
-        sw.Stop();
-
-        Assert.True(sw.ElapsedMilliseconds < 200, $"cancel took {sw.ElapsedMilliseconds} ms");
-        Assert.False(f.FindAll.IsSearching);
-        long count = f.FindAll.Results!.RowCount;
-        Assert.InRange(count, 1, 999);
-        await Task.Delay(300, Ct);
-        Assert.Equal(count, f.FindAll.Results.RowCount);   // nothing is added after the cancel
-        Assert.StartsWith("Cancelled", f.FindAll.Summary);
-    });
-
-    [Fact]
     public void NewRun_ReplacesTheResults_WithANewNumbering() => HeadlessApp.RunAsync(async () =>
     {
         await using var f = await Fixture.OpenAsync(Log(1_000, 10));
@@ -454,4 +430,33 @@ public sealed class FindAllViewModelTests
         Assert.False(vm.FilterEnabled);
         Assert.IsType<DocumentRowSource>(vm.Rows);
     });
+
+    /// <summary>Timing: one at a time, apart from the parallel tests (<see cref="SerialCollection"/>).</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Timing
+    {
+        [Fact]
+        [Trait("Category", "Timing")]
+        public void Cancel_MidRun_StopsWithin200ms() => HeadlessApp.RunAsync(async () =>
+        {
+            // 64 KiB chunks read with a 10 ms delay each: the search takes seconds and can be cancelled midway.
+            await using var f = await Fixture.OpenAsync(Log(1_000_000, 1000, " needle7"), TimeSpan.FromMilliseconds(10));
+            var run = f.FindAll.RunAsync(new SearchQuery(@"ne+dle\d", SearchMode.Regex));
+            await Poll.UntilAsync(() => f.FindAll.MatchingLines > 0, "first results");
+            Assert.True(f.FindAll.IsSearching, "the search ended before it could be cancelled");
+
+            var sw = Stopwatch.StartNew();
+            f.FindAll.Cancel();
+            await run;
+            sw.Stop();
+
+            Assert.True(sw.ElapsedMilliseconds < 200, $"cancel took {sw.ElapsedMilliseconds} ms");
+            Assert.False(f.FindAll.IsSearching);
+            long count = f.FindAll.Results!.RowCount;
+            Assert.InRange(count, 1, 999);
+            await Task.Delay(300, Ct);
+            Assert.Equal(count, f.FindAll.Results.RowCount);   // nothing is added after the cancel
+            Assert.StartsWith("Cancelled", f.FindAll.Summary);
+        });
+    }
 }

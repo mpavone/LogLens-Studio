@@ -8,7 +8,8 @@ namespace LogLens.Gui.ViewModels;
 /// <summary>
 /// Find all and the filtered view of a tab: <see cref="RunFindAllCommand"/> searches with the search bar's query,
 /// <see cref="FilterEnabled"/> swaps <see cref="Rows"/> between all lines and the matching lines (the gutter keeps the
-/// real line numbers), keeping the current line in view and the selection where its line is shown.
+/// real line numbers; a JSON Lines formatted view shows the whole records of the matching lines), keeping the current
+/// line in view and the selection where its line is shown.
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -34,7 +35,7 @@ public partial class DocumentViewModel
             }
             _filterEnabled = value;
             OnPropertyChanged();
-            ShowRows(value ? FindAll.Results! : _documentRows);
+            ShowRows(value ? FilterRows(FindAll.Results!) : _documentRows);
             UpdateCanExport();
         }
     }
@@ -68,6 +69,7 @@ public partial class DocumentViewModel
         _heldPlace = next.RowCount == 0 ? place : null;
 
         Rows = next;   // resets the view state; the view takes the new rows
+        Release(old);
 
         var anchor = RowPosition(next, place.Anchor);
         var caret = RowPosition(next, place.Caret);
@@ -121,7 +123,9 @@ public partial class DocumentViewModel
         {
             _filterEnabled = false;
             OnPropertyChanged(nameof(FilterEnabled));
+            var old = Rows;
             Rows = _documentRows;
+            Release(old);
         }
         FindAll.Clear();
     }
@@ -141,7 +145,7 @@ public partial class DocumentViewModel
         {
             case nameof(FindAllViewModel.Results) when _filterEnabled:
                 // New results replace the filtered rows (a new numbering); none: back to all lines.
-                if (FindAll.Results is { } results) ShowRows(results);
+                if (FindAll.Results is { } results) ShowRows(FilterRows(results));
                 else FilterEnabled = false;
                 break;
             case nameof(FindAllViewModel.IsOpen) when !FindAll.IsOpen:

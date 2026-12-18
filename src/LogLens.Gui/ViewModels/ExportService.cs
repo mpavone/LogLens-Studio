@@ -141,6 +141,30 @@ public static class ExportService
         return written;
     }
 
+    /// <summary>Copies <paramref name="from"/> (which another handle may still write) to <paramref name="target"/> the
+    /// way exports are written: into a temporary file next to the target, moved over it once complete. A failure
+    /// leaves an existing target as it was, and a target that is a link to another file replaces the link, never
+    /// writing through it.</summary>
+    internal static void CopyFile(string from, string target, Func<Stream, Stream>? wrapStream = null)
+    {
+        var (temp, stream) = CreateTemp(target);
+        try
+        {
+            using (stream)
+            {
+                using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+                input.CopyTo(wrapStream?.Invoke(stream) ?? stream, 1 << 16);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, target, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
+    }
+
     /// <summary><c>&lt;target&gt;.tmp</c>, or a unique name next to it when that file exists (never overwritten).</summary>
     private static (string Path, FileStream Stream) CreateTemp(string target)
     {

@@ -59,6 +59,7 @@ public partial class DocumentView : UserControl
         TextView.FontFamily = string.IsNullOrWhiteSpace(settings.FontFamily) ? null : new FontFamily(settings.FontFamily);
         TextView.FontSize = settings.FontSize;
         TextView.TabWidth = settings.TabWidth;
+        FormatLinePanel.ApplyFont(TextView.FontFamily ?? LogTextView.DefaultFontFamily, settings.FontSize);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -91,6 +92,8 @@ public partial class DocumentView : UserControl
         if (_main is not null) _main.PropertyChanged -= OnMainPropertyChanged;
         _main = main;
         ExportSelectionItem.Command = main?.ExportCommand;   // File › Export: the selection when there is one
+        FormatLineItem.Command = main?.FormatLineCommand;
+        FormatLineItem.IsVisible = main?.IsFormattedViewEnabled ?? false;
         if (main is null) return;
         main.PropertyChanged += OnMainPropertyChanged;
         ApplySettings(main.Settings);
@@ -102,6 +105,7 @@ public partial class DocumentView : UserControl
         if (_main is not { } main) return;
         if (e.PropertyName == nameof(MainWindowViewModel.Settings)) ApplySettings(main.Settings);
         else if (e.PropertyName == nameof(MainWindowViewModel.ShowLineNumbers)) TextView.ShowLineNumbers = main.ShowLineNumbers;
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsFormattedViewEnabled)) FormatLineItem.IsVisible = main.IsFormattedViewEnabled;
     }
 
     private void Bind(DocumentViewModel? vm)
@@ -121,6 +125,8 @@ public partial class DocumentView : UserControl
         _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
         _pendingHorizontal = null;
         TextView.Document = vm?.Document;
+        TextView.LineLabels = vm?.LineLabels;
+        TextView.Colorizer = vm?.Colorizer;
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;

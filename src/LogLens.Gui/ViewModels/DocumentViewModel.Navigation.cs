@@ -9,7 +9,8 @@ namespace LogLens.Gui.ViewModels;
 /// <summary>
 /// Go to line and bookmarks of a tab. Both work on document lines: in the filtered view a go-to lands on the nearest
 /// shown line (at or after the line asked, else the last shown one) and says so; the bookmark keys visit the bookmarks
-/// whose lines are shown. Bookmarks live in memory, per tab, and are cleared by a reload or rotation.
+/// whose lines are shown. Bookmarks live in memory, per tab, and are cleared by a reload or rotation. A JSON Lines
+/// formatted view goes to and bookmarks records (see DocumentViewModel.Records.cs).
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -22,10 +23,16 @@ public partial class DocumentViewModel
     private ImmutableSortedSet<long> _bookmarks = ImmutableSortedSet<long>.Empty;
     private PendingGoTo? _pendingGoTo;
 
-    /// <summary>A go-to waiting for the index to reach its line.</summary>
-    private sealed class PendingGoTo(long line, int matchStart = 0, int matchLength = 0)
+    /// <summary>A go-to waiting for the index to reach its line (or, JSON Lines, for the formatter to reach the record
+    /// of <see cref="RecordSourceLine"/>).</summary>
+    private sealed class PendingGoTo(long line, int matchStart = 0, int matchLength = 0, long recordSourceLine = -1)
     {
-        public long Line { get; } = line;
+        public long Line { get; set; } = line;
+        /// <summary>JSON Lines: the 0-based source line whose record is awaited; -1 once <see cref="Line"/> is known.</summary>
+        public long RecordSourceLine { get; set; } = recordSourceLine;
+        /// <summary>The line is known to come (a formatted record's line): waited for even while the growing copy's
+        /// index has caught up with what was written so far.</summary>
+        public bool AwaitCopy { get; set; }
         public int MatchStart { get; } = matchStart;
         public int MatchLength { get; } = matchLength;
         public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -43,8 +50,11 @@ public partial class DocumentViewModel
     /// <summary>Puts the caret at the start of 1-based <paramref name="oneBasedLine"/>, centered. The line is clamped to
     /// the file; a line the index has not reached yet is gone to once it has (the status says "Waiting for indexing…";
     /// <see cref="CancelGoToLine"/>, Esc or another go-to cancel the wait). Completes with true once the caret moved,
-    /// false when cancelled or the file is empty.</summary>
-    public Task<bool> GoToLine(long oneBasedLine) => GoTo(oneBasedLine <= 1 ? 0 : oneBasedLine - 1, 0, 0);
+    /// false when cancelled or the file is empty. A JSON Lines formatted view takes a source line: the caret goes to
+    /// its record's first line.</summary>
+    public Task<bool> GoToLine(long oneBasedLine) => CopyRecords is { } records
+        ? GoToRecord(records, oneBasedLine)
+        : GoTo(oneBasedLine <= 1 ? 0 : oneBasedLine - 1, 0, 0);
 
     /// <summary>As <see cref="GoToLine"/> for 0-based <paramref name="line"/>, selecting the match
     /// [<paramref name="matchStart"/>, + <paramref name="matchLength"/>) on it, in chars of the displayed text: the
@@ -76,7 +86,8 @@ public partial class DocumentViewModel
     private void ContinueGoToLine()
     {
         if (_pendingGoTo is not { } pending) return;
-        if (pending.Line >= Document.LineCount && !IndexComplete) return;
+        if (pending.RecordSourceLine >= 0 && !ContinueRecordGoTo(pending)) return;
+        if (pending.Line >= Document.LineCount && (!IndexComplete || pending.AwaitCopy)) return;
         _pendingGoTo = null;
         pending.Done.TrySetResult(GoToDocumentLine(pending.Line, pending.MatchStart, pending.MatchLength));
     }
@@ -101,12 +112,18 @@ public partial class DocumentViewModel
         return true;
     }
 
-    /// <summary>Adds or removes the bookmark of the caret's line (Ctrl+F2).</summary>
+    /// <summary>Adds or removes the bookmark of the caret's line (Ctrl+F2); in a JSON Lines formatted view, of the
+    /// caret's record.</summary>
     [RelayCommand]
     public void ToggleBookmark()
     {
         long line = Rows.DocumentLine(SelectionCaret.Row);
         if (line < 0) return;
+        if (CopyRecords is { } records)
+        {
+            ToggleRecordBookmark(records, line);
+            return;
+        }
         SetBookmarks(_bookmarks.Contains(line) ? _bookmarks.Remove(line) : _bookmarks.Add(line));
     }
 
@@ -122,7 +139,7 @@ public partial class DocumentViewModel
     {
         Status.Navigation = null;
         var rows = Rows;
-        long current = rows.DocumentLine(SelectionCaret.Row);
+        long current = BookmarkOrigin(rows.DocumentLine(SelectionCaret.Row));
         // Bookmarks are few (set by hand): a scan is fine. Only bookmarks on shown lines are visited.
         long? first = null, next = null;
         foreach (long line in forward ? _bookmarks : _bookmarks.Reverse())
@@ -150,7 +167,8 @@ public partial class DocumentViewModel
     /// <summary>Reload or rotation: the bookmarks' line numbers mean nothing now. True when there were some.</summary>
     private bool ClearBookmarks()
     {
-        if (_bookmarks.IsEmpty) return false;
+        if (_bookmarks.IsEmpty && _recordBookmarks.IsEmpty) return false;
+        _recordBookmarks = ImmutableSortedSet<long>.Empty;
         SetBookmarks(ImmutableSortedSet<long>.Empty);
         return true;
     }

@@ -77,6 +77,8 @@ start again from the new beginning of the file).
 - **Find all** with a result list, and a **filtered view** that shows only the matching lines with their
   original line numbers.
 - Copy and export (selection or filtered lines) without loading the file.
+- **Formatted view**: JSON, JSON Lines and XML shown indented and coloured, on files of any size, with
+  whole records for JSON Lines and **Format Line** for a JSON or XML payload inside a log line.
 - Full Unicode display (emoji, CJK, right-to-left), light and dark theme.
 
 **`loglens` (command line)**
@@ -168,8 +170,7 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 | 2 | Command-line tool `loglens` | Done |
 | 3 | Desktop viewer LogLens Studio | In progress |
 | 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
-| 5 | Log format profiles: timestamps, levels, go to time, highlighting | Planned |
-| 6 | Editing in LogLens Studio (for configuration files too) | Planned |
+| 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | Planned |
 | 7 | Installers and self-contained executables | Planned |
 
 The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs/superpowers/specs/2026-12-09-loglens-design.md).

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using LogLens.Core.Formatting;
 using LogLens.Gui.Settings;
 using LogLens.Gui.ViewModels;
 using LogLens.Gui.Views;
@@ -26,6 +27,8 @@ public sealed class App : Application
                 return (s, loaded, w);
             }).GetAwaiter().GetResult();
             Settings = settings;
+            // Copies left by a crash (older than 24 h) are deleted, off the UI thread; never throws.
+            _ = Task.Run(FormattingSession.RemoveStaleCopies);
             var vm = new MainWindowViewModel { Settings = settings, Store = store, StatusMessage = warning };
             desktop.MainWindow = new MainWindow { DataContext = vm };
             // Files open off the UI thread; each failure (even an unexpected one) is reported per file in a dialog

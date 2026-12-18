@@ -18,13 +18,18 @@ public sealed class FindAllItemList : IReadOnlyList<FindAllItem>, IList, INotify
 
     private readonly FilteredRowSource? _lines;
     private readonly Action<FindAllItem>? _loadPreview;
+    private readonly Func<long, string?>? _label;
     private readonly Dictionary<int, FindAllItem> _cache = new();
     private int _count;
 
-    internal FindAllItemList(FilteredRowSource? lines, Action<FindAllItem>? loadPreview)
+    /// <param name="lines">The lines of the items.</param>
+    /// <param name="loadPreview">Loads an item's preview.</param>
+    /// <param name="label">An item's label from its line (null: the 1-based line number).</param>
+    internal FindAllItemList(FilteredRowSource? lines, Action<FindAllItem>? loadPreview, Func<long, string?>? label = null)
     {
         _lines = lines;
         _loadPreview = loadPreview;
+        _label = label;
     }
 
     /// <summary>An empty list (no results).</summary>
@@ -39,7 +44,8 @@ public sealed class FindAllItemList : IReadOnlyList<FindAllItem>, IList, INotify
             if ((uint)index >= (uint)_count || _lines is null) throw new ArgumentOutOfRangeException(nameof(index));
             if (_cache.TryGetValue(index, out var item)) return item;
             if (_cache.Count >= MaxCachedItems) _cache.Clear();
-            item = new FindAllItem(_lines.DocumentLine(index), _loadPreview);
+            long line = _lines.DocumentLine(index);
+            item = new FindAllItem(line, _loadPreview, _label?.Invoke(line));
             _cache[index] = item;
             return item;
         }

@@ -60,6 +60,26 @@ public sealed class SettingsStore
             s = s with { DefaultLockMode = "none" };
             fixes.Add("defaultLockMode");
         }
+        if (s.FormattedView is null)
+        {
+            s = s with { FormattedView = new FormattedViewSettings() };
+            fixes.Add("formattedView");
+        }
+        if (s.FormattedView.Indent is not (2 or 4))
+        {
+            s = s with { FormattedView = s.FormattedView with { Indent = 2 } };
+            fixes.Add("formattedView.indent");
+        }
+        if (!double.IsFinite(s.FormattedView.MaxTempGiB) || s.FormattedView.MaxTempGiB < 0)
+        {
+            s = s with { FormattedView = s.FormattedView with { MaxTempGiB = 0 } };
+            fixes.Add("formattedView.maxTempGiB");
+        }
+        if (s.FormatOverrides is null)
+        {
+            s = s with { FormatOverrides = new Dictionary<string, string>() };
+            fixes.Add("formatOverrides");
+        }
         return (s, fixes.Count == 0 ? null : "Invalid settings reset to defaults: " + string.Join(", ", fixes) + ".");
     }
 

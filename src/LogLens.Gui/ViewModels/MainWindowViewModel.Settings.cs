@@ -32,13 +32,16 @@ public partial class MainWindowViewModel
         RecentFiles.Clear();
         foreach (var path in RecentFileList.Normalize(settings.RecentFiles)) RecentFiles.Add(path);
         OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(IsFormattedViewEnabled));
     }
 
     /// <summary>Replaces the settings and saves them.</summary>
     private void UpdateSettings(AppSettings settings)
     {
+        settings = PruneFormatOverrides(settings);
         _settings = settings;
         OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(IsFormattedViewEnabled));
         Save(settings);
     }
 

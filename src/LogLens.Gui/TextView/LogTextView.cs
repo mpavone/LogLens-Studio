@@ -48,6 +48,11 @@ public sealed partial class LogTextView : Control
     public static readonly StyledProperty<bool> ShowLineNumbersProperty =
         AvaloniaProperty.Register<LogTextView, bool>(nameof(ShowLineNumbers), true);
 
+    /// <summary>Gutter labels drawn in place of the 1-based line numbers (a JSON Lines formatted view: the source line
+    /// number on each record's first line, blank elsewhere); null = the line numbers.</summary>
+    public static readonly StyledProperty<ILineLabels?> LineLabelsProperty =
+        AvaloniaProperty.Register<LogTextView, ILineLabels?>(nameof(LineLabels));
+
     /// <summary>Search highlights: every match of this matcher in the drawn rows gets a background, the match equal to
     /// the selection a stronger one; null = none.</summary>
     public static readonly StyledProperty<TextMatcher?> HighlighterProperty =
@@ -77,6 +82,7 @@ public sealed partial class LogTextView : Control
     private Rect _textRect;
     private long _rowsVersion;
     private long _maxLineNumber;      // largest 1-based line number seen (gutter width); reset with the rows
+    private int _maxLabelChars;       // widest label drawn (gutter width with LineLabels); reset with the rows
     private int _rowsEpoch;           // incremented whenever rows are replaced or renumbered
     private int _refreshPosted;       // 1 while a background refresh is queued on the UI thread
     private bool _syncingScrollBars;
@@ -131,6 +137,12 @@ public sealed partial class LogTextView : Control
         set => SetValue(TabWidthProperty, value);
     }
 
+    public ILineLabels? LineLabels
+    {
+        get => GetValue(LineLabelsProperty);
+        set => SetValue(LineLabelsProperty, value);
+    }
+
     public bool ShowLineNumbers
     {
         get => GetValue(ShowLineNumbersProperty);
@@ -168,8 +180,12 @@ public sealed partial class LogTextView : Control
     /// <summary>Digits of the largest line number seen (at least 1).</summary>
     internal int GutterDigits => Math.Max(1, (int)Math.Floor(Math.Log10(Math.Max(1, _maxLineNumber))) + 1);
 
-    /// <summary>Gutter width: the digits plus one average char of padding on each side; 0 when hidden.</summary>
-    internal double GutterWidth => ShowLineNumbers ? (GutterDigits + 2) * CharWidth : 0;
+    /// <summary>Chars of the gutter text: the digits of the largest line number seen, or with <see cref="LineLabels"/>
+    /// the widest label drawn so far (it never shrinks while scrolling).</summary>
+    internal int GutterChars => LineLabels is null ? GutterDigits : Math.Max(1, _maxLabelChars);
+
+    /// <summary>Gutter width: the gutter text plus one average char of padding on each side; 0 when hidden.</summary>
+    internal double GutterWidth => ShowLineNumbers ? (GutterChars + 2) * CharWidth : 0;
 
     /// <summary>First of <see cref="DefaultFontNames"/> among <paramref name="installed"/> (case-insensitive),
     /// else <c>monospace</c>.</summary>
@@ -194,9 +210,25 @@ public sealed partial class LogTextView : Control
         {
             InvalidateSettings();
         }
+        else if (change.Property == LineLabelsProperty)
+        {
+            _shaped.Labels = LineLabels;
+            _maxLabelChars = LineLabels?.LastLabel?.Length ?? 0;   // seeded: the first frame does not shift the text
+            InvalidateArrange();
+            InvalidateVisual();
+        }
         else if (change.Property == ShowLineNumbersProperty)
         {
             InvalidateArrange();
+            InvalidateVisual();
+        }
+        else if (change.Property == ColorizerProperty)
+        {
+            if (_lines is not null)
+            {
+                _lines.Colorizer = Colorizer;   // refetches the lines with the new colours
+                Prefetch();
+            }
             InvalidateVisual();
         }
         else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty)
@@ -267,6 +299,7 @@ public sealed partial class LogTextView : Control
         int rendered = Viewport.RenderedRows;
         double widest = 0;
         long maxLine = 0, last = -1;
+        int maxLabel = 0;
         int textRows = 0, shapedRows = 0;
         bool deferred = false;
         var shaping = new Stopwatch();
@@ -304,12 +337,14 @@ public sealed partial class LogTextView : Control
                 textRows++;
                 widest = Math.Max(widest, shaped.Width);
                 maxLine = Math.Max(maxLine, line.DocumentLine + 1);
+                maxLabel = Math.Max(maxLabel, shaped.GutterText.Length);
                 double y = i * s.LineHeight;
                 using (context.PushClip(_textRect))
                 {
-                    if (shaped.HighlightMatcher == highlighter) DrawHighlights(context, row, shaped, y, s.LineHeight);
+                    bool highlighted = shaped.HighlightMatcher == highlighter;
+                    if (highlighted) DrawHighlights(context, row, shaped, y, s.LineHeight);
                     DrawSelection(context, row, shaped, y, s.LineHeight);
-                    shaped.Layout.Draw(context, new Point(_textRect.X - Viewport.HorizontalOffset, y + shaped.TextOffsetY));
+                    DrawText(context, row, shaped, y, s.LineHeight, highlighted);
                 }
                 if (gutter > 0)
                     shaped.LineNumber.Draw(context,
@@ -325,14 +360,14 @@ public sealed partial class LogTextView : Control
         if (deferred) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
 
         // Measurements feed the layout state; apply them after the frame, never while rendering.
-        if (widest > Viewport.WidestLine || maxLine > _maxLineNumber)
+        if (widest > Viewport.WidestLine || maxLine > _maxLineNumber || maxLabel > _maxLabelChars)
         {
             int epoch = _rowsEpoch;
             Dispatcher.UIThread.Post(() =>
             {
                 if (epoch != _rowsEpoch) return;
                 Viewport.ReportLineWidth(widest);
-                RaiseMaxLineNumber(maxLine);
+                RaiseGutter(maxLine, maxLabel);
             });
         }
     }
@@ -385,6 +420,7 @@ public sealed partial class LogTextView : Control
         ResetSelection();
         _rowsEpoch++;
         _maxLineNumber = 0;
+        _maxLabelChars = 0;
         _shaped.Clear();
         _rowsVersion = Rows?.Version ?? 0;
         Viewport.ResetHorizontalExtent();
@@ -397,7 +433,7 @@ public sealed partial class LogTextView : Control
     private void Subscribe()
     {
         if (_lines is not null || Document is not { } doc || Rows is not { } rows) return;
-        _lines = new VisibleLineCache(doc, rows);
+        _lines = new VisibleLineCache(doc, rows) { Colorizer = Colorizer };
         _lines.LinesArrived += OnBackgroundChange;
         _subscribedRows = rows;
         rows.Changed += OnBackgroundChange;
@@ -450,22 +486,25 @@ public sealed partial class LogTextView : Control
             ResetSelection();
             _rowsEpoch++;
             _maxLineNumber = 0;
+            _maxLabelChars = 0;
             _shaped.Clear();
             Viewport.ResetHorizontalExtent();
         }
         long count = rows.RowCount;
         Viewport.SetRowCount(count);
         ClampSelection(count);
-        if (count > 0) RaiseMaxLineNumber(rows.DocumentLine(count - 1) + 1);
+        if (count > 0) RaiseGutter(rows.DocumentLine(count - 1) + 1, LineLabels?.LastLabel?.Length ?? 0);
         return renumbered;
     }
 
-    private void RaiseMaxLineNumber(long lineNumber)
+    /// <summary>Widens the gutter for a larger line number or a wider label (it never narrows here).</summary>
+    private void RaiseGutter(long lineNumber, int labelChars)
     {
-        if (lineNumber <= _maxLineNumber) return;
-        int digits = GutterDigits;
-        _maxLineNumber = lineNumber;
-        if (GutterDigits != digits && ShowLineNumbers)
+        if (lineNumber <= _maxLineNumber && labelChars <= _maxLabelChars) return;
+        int chars = GutterChars;
+        _maxLineNumber = Math.Max(_maxLineNumber, lineNumber);
+        _maxLabelChars = Math.Max(_maxLabelChars, labelChars);
+        if (GutterChars != chars && ShowLineNumbers)
         {
             InvalidateArrange();
             InvalidateVisual();
@@ -544,10 +583,11 @@ public sealed partial class LogTextView : Control
         if (!(charWidth > 0)) charWidth = size * 0.6;
         if (!(lineHeight > 0)) lineHeight = Math.Ceiling(size * 1.3);
 
-        var s = new ShapingSettings(typeface, size, tab, lineHeight, charWidth,
-            Brush("SystemControlForegroundBaseHighBrush", Brushes.Black),
+        var foreground = Brush("SystemControlForegroundBaseHighBrush", Brushes.Black);
+        var s = new ShapingSettings(typeface, size, tab, lineHeight, charWidth, foreground,
             Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
-            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray));
+            Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
+            SyntaxBrushes(foreground));
         _settings = s;
         _shaped.Settings = s;
         return s;
