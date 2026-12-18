@@ -217,6 +217,122 @@ public class CsvRecordIndexTests
     }
 
     [Fact]
+    public async Task Index_AppendClosesQuote_ResplitsTail_NewVersion()
+    {
+        // At the end of data the open quote cannot close: the tail splits it into two records.
+        using var f = TempFile.WithText("1,\"x\n2,y\n");
+        var (doc, index) = await OpenIndexed(f.Path);
+        using (doc)
+        using (index)
+        {
+            Assert.Equal(2, index.RecordCount);
+            long version = index.Version;
+            var rebuilt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            index.Rebuilt += (_, _) => rebuilt.TrySetResult();
+
+            f.AppendText("z\"\n"); // the quote closes: the whole file is one record, record 1 is retracted
+            await doc.CheckForChangesAsync();
+            await rebuilt.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await Poll.UntilAsync(() => index.IsComplete && index.IndexedBytes == 12, "the re-split index");
+
+            Assert.NotEqual(version, index.Version);
+            Assert.Equal(1, index.RecordCount);
+            Assert.Equal(2, index.FieldCount(0));
+            Assert.False(index.IsMalformed(0));
+        }
+    }
+
+    [Fact]
+    public async Task Index_Append_KeepsVersion_WhenNothingIsRetracted()
+    {
+        using var f = TempFile.WithText("a,b\n1,2");
+        var (doc, index) = await OpenIndexed(f.Path);
+        using (doc)
+        using (index)
+        {
+            long version = index.Version;
+            int rebuilt = 0;
+            index.Rebuilt += (_, _) => Interlocked.Increment(ref rebuilt);
+            f.AppendText("\n3,4\n");
+            await doc.CheckForChangesAsync();
+            await Poll.UntilAsync(() => index.IsComplete && index.IndexedBytes == 12, "the appended records");
+            Assert.Equal(3, index.RecordCount);
+            Assert.Equal(version, index.Version);
+            Assert.Equal(0, Volatile.Read(ref rebuilt));
+        }
+    }
+
+    [Fact]
+    public async Task Index_LengthBelowScanned_BeforeReload_StopsWithoutError()
+    {
+        // LogDocument publishes a truncated length before it raises Reloaded: a continuation queued meanwhile must
+        // stop quietly instead of scanning backwards.
+        var doc = new ByteDocument("a,b\n1,2\n"u8.ToArray());
+        using var index = CsvRecordIndex.Start(doc, Comma, () => doc.Generation);
+        await index.WaitForCompleteAsync(Ct);
+        Assert.Equal(2, index.RecordCount);
+
+        int calls = 0;
+        doc.LengthOverride = () => Interlocked.Increment(ref calls) == 1 ? 20 : 3; // growth seen, then truncated
+        doc.Raise(DocumentChangeKind.Appended);
+        await index.WaitForCompleteAsync(Ct); // must not throw
+
+        Assert.True(calls >= 2);
+        Assert.Equal(2, index.RecordCount);
+        Assert.Equal(8, index.IndexedBytes);
+    }
+
+    [Fact]
+    public async Task Index_Deleted_StopsScanning_KeepsWhatIsIndexed()
+    {
+        var data = new byte[3 * CsvRecordIndex.BufferSize];
+        for (int i = 0; i < data.Length; i += 4) "1,2\n"u8.CopyTo(data.AsSpan(i));
+        var doc = new ByteDocument(data);
+        using var gate = new ManualResetEventSlim(false);
+        doc.ReadGate = gate;
+        using var index = CsvRecordIndex.Start(doc, Comma, () => doc.Generation);
+        await Poll.UntilAsync(() => doc.ReadsStarted > 0, "the first read");
+
+        doc.Raise(DocumentChangeKind.Deleted);
+        gate.Set();
+        await index.WaitForCompleteAsync(Ct);
+
+        Assert.True(index.IsComplete);
+        Assert.Equal(CsvRecordIndex.BufferSize, index.IndexedBytes); // stopped after the read in progress
+        Assert.Equal(CsvRecordIndex.BufferSize / 4, index.RecordCount);
+        Assert.Equal(1, doc.ReadsStarted);
+
+        doc.Raise(DocumentChangeKind.IndexProgress); // still deleted: no more scanning
+        await index.WaitForCompleteAsync(Ct);
+        Assert.Equal(1, doc.ReadsStarted);
+        Assert.Equal(CsvRecordIndex.BufferSize, index.IndexedBytes);
+    }
+
+    [Fact]
+    public async Task Index_StaleGenerationEvents_AreIgnored()
+    {
+        var doc = new ByteDocument("a,b\n"u8.ToArray()) { Generation = 1 };
+        using var index = CsvRecordIndex.Start(doc, Comma, () => doc.Generation);
+        await index.WaitForCompleteAsync(Ct);
+        long version = index.Version;
+        int rebuilt = 0;
+        index.Rebuilt += (_, _) => Interlocked.Increment(ref rebuilt);
+
+        doc.Raise(DocumentChangeKind.Reloaded, generation: 1); // the content already indexed
+        doc.Data = "a,b\n1,2\n"u8.ToArray();
+        doc.Raise(DocumentChangeKind.Appended, generation: 0); // an older content's growth
+        await index.WaitForCompleteAsync(Ct);
+        Assert.Equal(version, index.Version);
+        Assert.Equal(1, index.RecordCount);
+
+        doc.Raise(DocumentChangeKind.Appended, generation: 1);
+        await index.WaitForCompleteAsync(Ct);
+        Assert.Equal(2, index.RecordCount);
+        Assert.Equal(version, index.Version);
+        Assert.Equal(0, Volatile.Read(ref rebuilt));
+    }
+
+    [Fact]
     public async Task Index_Changed_RaisedAtCompletion()
     {
         using var f = TempFile.WithText("a,b\n1,2\n");
@@ -279,5 +395,50 @@ public class CsvRecordIndexTests
             TestContext.Current.TestOutputHelper?.WriteLine($"CSV record index: {perRecord:F2} B/record");
             Assert.True(perRecord <= 4, $"{perRecord:F2} B/record");
         }
+    }
+
+    /// <summary>In-memory bytes with a settable length and generation; raises <see cref="Changed"/> synchronously
+    /// on <see cref="Raise"/>. Reads wait for <see cref="ReadGate"/> when set.</summary>
+    private sealed class ByteDocument(byte[] data) : ITextDocument
+    {
+        private int _readsStarted;
+
+        public volatile byte[] Data = data;
+        public Func<long>? LengthOverride { get; set; }
+        public ManualResetEventSlim? ReadGate { get; set; }
+        public long Generation { get; set; }
+        public int ReadsStarted => Volatile.Read(ref _readsStarted);
+
+        public void Raise(DocumentChangeKind kind, long? generation = null) =>
+            Changed?.Invoke(this, new DocumentChangedEventArgs(kind, 0, Data.Length, generation ?? Generation));
+
+        public DetectedEncoding Encoding => Utf8;
+        public long ByteLength => LengthOverride?.Invoke() ?? Data.Length;
+        public long LineCount => 0;
+        public long IndexedBytes => 0;
+        public bool IsIndexComplete => true;
+        public LineEnding DominantLineEnding => LineEnding.Lf;
+        public long LfCount => 0;
+        public long CrLfCount => 0;
+        public (long Line, long Bytes) LongestLine => (0, 0);
+        public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes) => throw new NotSupportedException();
+        public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes) => throw new NotSupportedException();
+        public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes) => throw new NotSupportedException();
+        public long FindNextLineStart(long byteOffset) => throw new NotSupportedException();
+        public long LineAtOffset(long byteOffset) => throw new NotSupportedException();
+
+        public int ReadBytes(long offset, Span<byte> destination)
+        {
+            Interlocked.Increment(ref _readsStarted);
+            ReadGate?.Wait(TimeSpan.FromSeconds(30));
+            var bytes = Data;
+            if (offset >= bytes.Length) return 0;
+            int n = (int)Math.Min(destination.Length, bytes.Length - offset);
+            bytes.AsSpan((int)offset, n).CopyTo(destination);
+            return n;
+        }
+
+        public Task WaitForIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public event EventHandler<DocumentChangedEventArgs>? Changed;
     }
 }

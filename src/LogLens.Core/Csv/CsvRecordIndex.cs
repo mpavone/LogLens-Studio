@@ -23,14 +23,22 @@ namespace LogLens.Core.Csv;
 /// rest is re-scanned, as at a real end of file). These "tail" records are published apart from the stored ones.
 /// When the document grows, the original scanner continues from where it stopped, with its state (an open quote
 /// included); the tail is replaced, so the last record keeps its number and gets its real end. Only a quote that
-/// was open at the old end and closes in the appended data re-splits the tail records after it, so
-/// <see cref="RecordCount"/> can then shrink.</para>
+/// was open at the old end and closes in the appended data re-splits the tail records after it (a new
+/// <see cref="Version"/>, see below).</para>
 /// <para><b>Reload safety.</b> Everything derived from one content (encoding, scanner, storage) lives in one storage
 /// object; a <see cref="DocumentChangeKind.Reloaded"/> or <see cref="DocumentChangeKind.Rotated"/> builds a new one
 /// and publishes it with one reference write, bumping <see cref="Version"/> and raising <see cref="Rebuilt"/>. Every
 /// reader captures the published state once per call. Runs are chained (each starts after the previous one ended),
 /// so a storage only ever has one writer. Events of an older document generation are ignored, and a run that sees
-/// the document's generation change under it stops without publishing.</para>
+/// the document's generation change under it, or its length drop below what it scanned, stops without publishing.</para>
+/// <para><b>Versions.</b> Within one <see cref="Version"/> published records are never retracted: a record keeps its
+/// number and start, and only the last one's end grows. When a quote that was open at the old end closes in appended
+/// data and re-splits the tail records, <see cref="Version"/> changes and <see cref="Rebuilt"/> is raised, as on a
+/// reload.</para>
+/// <para><b>Completion.</b> <see cref="WaitForCompleteAsync"/> waits for the runs queued so far; it can return while
+/// <see cref="IsComplete"/> is false, when a run stopped early (the content changed under it: the document's reload
+/// event rebuilds the index) or when growth was seen but its event is not delivered yet. A preamble (byte-order
+/// mark) belongs to record 0 for <see cref="RecordAtOffset"/>.</para>
 /// </remarks>
 public sealed class CsvRecordIndex : IDisposable
 {
@@ -52,22 +60,27 @@ public sealed class CsvRecordIndex : IDisposable
     private Task _task = Task.CompletedTask;     // latest link of the run chain
     private int _disposed;
 
-    private CsvRecordIndex(ITextDocument doc, CsvDialect dialect)
+    private CsvRecordIndex(ITextDocument doc, CsvDialect dialect, Func<long>? docGeneration)
     {
         _doc = doc;
         Dialect = dialect;
-        _docGeneration = doc is LogDocument log ? () => log.Generation : null;
+        _docGeneration = docGeneration;
         _ = Task.Run(PumpEventsAsync);
     }
 
     /// <summary>Starts indexing <paramref name="doc"/> on the thread pool.</summary>
     /// <exception cref="ArgumentException">The dialect's delimiter or quote cannot be used with the document's
     /// encoding.</exception>
-    public static CsvRecordIndex Start(ITextDocument doc, CsvDialect dialect)
+    public static CsvRecordIndex Start(ITextDocument doc, CsvDialect dialect) =>
+        Start(doc, dialect, doc is LogDocument log ? () => log.Generation : null);
+
+    /// <summary>Test seam: <paramref name="docGeneration"/> reads the document's content generation (null: unknown,
+    /// every reload or rotation rebuilds).</summary>
+    internal static CsvRecordIndex Start(ITextDocument doc, CsvDialect dialect, Func<long>? docGeneration)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(dialect);
-        var index = new CsvRecordIndex(doc, dialect);
+        var index = new CsvRecordIndex(doc, dialect, docGeneration);
         lock (index._lock)
         {
             // Subscribe first: a reload after the generation is read below is then seen as an event.
@@ -75,9 +88,10 @@ public sealed class CsvRecordIndex : IDisposable
             try
             {
                 var encoding = doc.Encoding;
-                var storage = new Storage(0, index._docGeneration?.Invoke() ?? 0, encoding, new CsvScanner(dialect, encoding));
+                var storage = new Storage(index._docGeneration?.Invoke() ?? 0, encoding, new CsvScanner(dialect, encoding));
+                // Published before the run is queued: the run reads the current snapshot.
+                Volatile.Write(ref index._current, Snapshot.Empty(storage, 0));
                 index.QueueRun(storage);
-                Volatile.Write(ref index._current, Snapshot.Empty(storage));
             }
             catch
             {
@@ -105,14 +119,15 @@ public sealed class CsvRecordIndex : IDisposable
     {
         get
         {
-            // Snapshot first: a new storage is published only after its run was counted.
+            // A new storage's snapshot is incomplete until its run publishes, so the order of these reads is free.
             var c = Current;
             return Volatile.Read(ref _pendingRuns) == 0 && c.Complete;
         }
     }
 
-    /// <summary>Changes on each rebuild; record numbers are only comparable within one version.</summary>
-    public long Version => Current.Storage.Version;
+    /// <summary>Changes on each rebuild, and when appended data re-splits records already published; within one
+    /// version records only grow (see the remarks).</summary>
+    public long Version => Current.Version;
 
     /// <summary>Most fields of any indexed record.</summary>
     public int MaxFieldCount => Current.MaxFieldCount;
@@ -121,7 +136,8 @@ public sealed class CsvRecordIndex : IDisposable
     /// a run completes.</summary>
     public event EventHandler? Changed;
 
-    /// <summary>Raised on a thread-pool thread after a reload or rotation replaced the index (new <see cref="Version"/>).</summary>
+    /// <summary>Raised on a thread-pool thread after a reload or rotation replaced the index, or appended data re-split
+    /// published records (new <see cref="Version"/>).</summary>
     public event EventHandler? Rebuilt;
 
     /// <summary>Test seam: least time between two progress <see cref="Changed"/> events of a run.</summary>
@@ -302,9 +318,9 @@ public sealed class CsvRecordIndex : IDisposable
             Trace.TraceWarning($"CSV index: {e.Message}");
             scanner = null;
         }
-        var storage = new Storage(++_lastVersion, docGeneration, encoding, scanner);
+        var storage = new Storage(docGeneration, encoding, scanner);
+        Volatile.Write(ref _current, Snapshot.Empty(storage, ++_lastVersion));
         QueueRun(storage);
-        Volatile.Write(ref _current, Snapshot.Empty(storage));
         Post(rebuilt: true);
     }
 
@@ -349,6 +365,8 @@ public sealed class CsvRecordIndex : IDisposable
         long end = _doc.ByteLength;
         var scanner = s.Scanner;
         if (scanner is null) return Publish(s, s.Closed, null, end, complete: true, ct);
+        // Shorter than already scanned (truncated or rotated, the reload event is on its way) or replaced: stop.
+        if (end < scanner.ResumeOffset || !IsCurrentContent(s)) return false;
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         try
@@ -420,17 +438,41 @@ public sealed class CsvRecordIndex : IDisposable
 
     private bool IsCurrentContent(Storage s) => _docGeneration is null || _docGeneration() == s.DocGeneration;
 
-    /// <summary>Publishes the state unless the storage was superseded or the run cancelled.</summary>
+    /// <summary>
+    /// Publishes the state unless the storage was superseded or the run cancelled. A state that retracts published
+    /// records gets a new <see cref="Version"/> and raises <see cref="Rebuilt"/>.
+    /// </summary>
     private bool Publish(Storage s, long closed, Tail? tail, long indexedBytes, bool complete, CancellationToken ct)
     {
         lock (_lock)
         {
-            if (ct.IsCancellationRequested || !ReferenceEquals(Current.Storage, s)) return false;
+            var previous = Current;
+            if (ct.IsCancellationRequested || !ReferenceEquals(previous.Storage, s)) return false;
             int max = Math.Max(s.MaxFieldCount, tail?.MaxFieldCount ?? 0);
             int first = closed > 0 ? s.FirstFieldCount : tail?.Fields[0] ?? 0;
-            Volatile.Write(ref _current, new Snapshot(s, closed, tail, indexedBytes, max, first, complete));
+            var next = new Snapshot(s, previous.Version, closed, tail, indexedBytes, max, first, complete);
+            bool retracts = Retracts(previous, next);
+            if (retracts) next = new Snapshot(s, ++_lastVersion, closed, tail, indexedBytes, max, first, complete);
+            Volatile.Write(ref _current, next);
+            if (retracts) Post(rebuilt: true);
             return true;
         }
+    }
+
+    /// <summary>
+    /// True when <paramref name="next"/> drops a record of <paramref name="previous"/> or moves its start. Stored
+    /// records are final, so only the previous tail (records whose end was not known) can be retracted.
+    /// </summary>
+    private static bool Retracts(Snapshot previous, Snapshot next)
+    {
+        if (previous.Tail is not { } tail) return false;
+        long count = next.RecordCount;
+        for (int i = 0; i < tail.Starts.Length; i++)
+        {
+            long record = previous.Closed + i;
+            if (record >= count || StartOf(next, record) != tail.Starts[i]) return true;
+        }
+        return false;
     }
 
     // ---- Events ----
@@ -462,10 +504,8 @@ public sealed class CsvRecordIndex : IDisposable
     // ---- State ----
 
     /// <summary>Everything derived from one document content; written by one run at a time.</summary>
-    private sealed class Storage(long version, long docGeneration, DetectedEncoding encoding, CsvScanner? scanner)
-        : ICsvRecordSink
+    private sealed class Storage(long docGeneration, DetectedEncoding encoding, CsvScanner? scanner) : ICsvRecordSink
     {
-        public long Version { get; } = version;
         public long DocGeneration { get; } = docGeneration;
         public DetectedEncoding Encoding { get; } = encoding;
         public CsvScanner? Scanner { get; } = scanner;
@@ -537,12 +577,13 @@ public sealed class CsvRecordIndex : IDisposable
     }
 
     /// <summary>Published index state: one reference, so readers see consistent counts, tail and storage.</summary>
-    private sealed class Snapshot(Storage storage, long closed, Tail? tail, long indexedBytes, int maxFieldCount,
-        int firstFieldCount, bool complete)
+    private sealed class Snapshot(Storage storage, long version, long closed, Tail? tail, long indexedBytes,
+        int maxFieldCount, int firstFieldCount, bool complete)
     {
-        public static Snapshot Empty(Storage storage) => new(storage, 0, null, 0, 0, 0, complete: false);
+        public static Snapshot Empty(Storage storage, long version) => new(storage, version, 0, null, 0, 0, 0, complete: false);
 
         public Storage Storage { get; } = storage;
+        public long Version { get; } = version;
         /// <summary>Records stored in <see cref="Storage"/>; the tail's records follow them.</summary>
         public long Closed { get; } = closed;
         public Tail? Tail { get; } = tail;
