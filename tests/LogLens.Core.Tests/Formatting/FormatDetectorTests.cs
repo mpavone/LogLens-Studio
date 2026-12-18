@@ -140,4 +140,34 @@ public class FormatDetectorTests
     [InlineData("x.log")]
     public void PhpProcessingInstruction_IsText(string name) =>
         Assert.Equal(DocumentFormat.Text, Detect("<?php echo 1; ?>\n", name).Format);
+
+    private static LogLens.Core.Csv.CsvDialect? DetectDialect(string text, char? preferred)
+    {
+        using var file = TempFile.WithText(text);
+        using var doc = LogDocument.Open(file.Path);
+        return FormatDetector.DetectCsvDialect(doc, preferred);
+    }
+
+    [Fact]
+    public void DetectCsvDialect_PreferredDelimiterWins_HeaderDetected()
+    {
+        // The caller's delimiter is used as given; the header flag follows the sample.
+        var d = DetectDialect("name;qty\nbolt;15\nnut;25\n", ';');
+        Assert.NotNull(d);
+        Assert.Equal(';', d.Delimiter);
+        Assert.Equal('"', d.Quote);
+        Assert.True(d.HasHeader);
+        var plain = DetectDialect("just some text\n", '|');
+        Assert.Equal('|', plain!.Delimiter);
+        Assert.False(plain.HasHeader);
+    }
+
+    [Fact]
+    public void DetectCsvDialect_NoPreference_DetectsOrReturnsNull()
+    {
+        var d = DetectDialect("a\tb\tc\n1\t2\t3\n4\t5\t6\n", null);
+        Assert.Equal('\t', d!.Delimiter);
+        Assert.True(d.HasHeader);
+        Assert.Null(DetectDialect("hello world\nsecond line\n", null));
+    }
 }

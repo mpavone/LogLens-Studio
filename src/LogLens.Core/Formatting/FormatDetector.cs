@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 
 namespace LogLens.Core.Formatting;
@@ -25,12 +26,7 @@ public static class FormatDetector
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(path);
 
-        int length = (int)Math.Min(SampleBytes, Math.Max(0, doc.ByteLength));
-        var buffer = new byte[length];
-        int read = doc.ReadBytes(0, buffer);
-        int skip = Math.Min(doc.Encoding.PreambleLength, read);
-        string sample = doc.Encoding.Encoding.GetString(buffer, skip, read - skip);
-        bool truncated = doc.ByteLength > read;
+        var (sample, truncated) = ReadSample(doc);
 
         string ext = Path.GetExtension(path).ToLowerInvariant();
         switch (ext)
@@ -62,6 +58,28 @@ public static class FormatDetector
         if (IsYaml(sample)) return new FormatDetection(DocumentFormat.Yaml);
         // Content-only CSV/TSV needs 3+ fields (log lines often hold one comma).
         return DetectCsv(sample, truncated, '\0', byExtension: false) ?? new FormatDetection(DocumentFormat.Text);
+    }
+
+    private static (string Sample, bool Truncated) ReadSample(ITextDocument doc)
+    {
+        int length = (int)Math.Min(SampleBytes, Math.Max(0, doc.ByteLength));
+        var buffer = new byte[length];
+        int read = doc.ReadBytes(0, buffer);
+        int skip = Math.Min(doc.Encoding.PreambleLength, read);
+        return (doc.Encoding.Encoding.GetString(buffer, skip, read - skip), doc.ByteLength > read);
+    }
+
+    /// <summary>The CSV dialect (quote <c>"</c>) of the document's sample. With <paramref name="preferredDelimiter"/>
+    /// (View As) the result always has that delimiter, with the detected header flag; without it, the best delimiter
+    /// as <see cref="Detect"/> would choose, or null when the sample is not CSV-like.</summary>
+    public static CsvDialect? DetectCsvDialect(ITextDocument doc, char? preferredDelimiter)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        var (sample, truncated) = ReadSample(doc);
+        if (preferredDelimiter is char d)
+            return new CsvDialect(d, '"', HasHeaderRow(ParseRecords(sample, d, truncated)));
+        var found = DetectCsv(sample, truncated, '\0', byExtension: false);
+        return found is null ? null : new CsvDialect(found.Delimiter, '"', found.HasHeader);
     }
 
     // ---- JSON / JSON Lines ----
