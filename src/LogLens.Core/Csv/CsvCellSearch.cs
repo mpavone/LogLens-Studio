@@ -70,6 +70,9 @@ public sealed class CsvCellSearch
     /// <summary>Test seam: nominal bytes of a chunk (also bounds the read buffer).</summary>
     internal long ChunkBytes { get; set; } = 8L * 1024 * 1024;
 
+    /// <summary>Test seam: runs after a search awaited the index and read its version.</summary>
+    internal Func<Task>? AfterWaitForTest { get; set; }
+
     /// <summary>Test seam: chunks scanned at a time.</summary>
     internal int MaxParallelism { get; set; } = Environment.ProcessorCount;
 
@@ -84,8 +87,23 @@ public sealed class CsvCellSearch
     public async Task<CsvCellHit?> FindNextAsync(long fromRecord, int fromColumn, int fromChar, bool backward, CancellationToken ct)
     {
         await LeaveCallerThread();
+        ct.ThrowIfCancellationRequested();
         if (!backward || fromRecord >= _index.RecordCount) await _index.WaitForCompleteAsync(ct).ConfigureAwait(false);
         long version = _index.Version;
+        if (AfterWaitForTest is { } hook) await hook().ConfigureAwait(false);
+        try
+        {
+            return await FindNextCoreAsync(fromRecord, fromColumn, fromChar, backward, version, ct).ConfigureAwait(false);
+        }
+        catch (ArgumentOutOfRangeException) when (_index.Version != version)
+        {
+            return null;   // a rebuild retracted the records being read or planned
+        }
+    }
+
+    private async Task<CsvCellHit?> FindNextCoreAsync(long fromRecord, int fromColumn, int fromChar, bool backward,
+        long version, CancellationToken ct)
+    {
         long count = _index.RecordCount;
 
         if (fromRecord < _first)
@@ -111,10 +129,10 @@ public sealed class CsvCellSearch
 
         var chunks = backward ? PlanChunks(_first, fromRecord) : PlanChunks(fromRecord + 1, count);
         if (backward) chunks.Reverse();
-        await foreach (var result in RunAsync(chunks, backward ? Mode.Last : Mode.First, 0, version, null, ct).ConfigureAwait(false))
+        await foreach (var result in RunAsync(chunks, backward ? Mode.Last : Mode.First, static () => 0, version, null, ct).ConfigureAwait(false))
         {
+            if (result.Stale) return null;   // a partial hit of a rebuilt index is not trusted
             if (result.Hit is { } hit) return hit;
-            if (result.Stale) return null;
         }
         return null;
     }
@@ -125,6 +143,8 @@ public sealed class CsvCellSearch
     /// <paramref name="results"/> is notified at most every 100 ms and at the end; <paramref name="progress"/>
     /// receives the fraction of bytes searched (monotonic, ending with 1.0).
     /// </summary>
+    /// <remarks><paramref name="results"/> should be empty (a new source per search): the cap counts its rows, and
+    /// records must come after its last row.</remarks>
     /// <exception cref="InvalidSearchPatternException">A regex match timed out.</exception>
     /// <exception cref="OperationCanceledException">Cancelled.</exception>
     public async Task<bool> CollectAsync(FilteredRowSource results, IProgress<double>? progress, CancellationToken ct,
@@ -133,14 +153,26 @@ public sealed class CsvCellSearch
         ArgumentNullException.ThrowIfNull(results);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRecords);
         await LeaveCallerThread();
+        ct.ThrowIfCancellationRequested();
         await _index.WaitForCompleteAsync(ct).ConfigureAwait(false);
         long version = _index.Version;
-        var chunks = PlanChunks(_first, _index.RecordCount);
-        int chunkCap = (int)Math.Min(maxRecords + 1, int.MaxValue);   // one more than the cap tells "capped"
+        if (AfterWaitForTest is { } hook) await hook().ConfigureAwait(false);
+        List<(long First, long End, long Bytes)> chunks;
+        try
+        {
+            chunks = PlanChunks(_first, _index.RecordCount);
+        }
+        catch (ArgumentOutOfRangeException) when (_index.Version != version)
+        {
+            results.NotifyChanged();
+            return false;   // a rebuild retracted the records being planned
+        }
+        // A chunk keeps at most one record more than the rows still free when it starts (that one tells "capped").
+        int ChunkCap() => (int)Math.Min(Math.Max(0, maxRecords - results.RowCount) + 1, int.MaxValue);
         long notified = Stopwatch.GetTimestamp();
         try
         {
-            await foreach (var result in RunAsync(chunks, Mode.Collect, chunkCap, version, progress, ct).ConfigureAwait(false))
+            await foreach (var result in RunAsync(chunks, Mode.Collect, ChunkCap, version, progress, ct).ConfigureAwait(false))
             {
                 foreach (long record in result.Records)
                 {
@@ -220,7 +252,7 @@ public sealed class CsvCellSearch
     /// <summary>Scans <paramref name="chunks"/> with at most <see cref="MaxParallelism"/> in flight and yields their
     /// results in the order given. Leaving the enumeration early cancels and awaits the outstanding chunks.</summary>
     private async IAsyncEnumerable<ChunkResult> RunAsync(List<(long First, long End, long Bytes)> chunks, Mode mode,
-        int maxRecords, long version, IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
+        Func<int> maxRecords, long version, IProgress<double>? progress, [EnumeratorCancellation] CancellationToken ct)
     {
         long total = 0;
         foreach (var chunk in chunks) total += chunk.Bytes;
@@ -232,7 +264,8 @@ public sealed class CsvCellSearch
         void Launch()
         {
             var (first, end, bytes) = chunks[next++];
-            pending.Enqueue((Task.Run(() => ScanChunk(first, end, mode, maxRecords, version, token), token), bytes));
+            int cap = maxRecords();
+            pending.Enqueue((Task.Run(() => ScanChunk(first, end, mode, cap, version, token), token), bytes));
         }
 
         try
@@ -268,7 +301,11 @@ public sealed class CsvCellSearch
     {
         var result = new ChunkResult();
         var encoding = _index.Encoding;
-        byte[]? needle = SearchEngine.EncodeLossless(encoding, _matcher.RequiredLiteral);
+        // Inside a quoted field a quote is doubled in the raw bytes, so a literal holding it is not pre-checked.
+        string? literal = _matcher.RequiredLiteral;
+        char quote = _index.Dialect.Quote;
+        if (literal is not null && quote != CsvDialect.NoQuote && literal.Contains(quote)) literal = null;
+        byte[]? needle = SearchEngine.EncodeLossless(encoding, literal);
         int bufferSize = (int)Math.Min(MaxReadBuffer, Math.Max(ChunkBytes, 2L * (needle?.Length ?? 1)));
         byte[] buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
         long preamble = encoding.PreambleLength;

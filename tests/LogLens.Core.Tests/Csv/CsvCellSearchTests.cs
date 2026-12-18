@@ -220,6 +220,76 @@ public class CsvCellSearchTests
         Assert.Throws<InvalidSearchPatternException>(() => fx.Search(Regex("(")));
     }
 
+    [Fact]
+    public async Task Collect_LiteralWithEscapedQuote()
+    {
+        // In the raw bytes the quote inside a quoted field is doubled: the byte pre-check must not skip the record.
+        using var fx = await Open("1,x\n2,\"say \"\"hi\"\"\"\n3,y\n");
+        var search = fx.Search(Literal("say \"hi"));   // raw bytes hold: say ""hi
+        search.ChunkBytes = 64;   // the record is read from a buffer of several records (byte pre-check path)
+        var results = new FilteredRowSource();
+        Assert.False(await search.CollectAsync(results, null, Ct));
+        Assert.Equal(1, results.RowCount);
+        Assert.Equal(1, results.DocumentLine(0));
+        Assert.Equal(new CsvCellHit(1, 1, 0, 7), await search.FindNextAsync(0, 0, 0, false, Ct));
+    }
+
+    /// <summary>A hook that rewrites the file once and waits for the rebuilt index (records retracted).</summary>
+    private static Func<Task> RebuildOnce(Fixture fx)
+    {
+        var rebuilt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fx.Index.Rebuilt += (_, _) => rebuilt.TrySetResult();
+        bool done = false;
+        return async () =>
+        {
+            if (done) return;
+            done = true;
+            File.WriteAllText(fx.File.Path, "z\n");
+            await fx.Doc.CheckForChangesAsync();
+            await rebuilt.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await Poll.UntilAsync(() => fx.Index.IsComplete && fx.Index.IndexedBytes == 2, "the rebuilt index");
+        };
+    }
+
+    [Fact]
+    public async Task Rebuild_BeforePlanning_EndsTheSearchQuietly()
+    {
+        using (var fx = await Open("a\nb\na\nb\na\n"))
+        {
+            var search = fx.Search(Literal("a"));
+            search.AfterWaitForTest = RebuildOnce(fx);
+            Assert.Null(await search.FindNextAsync(1, 0, 0, false, Ct));
+        }
+        using (var fx = await Open("a\nb\na\nb\na\n"))
+        {
+            var search = fx.Search(Literal("a"));
+            search.AfterWaitForTest = RebuildOnce(fx);
+            Assert.False(await search.CollectAsync(new FilteredRowSource(), null, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task Cancelled_SearchesThrow()
+    {
+        using var fx = await Open("a\nb\na\n");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var search = fx.Search(Literal("a"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search.CollectAsync(new FilteredRowSource(), null, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search.FindNextAsync(0, 0, 0, false, cts.Token));
+    }
+
+    [Fact]
+    public async Task FindNext_BackwardFromEnd_SkipsHeader()
+    {
+        using var fx = await Open("foo\nfoo\nbar\n", new CsvDialect(',', '"', HasHeader: true));
+        var search = fx.Search(Literal("foo"), skipHeader: true);
+        Assert.Equal(new CsvCellHit(1, 0, 0, 3), await search.FindNextAsync(long.MaxValue, 0, 0, true, Ct));
+        Assert.Null(await search.FindNextAsync(1, 0, 0, true, Ct));
+        using var headerOnly = await Open("foo\nbar\n", new CsvDialect(',', '"', HasHeader: true));
+        Assert.Null(await headerOnly.Search(Literal("foo"), skipHeader: true).FindNextAsync(long.MaxValue, 0, 0, true, Ct));
+    }
+
     private sealed class SyncProgress(Action<double> report) : IProgress<double>
     {
         private readonly object _gate = new();
