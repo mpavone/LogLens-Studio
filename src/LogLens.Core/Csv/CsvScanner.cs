@@ -102,6 +102,12 @@ internal sealed class CsvScanner
     public long ResumeOffset => _resume;
 
     /// <summary>
+    /// An independent copy with the same state. A growing file's index runs a <c>final</c> scan on a copy to end the
+    /// last record at the current end of data, and continues the original (non-final) when more data arrives.
+    /// </summary>
+    public CsvScanner Clone() => (CsvScanner)MemberwiseClone();
+
+    /// <summary>
     /// Drops all state; the next record starts at <paramref name="startOffset"/> (never inside the preamble), which
     /// must lie on a code-unit boundary. To continue a growing file after a <c>final</c> scan, reset to the start of
     /// the last record (its <c>RecordEnd</c> was at the old end of data) and drop that record: it is reported again.
