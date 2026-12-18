@@ -28,7 +28,9 @@ internal interface ICsvRecordSink
 /// still open after <see cref="MaxQuotedFieldBytes"/>, or a record longer than <see cref="MaxRecordBytes"/>, makes the
 /// record malformed: it ends at the first LF after its start and scanning restarts there with fresh state. When that
 /// LF lies before the bytes of the current call, <see cref="ResumeOffset"/> moves back to it and the caller re-reads
-/// from there; when it is not seen yet, the scanner keeps looking for it in later calls.
+/// from there; when it is not seen yet, the scanner keeps looking for it in later calls. Bytes re-scanned after a
+/// recovery, up to the furthest byte the malformed record reached, treat quotes as literal, so every byte is scanned
+/// at most twice and scanning stays linear even when each restart would open another endless record.
 /// </remarks>
 internal sealed class CsvScanner
 {
@@ -50,6 +52,7 @@ internal sealed class CsvScanner
     private readonly ushort _lf16, _delim16, _quote16;
 
     private long _resume;
+    private long _literalUntil = -1; // after a recovery, quotes before this offset are literal (each byte re-scanned once)
     private long _recordStart;
     private bool _recordOpen;
     private int _fieldCount;
@@ -98,21 +101,34 @@ internal sealed class CsvScanner
     /// </summary>
     public long ResumeOffset => _resume;
 
-    /// <summary>Drops all state; the next record starts at <paramref name="startOffset"/> (never inside the preamble).</summary>
+    /// <summary>
+    /// Drops all state; the next record starts at <paramref name="startOffset"/> (never inside the preamble), which
+    /// must lie on a code-unit boundary. To continue a growing file after a <c>final</c> scan, reset to the start of
+    /// the last record (its <c>RecordEnd</c> was at the old end of data) and drop that record: it is reported again.
+    /// </summary>
     public void Reset(long startOffset)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(startOffset);
+        if (startOffset >= _preamble && (startOffset - _preamble) % _unitSize != 0)
+            throw new ArgumentException($"Offset {startOffset} is not on a code-unit boundary.", nameof(startOffset));
         _resume = startOffset;
         _hasCarry = false;
+        _literalUntil = -1;
         StartRecord(Math.Max(startOffset, _preamble));
     }
 
     /// <summary>
     /// Scans <paramref name="bytes"/>, which start at <paramref name="baseOffset"/> (must equal
-    /// <see cref="ResumeOffset"/>). <paramref name="final"/> means end of data: the open record is closed. If the call
-    /// leaves <see cref="ResumeOffset"/> below its end, the rest of the bytes were not used (and <paramref name="final"/>
-    /// was not applied): call again from <see cref="ResumeOffset"/>.
+    /// <see cref="ResumeOffset"/>). If the call leaves <see cref="ResumeOffset"/> below its end, the rest of the bytes
+    /// were not used: call again from <see cref="ResumeOffset"/> (with the same <paramref name="final"/>).
     /// </summary>
+    /// <remarks>
+    /// <paramref name="final"/> asserts there is no more data: the open record ends at the end of data, so after the
+    /// call the last <c>RecordEnd</c> has been emitted. A quoted field still open then can never close: the record is
+    /// malformed and, when it holds an LF, ends at its first LF and the rest is scanned again. A growing file scans
+    /// with <paramref name="final"/> false, which leaves the last record open (inside an open quote too); to continue
+    /// after a final scan, see <see cref="Reset"/>.
+    /// </remarks>
     public void Scan(ReadOnlySpan<byte> bytes, long baseOffset, ICsvRecordSink sink, bool final)
     {
         ArgumentNullException.ThrowIfNull(sink);
@@ -128,13 +144,30 @@ internal sealed class CsvScanner
             baseOffset += skip;
         }
 
-        bool completed = _unitSize == 1
-            ? ScanUnits(bytes, baseOffset, sink, _lf8, _delim8, _quote8)
-            : ScanWide(bytes, baseOffset, sink);
-        if (!completed) return; // malformed recovery: _resume moved back
-
-        if (final)
+        while (true)
         {
+            bool completed = _unitSize == 1
+                ? ScanUnits(bytes, baseOffset, sink, _lf8, _delim8, _quote8)
+                : ScanWide(bytes, baseOffset, sink);
+            if (!completed || !final) return; // !completed: malformed recovery moved _resume back
+
+            if (_mode == Mode.InQuotes && _firstLfNext >= 0)
+            {
+                // The quoted field never closes: end the record at its first LF and scan the rest again.
+                long next = _firstLfNext;
+                EndRecord(sink, next, _fieldsAtFirstLf, malformed: true);
+                _literalUntil = end;
+                _hasCarry = false;
+                if (next < baseOffset)
+                {
+                    _resume = next;
+                    return;
+                }
+                bytes = bytes[(int)(next - baseOffset)..];
+                baseOffset = next;
+                continue;
+            }
+
             if (_hasCarry && !_recordOpen)
             {
                 // A lone trailing byte of a 2-byte encoding is still data of the last record.
@@ -142,7 +175,8 @@ internal sealed class CsvScanner
                 _recordOpen = true;
             }
             _hasCarry = false;
-            if (_recordOpen) EndRecord(sink, end, _fieldCount, _mode == Mode.SeekLf);
+            if (_recordOpen) EndRecord(sink, end, _fieldCount, _mode is Mode.SeekLf or Mode.InQuotes);
+            return;
         }
     }
 
@@ -186,9 +220,17 @@ internal sealed class CsvScanner
             {
                 case Mode.Normal:
                 {
-                    ReadOnlySpan<T> rest = units[i..];
-                    int hit = _quoteEnabled ? rest.IndexOfAny(lf, quote) : rest.IndexOf(lf);
-                    int p = hit < 0 ? n : i + hit;
+                    int stop = n;
+                    bool quotes = _quoteEnabled;
+                    if (quotes && _literalUntil > baseOffset + (long)i * unit)
+                    {
+                        // Re-scanning bytes a malformed record already covered: quotes are literal up to there.
+                        quotes = false;
+                        stop = (int)Math.Min(n, (_literalUntil - baseOffset) / unit);
+                    }
+                    ReadOnlySpan<T> rest = units[i..stop];
+                    int hit = quotes ? rest.IndexOfAny(lf, quote) : rest.IndexOf(lf);
+                    int p = hit < 0 ? stop : i + hit;
                     // Quotes not at a field start are literal, so between hits only delimiters matter.
                     bool fieldStart = _fieldStart;
                     if (p > i)
@@ -206,7 +248,9 @@ internal sealed class CsvScanner
                     if (hit < 0)
                     {
                         _fieldStart = fieldStart;
-                        return true;
+                        if (stop == n) return true;
+                        i = stop; // the literal window ends inside this buffer
+                        break;
                     }
                     i = p + 1;
                     if (units[p].Equals(lf))
@@ -293,6 +337,7 @@ internal sealed class CsvScanner
 
         long next = _firstLfNext;
         EndRecord(sink, next, _fieldsAtFirstLf, malformed: true);
+        _literalUntil = Math.Max(_literalUntil, baseOffset + (long)p * _unitSize);
         if (next < baseOffset)
         {
             _resume = next;
