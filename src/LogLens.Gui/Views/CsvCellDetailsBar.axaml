@@ -1,0 +1,7 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="LogLens.Gui.Views.CsvCellDetailsBar">
+  <!-- The caret cell of the CSV grid: "Row {r}, {column}: {full text}" (up to 64 KiB, read on the thread pool). -->
+  <TextBox x:Name="CellText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" MaxHeight="96"
+           BorderThickness="0" Background="Transparent" Padding="4,2" />
+</UserControl>

@@ -96,6 +96,8 @@ public sealed partial class CsvGridView
         int? highlightColumn = ColumnFilter;
         if (rows is not null && index is not null && cache is not null)
         {
+            using (context.PushClip(_cellRect))
+                DrawSelection(context, firstColumn, lastColumn, (int)Math.Clamp(count - top, 0, Viewport.RenderedRows), s);
             using (context.PushClip(new Rect(0, header, _cellRect.Right, _cellRect.Height)))
             {
                 for (int i = 0; i < Viewport.RenderedRows; i++)
@@ -110,7 +112,7 @@ public sealed partial class CsvGridView
 
                     // Row number (data rows from 1, whatever the header setting), marked when ragged or malformed.
                     bool warn = WarningFor(index, record, hasRecord ? rec : null) is not null;
-                    string label = (row + 1).ToString(CultureInfo.InvariantCulture) + (warn ? WarningMarker : "");
+                    string label = DataRowNumber(row).ToString(CultureInfo.InvariantCulture) + (warn ? WarningMarker : "");
                     var number = Shape(row, -1, label, () => label, gutter - 2 * s.Padding,
                         warn ? CellStyle.Warning : CellStyle.RowNumber, TextAlignment.Right);
                     if (number is not null) DrawCellText(context, number, new Rect(0, y, gutter, s.RowHeight), s);
@@ -150,7 +152,9 @@ public sealed partial class CsvGridView
             }
         }
 
-        DrawGridLines(context, gridPen, firstColumn, lastColumn, last < 0 ? 0 : (int)(last - top + 1), s);
+        int drawnRows = last < 0 ? 0 : (int)(last - top + 1);
+        DrawGridLines(context, gridPen, firstColumn, lastColumn, drawnRows, s);
+        DrawCaretCell(context, drawnRows, s);
 
         _lastFrame = new GridFrameInfo(last < 0 ? -1 : top, last, firstColumn, lastColumn, drawnCells, textRows, shapedCells);
         FrameRendered?.Invoke(_lastFrame);

@@ -421,6 +421,23 @@ public sealed class CsvGridViewTests
     });
 
     [Fact]
+    public void Grid_SmallFile_AppendedRowsJoinWidthSample() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await CsvFixture.OpenAsync("a,b\n1,2\n", header: true);
+        var view = Grid(f, ["a", "b"]);
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.SampleComplete, "the width sample of the small file");
+        Assert.Equal(CsvColumns.MinWidth, view.ColumnChars(0));
+
+        // Fewer than 1,000 rows were sampled: a row appended later still widens its column.
+        f.Log.Append(new string('w', 30) + ",4\n");
+        await f.Doc.CheckForChangesAsync();
+        await RenderUntilAsync(window, () => view.ColumnChars(0) == 30, "the appended row in the estimate");
+        await RenderUntilAsync(window, () => view.SampleComplete, "the sample caught up again");
+        window.Close();
+    });
+
+    [Fact]
     public void GridViewport_SetSize_RaisesChangedOnce()
     {
         var layout = new GridLayout();
@@ -438,7 +455,7 @@ public sealed class CsvGridViewTests
     }
 
     /// <summary>Counts byte reads made on the UI thread (they must never happen).</summary>
-    private sealed class UiThreadCheckingDocument(ITextDocument inner) : ITextDocument
+    internal sealed class UiThreadCheckingDocument(ITextDocument inner) : ITextDocument
     {
         private long _reads, _uiReads;
         public long Reads => Interlocked.Read(ref _reads);

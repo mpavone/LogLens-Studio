@@ -129,7 +129,12 @@ public sealed partial class CsvGridView : Control
         LogicalChildren.Add(_vbar);
         LogicalChildren.Add(_hbar);
         Viewport.Changed += OnViewportChanged;
-        ActualThemeVariantChanged += (_, _) => InvalidateSettings();
+        Selection.Changed += OnSelectionModelChanged;
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            ResetSelectionBrushes();
+            InvalidateSettings();
+        };
     }
 
     public ITextDocument? Document
@@ -289,6 +294,7 @@ public sealed partial class CsvGridView : Control
             UpdateColumns();
             HarvestSample();
             InvalidateVisual();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);   // the column names changed
         }
         else if (change.Property == FontFamilyProperty || change.Property == FontSizeProperty)
         {
@@ -311,6 +317,8 @@ public sealed partial class CsvGridView : Control
     {
         base.OnDetachedFromVisualTree(e);
         _attached = false;
+        CancelCopy();
+        ClearCellTip();
         Unsubscribe();
     }
 
@@ -351,91 +359,6 @@ public sealed partial class CsvGridView : Control
 
     private static int Digits(long rows) => Math.Max(1, (int)Math.Floor(Math.Log10(Math.Max(1, rows))) + 1);
 
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        Focus();
-        var p = e.GetPosition(this);
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || BorderAt(p) is not { } column) return;
-        if (e.ClickCount >= 2)
-        {
-            FitColumn(column);
-        }
-        else
-        {
-            _resizeColumn = column;
-            _dragStartX = p.X;
-            _dragStartWidth = _layout.Width(column);
-            e.Pointer.Capture(this);
-        }
-        e.Handled = true;
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        var p = e.GetPosition(this);
-        if (_resizeColumn >= 0 && _resizeColumn < _layout.Count && _settings is { } s)
-        {
-            double width = Math.Clamp(_dragStartWidth + p.X - _dragStartX, s.WidthOfChars(1), s.WidthOfChars(DragMaxChars));
-            _layout.SetUserWidth(_resizeColumn, width);
-            e.Handled = true;
-            return;
-        }
-        var cursor = BorderAt(p) is not null ? s_resizeCursor ??= new Cursor(StandardCursorType.SizeWestEast) : null;
-        if (!ReferenceEquals(Cursor, cursor)) Cursor = cursor;
-        ToolTip.SetTip(this, RowNumberWarningAt(p));
-    }
-
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        if (_resizeColumn < 0) return;
-        _resizeColumn = -1;
-        e.Pointer.Capture(null);
-        e.Handled = true;
-    }
-
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
-    {
-        base.OnPointerCaptureLost(e);
-        _resizeColumn = -1;
-    }
-
-    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-    {
-        base.OnPointerWheelChanged(e);
-        double dx = e.Delta.X, dy = e.Delta.Y;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && dx == 0) (dx, dy) = (dy, 0);
-        if (dy != 0)
-        {
-            _wheelRemainder -= dy * WheelRows;    // positive delta = towards the start
-            long rows = (long)Math.Truncate(_wheelRemainder);
-            _wheelRemainder -= rows;
-            if (rows != 0) Viewport.ScrollRows(rows);
-        }
-        if (dx != 0) Viewport.SetHorizontal(Viewport.HorizontalOffset - dx * WheelRows * CharWidth);
-        e.Handled = true;
-    }
-
-    /// <summary>The column whose right border is under <paramref name="p"/> in the header row, if any.</summary>
-    private int? BorderAt(Point p)
-    {
-        if (_layout.Count == 0 || p.Y < 0 || p.Y >= _cellRect.Y || p.X < _cellRect.X || p.X > _cellRect.Right) return null;
-        double x = p.X - _cellRect.X + Viewport.HorizontalOffset;
-        int column = _layout.ColumnAt(x);
-        if (Math.Abs(_layout.Right(column) - x) <= BorderGrip) return column;
-        if (column > 0 && Math.Abs(x - _layout.Left(column)) <= BorderGrip) return column - 1;
-        return null;
-    }
-
-    private string? RowNumberWarningAt(Point p)
-    {
-        if (p.X >= _cellRect.X || p.Y < _cellRect.Y || p.Y >= _cellRect.Bottom || _settings is not { } s) return null;
-        long row = Viewport.TopRow + (long)((p.Y - _cellRect.Y) / s.RowHeight);
-        return row < Viewport.RowCount ? RowWarning(row) : null;
-    }
-
     /// <summary>Document, index or rows replaced: a new record cache, fresh shaped cells and width sample.</summary>
     private void ReplaceRows()
     {
@@ -447,6 +370,7 @@ public sealed partial class CsvGridView : Control
         Viewport.SetHorizontal(0);
         Viewport.SetRowCount(Rows?.RowCount ?? 0);
         UpdateColumns();
+        ResetSelection();
         ScheduleSubscribe();
         InvalidateArrange();
         InvalidateVisual();
@@ -522,17 +446,25 @@ public sealed partial class CsvGridView : Control
             _cells.Clear();
             ResetSample();
         }
-        int digits = Digits(Viewport.RowCount);
+        long before = Viewport.RowCount;
+        int digits = Digits(before);
         Viewport.SetRowCount(rows.RowCount);
         if (Digits(Viewport.RowCount) != digits) InvalidateArrange();
         UpdateColumns();
+        if (renumbered) ResetSelection();
+        else if (before == 0 && Viewport.RowCount > 0) SelectionChanged?.Invoke(this, EventArgs.Empty);  // its cell has content now
+        else ClampSelection();
         return renumbered;
     }
 
-    /// <summary>Column count = the header names or the most fields of any record, whichever is more.</summary>
+    /// <summary>Column count = the header names or the most fields of any record, whichever is more (the layout
+    /// follows it once the font is measured).</summary>
+    private int ColumnTotal => Math.Max(HeaderNames?.Count ?? 0, Index?.MaxFieldCount ?? 0);
+
+    /// <summary>Sets the layout's columns to <see cref="ColumnTotal"/>.</summary>
     private void UpdateColumns()
     {
-        int count = Math.Max(HeaderNames?.Count ?? 0, Index?.MaxFieldCount ?? 0);
+        int count = ColumnTotal;
         if (count < _layout.Count) _layout.Clear();
         if (_settings is { } s) _layout.SetCount(count, c => s.WidthOfChars(EstimatedChars(c)));
         else if (count == 0) _layout.Clear();
@@ -557,13 +489,19 @@ public sealed partial class CsvGridView : Control
     /// estimate (never reading: only what the cache holds). Once the visible rows are in, asks the cache for the rest
     /// in chunks sized to what is left of <see cref="SampleMaxChars"/> (at the average record size seen), so the sample
     /// never pushes the visible rows out. Done at <see cref="SampleMaxChars"/>, at <see cref="SampleRecords"/> records,
-    /// or with every row of a complete index; no request is made after that.
+    /// or with every row of a complete index (rows appended later reopen it while under both caps); no request is made
+    /// while it is done.
     /// </summary>
     private void HarvestSample()
     {
-        if (_records is not { } cache || Rows is not { } rows || Index is not { } index || _sampleState == SampleState.Done)
-            return;
+        if (_records is not { } cache || Rows is not { } rows || Index is not { } index) return;
         long limit = Math.Min(SampleRecords, rows.RowCount);
+        if (_sampleState == SampleState.Done)
+        {
+            // Done because every row was in: rows appended since then join the sample (up to its record and char caps).
+            if (_sampledCount >= limit || SampledChars >= SampleMaxChars) return;
+            _sampleState = SampleState.None;
+        }
         List<CsvRecord>? fresh = null;
         for (int r = 0; r < limit && SampledChars < SampleMaxChars; r++)
         {
