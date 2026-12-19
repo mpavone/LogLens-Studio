@@ -146,13 +146,15 @@ internal sealed class ShapedCellCache : IDisposable
     public ShapedCell? Peek(long rowsVersion, long indexVersion, long row, int column) =>
         _map.TryGetValue(new Key(rowsVersion, indexVersion, row, column), out var node) ? node.Value.Cell : null;
 
-    /// <summary>The cached cell when it is still valid (no shaping), else null.</summary>
+    /// <summary>The cached cell when it is still valid (no shaping), else null. A null <paramref name="alignment"/>
+    /// accepts any: for a text whose alignment follows from its source (a cell's number test), so a hit skips it.</summary>
     public ShapedCell? TryGetCurrent(long rowsVersion, long indexVersion, long row, int column, object source, double maxWidth,
-        CellStyle style, TextAlignment alignment)
+        CellStyle style, TextAlignment? alignment)
     {
         if (!_map.TryGetValue(new Key(rowsVersion, indexVersion, row, column), out var node)) return null;
         var c = node.Value.Cell;
-        if (c.MaxWidth != maxWidth || c.Style != style || c.Alignment != alignment || !Equals(c.Source, source)) return null;
+        if (c.MaxWidth != maxWidth || c.Style != style || (alignment is { } a && c.Alignment != a) || !Equals(c.Source, source))
+            return null;
         _lru.Remove(node);
         _lru.AddFirst(node);
         node.Value.Frame = _frame;

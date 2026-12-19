@@ -127,11 +127,16 @@ public sealed class GridViewport
     private readonly GridLayout _columns;
     private double _width;
     private double _horizontal;
+    private bool _sizing, _rowsChangedWhileSizing;
 
     internal GridViewport(GridLayout columns)
     {
         _columns = columns;
-        _rows.Changed += (_, _) => OnChanged();
+        _rows.Changed += (_, _) =>
+        {
+            if (_sizing) _rowsChangedWhileSizing = true;
+            else OnChanged();
+        };
         _columns.Changed += (_, _) =>
         {
             Reclamp();
@@ -177,8 +182,17 @@ public sealed class GridViewport
         bool changed = width != _width;
         _width = width;
         changed |= Reclamp();
-        _rows.SetSize(width, height, rowHeight);
-        if (changed) OnChanged();
+        _sizing = true;
+        _rowsChangedWhileSizing = false;
+        try
+        {
+            _rows.SetSize(width, height, rowHeight);
+        }
+        finally
+        {
+            _sizing = false;
+        }
+        if (changed || _rowsChangedWhileSizing) OnChanged();   // one event for the whole resize
     }
 
     public void SetRowCount(long rowCount) => _rows.SetRowCount(rowCount);

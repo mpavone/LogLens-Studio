@@ -56,8 +56,9 @@ public sealed partial class CsvGridView
         bool deferred = false;
 
         // Shapes (within the budget) or reuses a text; null when it waits for a later frame.
+        // A null fixed alignment means it follows from the source: computed by alignmentOf only when shaping.
         ShapedCell? Shape(long row, int column, object source, Func<string> text, double maxWidth, CellStyle style,
-            TextAlignment alignment)
+            TextAlignment? alignment, Func<TextAlignment>? alignmentOf = null)
         {
             if (_cells.TryGetCurrent(rv, iv, row, column, source, maxWidth, style, alignment) is { } cached) return cached;
             if (shaping.Elapsed >= ShapingBudget)
@@ -66,7 +67,8 @@ public sealed partial class CsvGridView
                 return null;
             }
             shaping.Start();
-            var cell = _cells.Add(rv, iv, row, column, source, text(), maxWidth, style, alignment);
+            var cell = _cells.Add(rv, iv, row, column, source, text(), maxWidth, style,
+                alignment ?? alignmentOf?.Invoke() ?? TextAlignment.Left);
             shaping.Stop();
             shapedCells++;
             return cell;
@@ -123,9 +125,9 @@ public sealed partial class CsvGridView
                             if (c >= rec.Cells.Count) continue;
                             var cell = rec.Cells[c];
                             if (cell.Text.Length == 0) continue;
-                            var alignment = CsvColumns.IsNumber(cell.Text, index.Dialect) ? TextAlignment.Right : TextAlignment.Left;
                             var shaped = Shape(row, c, cell, () => CsvColumns.Display(cell.Text), _layout.Width(c) - 2 * s.Padding,
-                                CellStyle.Text, alignment);
+                                CellStyle.Text, null,
+                                () => CsvColumns.IsNumber(cell.Text, index.Dialect) ? TextAlignment.Right : TextAlignment.Left);
                             if (shaped is null) continue;
                             var area = new Rect(gutter + _layout.Left(c) - offset, y, _layout.Width(c), s.RowHeight);
                             var matcher = highlightColumn is null || highlightColumn == c ? highlighter : null;

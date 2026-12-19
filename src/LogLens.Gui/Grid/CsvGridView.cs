@@ -65,6 +65,10 @@ public sealed partial class CsvGridView : Control
     /// <summary>Records sampled for the column widths.</summary>
     internal const int SampleRecords = 1000;
 
+    /// <summary>Chars of cell text the width sample stops at: a quarter of the record cache's budget, so the sample
+    /// never evicts the visible rows (1,000 records of a 2,000-column file would not fit the cache at all).</summary>
+    internal const long SampleMaxChars = VisibleRecordCache.DefaultMaxChars / 4;
+
     /// <summary>Width limits of a fitted column, in average chars.</summary>
     internal const int FitMinChars = 4, FitMaxChars = 200;
 
@@ -101,6 +105,9 @@ public sealed partial class CsvGridView : Control
     private int _sampledCount;
     private int[] _estimate = [];
     private SampleState _sampleState;
+    private long _sampleFrom, _sampleEnd;   // the rows of the sample chunk last requested
+    private bool _subscribePosted;
+    private double _widthsCharWidth;        // the char width the automatic column widths were computed with
 
     // A header border being dragged.
     private int _resizeColumn = -1;
@@ -201,6 +208,18 @@ public sealed partial class CsvGridView : Control
 
     /// <summary>x of the right border of <paramref name="column"/> in the view's coordinates.</summary>
     internal double ColumnBorderX(int column) => _cellRect.X + _layout.Right(column) - Viewport.HorizontalOffset;
+
+    /// <summary>Requests made to the record cache for the width sample (tests).</summary>
+    internal int SampleRequests { get; private set; }
+
+    /// <summary>Chars of the records taken into the width sample (tests).</summary>
+    internal long SampledChars { get; private set; }
+
+    /// <summary>Record caches created (tests: one per batch of Document/Index/Rows changes).</summary>
+    internal int CachesCreated { get; private set; }
+
+    /// <summary>The width sample is complete: no further sample requests (tests).</summary>
+    internal bool SampleComplete => _sampleState == SampleState.Done;
 
     internal ScrollBar VerticalScrollBar => _vbar;
     internal ScrollBar HorizontalScrollBar => _hbar;
@@ -306,6 +325,13 @@ public sealed partial class CsvGridView : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         var s = EnsureSettings();
+        if (_widthsCharWidth != s.CharWidth)
+        {
+            // Widths made in another font (user sizes included) are recomputed from the estimate.
+            _widthsCharWidth = s.CharWidth;
+            _layout.SetAutoWidths(c => s.WidthOfChars(EstimatedChars(c)), includeUser: true);
+        }
+        UpdateColumns();
         double vw = _vbar.DesiredSize.Width, hh = _hbar.DesiredSize.Height;
         double header = Math.Min(s.RowHeight, finalSize.Height);
         double gutter = Math.Min(RowNumberWidth(s), Math.Max(0, finalSize.Width - vw));
@@ -421,15 +447,29 @@ public sealed partial class CsvGridView : Control
         Viewport.SetHorizontal(0);
         Viewport.SetRowCount(Rows?.RowCount ?? 0);
         UpdateColumns();
-        if (_attached) Subscribe();
+        ScheduleSubscribe();
         InvalidateArrange();
         InvalidateVisual();
+    }
+
+    /// <summary>Subscribes once the current batch of property changes is done: setting Document, Index and Rows one
+    /// after another creates one record cache, not one per mismatched combination.</summary>
+    private void ScheduleSubscribe()
+    {
+        if (!_attached || _subscribePosted) return;
+        _subscribePosted = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _subscribePosted = false;
+            if (_attached) Subscribe();
+        });
     }
 
     private void Subscribe()
     {
         if (_records is not null || Document is not { } doc || Index is not { } index || Rows is not { } rows) return;
         _records = new VisibleRecordCache(doc, index, rows);
+        CachesCreated++;
         if (_sampleState == SampleState.Requested) _sampleState = SampleState.None;   // asked of a disposed cache
         _records.RecordsArrived += OnBackgroundChange;
         _subscribedRows = rows;
@@ -504,6 +544,7 @@ public sealed partial class CsvGridView : Control
     {
         Array.Clear(_sampled);
         _sampledCount = 0;
+        SampledChars = 0;
         _estimate = [];
         _sampleState = SampleState.None;
         if (HeaderNames is { Count: > 0 } names)
@@ -511,20 +552,26 @@ public sealed partial class CsvGridView : Control
         ApplyEstimate();
     }
 
-    /// <summary>Takes the records of the first <see cref="SampleRecords"/> rows that arrived in the cache into the
-    /// width estimate (never reading: only what the cache holds), and once the visible rows are in, asks the cache for
-    /// the rest of the sample.</summary>
+    /// <summary>
+    /// Takes the records of the first <see cref="SampleRecords"/> rows that arrived in the cache into the width
+    /// estimate (never reading: only what the cache holds). Once the visible rows are in, asks the cache for the rest
+    /// in chunks sized to what is left of <see cref="SampleMaxChars"/> (at the average record size seen), so the sample
+    /// never pushes the visible rows out. Done at <see cref="SampleMaxChars"/>, at <see cref="SampleRecords"/> records,
+    /// or with every row of a complete index; no request is made after that.
+    /// </summary>
     private void HarvestSample()
     {
-        if (_records is not { } cache || Rows is not { } rows || _sampledCount >= SampleRecords) return;
+        if (_records is not { } cache || Rows is not { } rows || Index is not { } index || _sampleState == SampleState.Done)
+            return;
         long limit = Math.Min(SampleRecords, rows.RowCount);
         List<CsvRecord>? fresh = null;
-        for (int r = 0; r < limit; r++)
+        for (int r = 0; r < limit && SampledChars < SampleMaxChars; r++)
         {
             if (_sampled[r] || !cache.TryPeek(r, out var rec)) continue;
             _sampled[r] = true;
             _sampledCount++;
             (fresh ??= []).Add(rec);
+            foreach (var cell in rec.Cells) SampledChars += cell.Text.Length;
         }
         if (fresh is not null)
         {
@@ -532,16 +579,31 @@ public sealed partial class CsvGridView : Control
             ApplyEstimate();
         }
 
-        if (_sampleState == SampleState.None && _sampledCount < limit && VisibleRowsCached(cache, rows))
-        {
-            _sampleState = SampleState.Requested;
-            cache.Prefetch(0, (int)limit);
-        }
-        else if (_sampleState == SampleState.Requested && _sampledCount >= limit)
+        bool requested = _sampleState == SampleState.Requested;
+        if (SampledChars >= SampleMaxChars || _sampledCount >= SampleRecords || (_sampledCount >= limit && index.IsComplete))
         {
             _sampleState = SampleState.Done;
-            Prefetch();   // the cache's growth refetch follows the last window it was asked for
+            if (requested) Prefetch();   // the cache's growth refetch follows the last window it was asked for
+            return;
         }
+        if (requested)
+        {
+            for (long r = _sampleFrom; r < _sampleEnd; r++)
+                if (!_sampled[r]) return;   // the chunk is still arriving
+            _sampleState = SampleState.None;
+            Prefetch();
+        }
+        if (_sampledCount >= limit || !VisibleRowsCached(cache, rows)) return;
+
+        int from = 0;
+        while (from < limit && _sampled[from]) from++;
+        long fit = _sampledCount == 0 ? 16 : (long)((SampleMaxChars - SampledChars) / Math.Max(1.0, (double)SampledChars / _sampledCount));
+        int count = (int)Math.Clamp(fit, 1, limit - from);
+        _sampleFrom = from;
+        _sampleEnd = from + count;
+        _sampleState = SampleState.Requested;
+        SampleRequests++;
+        cache.Prefetch(from, count);
     }
 
     private bool VisibleRowsCached(VisibleRecordCache cache, IRowSource rows)
@@ -573,16 +635,34 @@ public sealed partial class CsvGridView : Control
     private void Prefetch()
     {
         if (_records is null) return;
+        var (first, count) = PrefetchWindow();
+        _records.Prefetch(first, count);
+    }
+
+    private (long First, int Count) PrefetchWindow()
+    {
         int page = Math.Max(1, Viewport.RenderedRows);
-        _records.Prefetch(Viewport.TopRow - page, 3 * page);
+        return (Viewport.TopRow - page, 3 * page);
+    }
+
+    /// <summary>Every row of the prefetch window is cached (so a <see cref="Prefetch"/> changes no request).</summary>
+    private bool WindowCached()
+    {
+        var (first, count) = PrefetchWindow();
+        long start = Math.Max(0, first), end = Math.Min(Viewport.RowCount, first + count);
+        for (long r = start; r < end; r++)
+            if (!_records!.TryPeek(r, out _)) return false;
+        return true;
     }
 
     private void OnViewportChanged(object? sender, EventArgs e)
     {
         _cells.Capacity = Math.Max(1024, 4 * (Viewport.RenderedRows + 1) * Math.Max(1, VisibleColumnCount()));
-        if (_sampleState == SampleState.Requested) _sampleState = SampleState.None;   // the new window replaced it
         UpdateScrollBars();
+        // A viewport window that is not all cached replaces the cache's pending request (a sample chunk included).
+        bool replaces = _records is not null && !WindowCached();
         Prefetch();
+        if (replaces && _sampleState == SampleState.Requested) _sampleState = SampleState.None;
         InvalidateVisual();
         ViewportChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -627,8 +707,8 @@ public sealed partial class CsvGridView : Control
         InvalidateVisual();
     }
 
-    /// <summary>Font metrics and brushes, measured once per font/theme change (UI thread). A new average char width
-    /// resizes every column from its estimate (user sizes are dropped: they were made in the old font).</summary>
+    /// <summary>Font metrics and brushes, measured once per font/theme change (UI thread). Columns follow in the next
+    /// arrange.</summary>
     private GridSettings EnsureSettings()
     {
         if (_settings is { } current) return current;
@@ -649,11 +729,8 @@ public sealed partial class CsvGridView : Control
             Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
             Brush("SystemControlForegroundBaseMediumBrush", Brushes.Gray),
             Brushes.DarkOrange);
-        bool resize = _settings is null && (_cells.Settings is null || _cells.Settings.CharWidth != charWidth);
         _settings = s;
         _cells.Settings = s;
-        if (resize) _layout.SetAutoWidths(c => s.WidthOfChars(EstimatedChars(c)), includeUser: true);
-        UpdateColumns();
         return s;
     }
 

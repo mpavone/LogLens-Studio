@@ -100,6 +100,8 @@ public sealed class CsvGridViewTests
         Assert.Equal(1, view.LastFrame.LastColumn);
         Assert.Equal(4, view.LastFrame.DrawnCells);
         Assert.True(view.RowHeight > 0);
+        // A file under 1,000 rows: the sample ends with its last row once the index is complete.
+        await RenderUntilAsync(window, () => view.SampleComplete, "the width sample");
         window.Close();
     });
 
@@ -239,6 +241,47 @@ public sealed class CsvGridViewTests
     });
 
     [Fact]
+    public void Grid_WideFile_WidthSampleKeepsVisibleRowsCached() => HeadlessApp.RunAsync(async () =>
+    {
+        // 1,200 records of ~16,000 chars: all of them would be ~19 Mi chars, over the record cache's 8 Mi budget.
+        const int columns = 2000, records = 1200;
+        var sb = new StringBuilder(records * columns * 8);
+        for (int r = 0; r < records; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                if (c > 0) sb.Append(',');
+                sb.Append('r').Append(r).Append('c').Append(c);
+            }
+            sb.Append('\n');
+        }
+        using var f = await CsvFixture.OpenAsync(sb.ToString(), header: false);
+        var view = Grid(f);
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows == view.Viewport.RenderedRows, "first page");
+        await RenderUntilAsync(window, () => view.SampleComplete, "the width sample");
+        int requests = view.SampleRequests;
+        long cap = LogLens.Core.Viewing.VisibleRecordCache.DefaultMaxChars / 4;
+        Assert.True(view.SampledChars <= cap + 20_000, $"{view.SampledChars} chars sampled");
+
+        foreach (long row in new long[] { 300, 700, 1100, 0 })
+        {
+            view.ScrollToCell(row, 0);
+            await RenderUntilAsync(window, () => view.LastFrame.FirstRow <= row && view.LastFrame.LastRow >= row
+                && view.LastFrame.TextRows == view.LastFrame.LastRow - view.LastFrame.FirstRow + 1, $"row {row}");
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            HeadlessApp.Capture(window);
+            await Task.Delay(10);
+        }
+        Assert.Equal(requests, view.SampleRequests);       // no further sample requests after the scrolls
+        for (long r = view.Viewport.TopRow; r < view.Viewport.TopRow + view.Viewport.RenderedRows; r++)
+            Assert.True(view.RecordCache!.TryPeek(r, out _), $"row {r} evicted");
+        window.Close();
+    });
+
+    [Fact]
     public void Grid_EmptyAndHeaderOnly() => HeadlessApp.RunAsync(async () =>
     {
         using (var empty = await CsvFixture.OpenAsync("", header: true))
@@ -340,16 +383,59 @@ public sealed class CsvGridViewTests
         await RenderUntilAsync(window, () => Text(view, 0, 1) == "2", "first file");
         var first = view.RecordCache;
         Assert.NotNull(first);
+        int created = view.CachesCreated;
 
         view.HeaderNames = ["c", "d"];
         view.Document = g.Doc;
         view.Rows = g.Rows;
         view.Index = g.Index;
+        Assert.Null(view.RecordCache);   // created once the batch of changes is done, not per mismatched combination
         await RenderUntilAsync(window, () => Text(view, 1, 0) == "9" && Text(view, -1, 0) == "c", "second file");
         Assert.NotSame(first, view.RecordCache);
+        Assert.Equal(created + 1, view.CachesCreated);
         window.Close();
         Assert.Null(view.RecordCache);   // disposed on detach
     });
+
+    [Fact]
+    public void Grid_IndexAppendAndRebuild_NoStaleRowsOrWidths() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await CsvFixture.OpenAsync("a,b\n1,2\n", header: true);
+        var view = Grid(f, ["a", "b"]);
+        var window = Show(view);
+        await RenderUntilAsync(window, () => Text(view, 0, 1) == "2", "the first row");
+
+        f.Log.Append("3,4\n");
+        await f.Doc.CheckForChangesAsync();
+        await RenderUntilAsync(window, () => Text(view, 1, 0) == "3" && view.LastFrame.LastRow == 1, "the appended row");
+        Assert.Equal("2", Text(view, 1, -1));
+
+        // Rewritten with one record and a wide first column: rebuilt index, new widths, no row of the old content.
+        f.Log.Write("a,b\n" + new string('w', 24) + ",q\n");
+        await f.Doc.CheckForChangesAsync();
+        await RenderUntilAsync(window, () => Text(view, 0, 1) == "q" && view.LastFrame.LastRow == 0, "the rebuilt rows");
+        Assert.Equal(1, view.LastFrame.TextRows);
+        Assert.Null(view.DrawnCell(1, 0));
+        await RenderUntilAsync(window, () => view.ColumnChars(0) == 24, "the re-estimated width");
+        window.Close();
+    });
+
+    [Fact]
+    public void GridViewport_SetSize_RaisesChangedOnce()
+    {
+        var layout = new GridLayout();
+        layout.SetCount(3, _ => 100);
+        var viewport = new GridViewport(layout);
+        viewport.SetRowCount(1000);
+        int changes = 0;
+        viewport.Changed += (_, _) => changes++;
+
+        viewport.SetSize(150, 300, 20);   // width and rows both change
+        Assert.Equal(1, changes);
+        Assert.Equal(15, viewport.VisibleRows);
+        viewport.SetSize(150, 300, 20);
+        Assert.Equal(1, changes);
+    }
 
     /// <summary>Counts byte reads made on the UI thread (they must never happen).</summary>
     private sealed class UiThreadCheckingDocument(ITextDocument inner) : ITextDocument
