@@ -31,12 +31,14 @@ public partial class MainWindowViewModel
         if (oldValue is not null) oldValue.PropertyChanged -= OnSelectedTabPropertyChanged;
         if (newValue is not null) newValue.PropertyChanged += OnSelectedTabPropertyChanged;
         NotifyFormatCommands();
+        NotifyGridCommands();
     }
 
     private void OnSelectedTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(DocumentViewModel.CanExport)) ExportCommand.NotifyCanExecuteChanged();
         if (e.PropertyName == nameof(DocumentViewModel.Format)) NotifyFormatCommands();
+        if (e.PropertyName == nameof(DocumentViewModel.IsGridView)) NotifyGridCommands();
     }
 
     /// <summary>A copy of <paramref name="tab"/>'s selection was refused as too large: offers to export it instead;

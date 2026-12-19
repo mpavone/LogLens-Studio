@@ -23,7 +23,8 @@ public partial class StatusBarViewModel : ObservableObject
     private string _lines = "";
 
     /// <summary>JSON Lines formatted view: "record N / M" (N = the source line of the top line's record, 1-based;
-    /// M = the records formatted so far); null otherwise.</summary>
+    /// M = the records formatted so far). CSV grid mode: "Indexing records P%" while the record index is built, then
+    /// "record N / M" (N = the caret's data row, 1-based; M = the data rows). Null otherwise.</summary>
     [ObservableProperty]
     private string? _record;
 

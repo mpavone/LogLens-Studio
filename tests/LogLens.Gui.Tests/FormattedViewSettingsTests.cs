@@ -128,6 +128,7 @@ public sealed class FormattedViewSettingsTests : IDisposable
         await tab!.FormatReady;
 
         main.ViewAsCommand.Execute(DocumentFormat.Csv);
+        await tab.FormatReady;   // the dialect is detected on the thread pool
         Assert.Equal("CSV ,", tab.Status.FormatLabel);
         await main.SettingsSaved;
         Assert.Equal("Csv", main.Settings.FormatOverrides[path]);

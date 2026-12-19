@@ -62,6 +62,10 @@ public sealed partial class CsvGridView : Control
     public static readonly StyledProperty<int?> ColumnFilterProperty =
         AvaloniaProperty.Register<CsvGridView, int?>(nameof(ColumnFilter));
 
+    /// <summary>Record 0 is the header (its row source skips it): data row numbers count from record 1 (M4).</summary>
+    public static readonly StyledProperty<bool> HasHeaderProperty =
+        AvaloniaProperty.Register<CsvGridView, bool>(nameof(HasHeader));
+
     /// <summary>Records sampled for the column widths.</summary>
     internal const int SampleRecords = 1000;
 
@@ -185,11 +189,32 @@ public sealed partial class CsvGridView : Control
         set => SetValue(ColumnFilterProperty, value);
     }
 
+    public bool HasHeader
+    {
+        get => GetValue(HasHeaderProperty);
+        set => SetValue(HasHeaderProperty, value);
+    }
+
     /// <summary>Scroll state (UI thread only).</summary>
     public GridViewport Viewport { get; }
 
     /// <summary>Raised on the UI thread whenever <see cref="Viewport"/> changed.</summary>
     public event EventHandler? ViewportChanged;
+
+    /// <summary>Shows <paramref name="row"/> as <paramref name="align"/> says, taking the rows that arrived meanwhile
+    /// first (a row the owner just learnt of is not clamped away).</summary>
+    public void ScrollToRow(long row, ScrollAlign align)
+    {
+        if (SyncRows()) Prefetch();
+        Viewport.ScrollToRow(row, align);
+    }
+
+    /// <summary>Shows the last row (follow), taking the rows that arrived meanwhile first.</summary>
+    public void ScrollToEnd()
+    {
+        if (SyncRows()) Prefetch();
+        Viewport.ScrollToEnd();
+    }
 
     /// <summary>Scrolls as little as possible to show the cell (row and column clamped to the grid).</summary>
     public void ScrollToCell(long row, int column)
@@ -292,6 +317,7 @@ public sealed partial class CsvGridView : Control
         {
             ResetSample();
             UpdateColumns();
+            ClampSelection();   // fewer names may mean fewer columns
             HarvestSample();
             InvalidateVisual();
             SelectionChanged?.Invoke(this, EventArgs.Empty);   // the column names changed
@@ -299,6 +325,12 @@ public sealed partial class CsvGridView : Control
         else if (change.Property == FontFamilyProperty || change.Property == FontSizeProperty)
         {
             InvalidateSettings();
+        }
+        else if (change.Property == HasHeaderProperty)
+        {
+            _cells.Clear();   // the row numbers change
+            InvalidateVisual();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
         }
         else if (change.Property == HighlighterProperty || change.Property == ColumnFilterProperty)
         {
@@ -595,6 +627,7 @@ public sealed partial class CsvGridView : Control
 
     private void OnViewportChanged(object? sender, EventArgs e)
     {
+        ClearCellTip();   // the pointer is over another cell now
         _cells.Capacity = Math.Max(1024, 4 * (Viewport.RenderedRows + 1) * Math.Max(1, VisibleColumnCount()));
         UpdateScrollBars();
         // A viewport window that is not all cached replaces the cache's pending request (a sample chunk included).

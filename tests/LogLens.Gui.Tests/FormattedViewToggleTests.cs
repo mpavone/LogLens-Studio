@@ -692,6 +692,7 @@ public sealed class FormattedViewToggleTests : IDisposable
         var detecting = tab!.FormatReady;
         main.ViewAsCommand.Execute(DocumentFormat.Csv);
         await detecting;
+        await tab.FormatReady;   // View As CSV detects its dialect
         Assert.Equal(DocumentFormat.Csv, tab.Format!.Format);
         await main.CloseAllAsync();
     });

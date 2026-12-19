@@ -23,16 +23,20 @@ public partial class MainWindowViewModel
     private FormattingLimits FormattingLimits() =>
         new(MaxTempBytes: (long)(Settings.FormattedView.MaxTempGiB * (1L << 30)));
 
-    /// <summary>View › Formatted View (Ctrl+Shift+B, the status bar label): enabled for JSON, JSON Lines and XML.</summary>
+    /// <summary>View › Formatted View (Ctrl+Shift+B, the status bar label): enabled for JSON, JSON Lines and XML (a
+    /// formatted tab), CSV and TSV (the same tab's grid mode).</summary>
     [RelayCommand(CanExecute = nameof(CanToggleFormattedView), AllowConcurrentExecutions = true)]
     private Task ToggleFormattedView() => SelectedTab switch
     {
         { FormattedFrom: not null } formatted => SwitchToSourceAsync(formatted),
+        { IsGridView: true } grid => grid.ShowTextAsync(),
+        { } csv when DocumentViewModel.IsCsv(csv.Format) => csv.ShowGridAsync(),
         { } tab => SwitchToFormattedAsync(tab),
         _ => Task.CompletedTask,
     };
 
-    private bool CanToggleFormattedView() => IsFormattable(SelectedTab?.Format);
+    private bool CanToggleFormattedView() =>
+        IsFormattable(SelectedTab?.Format) || DocumentViewModel.IsCsv(SelectedTab?.Format);
 
     /// <summary>The formatted view keeps the top line: JSON and XML at its first token (an indented line's leading
     /// blanks belong to no formatted line), read on the thread pool.</summary>

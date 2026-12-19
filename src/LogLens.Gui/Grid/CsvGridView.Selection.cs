@@ -38,6 +38,10 @@ public sealed partial class CsvGridView
     /// could not be held. Records over 16 MiB are malformed and end at the next line break, so this is rare.</summary>
     internal const int MaxCopyRecordBytes = 256 * 1024 * 1024;
 
+    /// <summary>Bytes a copied record may have beyond 4 bytes per char still allowed (delimiters, quotes, line
+    /// breaks): a longer record would decode far more than the copy could hold.</summary>
+    internal const int CopyRecordSlackBytes = 1 << 20;
+
     /// <summary>Chars that make a TSV cell quoted.</summary>
     private static readonly SearchValues<char> TsvSpecial = SearchValues.Create("\t\r\n\"");
 
@@ -70,6 +74,13 @@ public sealed partial class CsvGridView
         if (reveal) RevealCaret();
     }
 
+    /// <summary>Selects every row × column (Ctrl+A, Edit › Select All).</summary>
+    internal void SelectAll()
+    {
+        if (Viewport.RowCount > 0 && ColumnTotal > 0)
+            Selection.Select(new GridPosition(0, 0), new GridPosition(Viewport.RowCount - 1, ColumnTotal - 1));
+    }
+
     /// <summary>The TSV text of the selection, built on the thread pool from full cells; null when the rows changed
     /// meanwhile, the text exceeds <see cref="MaxCopyChars"/> (then <see cref="CopyTooLarge"/> is raised) or the build
     /// was cancelled — by <paramref name="ct"/>, a newer copy, a selection change, Escape, new rows or detaching.</summary>
@@ -99,7 +110,7 @@ public sealed partial class CsvGridView
         try
         {
             string? text = await BuildSelectedTextAsync(cts.Token);
-            if (string.IsNullOrEmpty(text) || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            if (text is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
             cts.Token.ThrowIfCancellationRequested();
             await clipboard.SetTextAsync(text);
             cts.Token.ThrowIfCancellationRequested();
@@ -145,8 +156,10 @@ public sealed partial class CsvGridView
         return new GridCellSource(doc, index, record, p.Column, DataRowNumber(p.Row), ColumnName(p.Column));
     }
 
-    /// <summary>The 1-based data row number shown for <paramref name="row"/> (M4).</summary>
-    internal static long DataRowNumber(long row) => row + 1;
+    /// <summary>The 1-based data row number shown for <paramref name="row"/> (M4/M10): its record, less the header,
+    /// plus one — under a filter, view rows and data rows differ.</summary>
+    internal long DataRowNumber(long row) =>
+        Rows?.DocumentLine(row) is >= 0 and var record ? record - (HasHeader ? 1 : 0) + 1 : row + 1;
 
     /// <summary>The header name of <paramref name="column"/>, or its letter when the header has no (or an empty) name
     /// for it.</summary>
@@ -202,7 +215,10 @@ public sealed partial class CsvGridView
             if (row > from.Row) sb.Append("\r\n");
             long bytes = index.RecordEnd(record) - index.RecordStart(record);
             long left = maxChars - sb.Length;
-            if (left < 0 || bytes > MaxCopyRecordBytes) return new SelectionText.Result(null, true);
+            // A UTF-16 char takes at most 4 bytes in any encoding: a record longer than that (plus slack) cannot fit
+            // what is left, and is not decoded at all.
+            long cap = Math.Min(MaxCopyRecordBytes, 4 * (left + 1) + CopyRecordSlackBytes);
+            if (left < 0 || bytes > cap) return new SelectionText.Result(null, true);
             var rec = CsvRecordReader.Read(doc, index, record, (int)Math.Min(int.MaxValue, left + 1), (int)Math.Max(0, bytes));
             for (int c = from.Column; c <= to.Column; c++)
             {

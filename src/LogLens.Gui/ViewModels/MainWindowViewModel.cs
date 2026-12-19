@@ -153,7 +153,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Go › Go to Line… (Ctrl+G): asks the 1-based line and goes there in the selected tab (a JSON Lines
     /// formatted view asks a source line).</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanGoToLine))]
     private async Task GoToLine()
     {
         if (SelectedTab is not { } tab || Dialogs is not { } dialogs) return;

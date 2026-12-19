@@ -26,6 +26,9 @@ public sealed class CsvGridViewTests
         public CsvRecordIndex Index { get; }
         public CsvRecordRowSource Rows { get; }
 
+        /// <summary>Record 0 is the header (skipped by <see cref="Rows"/>).</summary>
+        public bool Header => Rows.DocumentLine(0) == 1 || (Rows.RowCount == 0 && Index.RecordCount > 0);
+
         private CsvFixture(TempLog log, LogDocument doc, CsvRecordIndex index, CsvRecordRowSource rows)
         {
             Log = log;
@@ -74,7 +77,7 @@ public sealed class CsvGridViewTests
     }
 
     private static CsvGridView Grid(CsvFixture f, IReadOnlyList<string>? names = null) =>
-        new() { Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = names };
+        new() { Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = names, HasHeader = f.Header };
 
     private static string? Text(CsvGridView view, long row, int column) => view.DrawnCell(row, column)?.Text;
 
@@ -360,7 +363,7 @@ public sealed class CsvGridViewTests
         for (int i = 0; i < 5000; i++) sb.Append(i).Append(",name ").Append(i).Append(',').Append(i * 3).Append('\n');
         using var f = await CsvFixture.OpenAsync(sb.ToString(), header: true);
         var doc = new UiThreadCheckingDocument(f.Doc);
-        var view = new CsvGridView { Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["id", "name", "value"] };
+        var view = new CsvGridView { HasHeader = true, Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["id", "name", "value"] };
         var window = Show(view);
         await RenderUntilAsync(window, () => view.LastFrame.TextRows == view.Viewport.RenderedRows, "first page");
         view.ScrollToCell(2500, 2);
@@ -514,7 +517,7 @@ public sealed class CsvGridViewTests
         {
             using var f = await MillionAsync();
             Assert.Equal(Records, f.Rows.RowCount);
-            var view = new CsvGridView { Document = f.Doc, Rows = f.Rows, HeaderNames = ["id", "name", "amount", "note"] };
+            var view = new CsvGridView { HasHeader = true, Document = f.Doc, Rows = f.Rows, HeaderNames = ["id", "name", "amount", "note"] };
             var window = Show(view);
             HeadlessApp.Capture(window);
 
@@ -533,7 +536,7 @@ public sealed class CsvGridViewTests
         public void Grid_ScrollJump_P95() => HeadlessApp.RunAsync(async () =>
         {
             using var f = await MillionAsync();
-            var view = new CsvGridView { Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["id", "name", "amount", "note"] };
+            var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["id", "name", "amount", "note"] };
             var window = Show(view);
             await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "the first screen");
 

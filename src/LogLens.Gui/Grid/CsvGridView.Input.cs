@@ -33,8 +33,7 @@ public sealed partial class CsvGridView
         var hotkeys = Application.Current?.PlatformSettings?.HotkeyConfiguration;
         if (hotkeys?.SelectAll.Any(g => g.Matches(e)) ?? (e.Key == Key.A && e.KeyModifiers == KeyModifiers.Control))
         {
-            if (Viewport.RowCount > 0 && ColumnTotal > 0)
-                Selection.Select(new GridPosition(0, 0), new GridPosition(Viewport.RowCount - 1, ColumnTotal - 1));
+            SelectAll();
             return true;
         }
         if ((hotkeys?.Copy.Any(g => g.Matches(e)) ?? (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control))

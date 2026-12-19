@@ -57,7 +57,7 @@ public partial class DocumentViewModel
     /// <summary>Re-evaluates <see cref="CanExport"/> (selection, filter or rows changed).</summary>
     private void UpdateCanExport()
     {
-        bool now = ExportRange() is not null;
+        bool now = !IsGridView && ExportRange() is not null;   // grid mode: Task 10 exports the grid
         if (now == _canExport) return;
         _canExport = now;
         OnPropertyChanged(nameof(CanExport));

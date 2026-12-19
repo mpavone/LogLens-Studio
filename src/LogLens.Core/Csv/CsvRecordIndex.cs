@@ -247,7 +247,7 @@ public sealed class CsvRecordIndex : IDisposable
     }
 
     private Snapshot Current => Volatile.Read(ref _current);
-    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     private static void CheckRecord(Snapshot c, long record)
     {

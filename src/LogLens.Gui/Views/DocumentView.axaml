@@ -3,6 +3,7 @@
              xmlns:tv="using:LogLens.Gui.TextView"
              xmlns:vm="using:LogLens.Gui.ViewModels"
              xmlns:views="using:LogLens.Gui.Views"
+             xmlns:grid="using:LogLens.Gui.Grid"
              x:Class="LogLens.Gui.Views.DocumentView"
              x:DataType="vm:DocumentViewModel">
   <DockPanel>
@@ -17,6 +18,7 @@
     <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
     <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
     <views:FormatLinePanel x:Name="FormatLinePanel" DockPanel.Dock="Bottom" Height="220" />
+    <Panel>
     <tv:LogTextView x:Name="TextView">
       <!-- Read-only until editing exists (Phase 6): no Cut, Paste or Delete. -->
       <tv:LogTextView.ContextMenu>
@@ -34,5 +36,12 @@
         </ContextMenu>
       </tv:LogTextView.ContextMenu>
     </tv:LogTextView>
+    <!-- Grid mode (CSV/TSV): the same document as a grid, in place of the text. -->
+    <DockPanel x:Name="GridPanel" IsVisible="False">
+      <views:CsvDialectBar x:Name="DialectBar" DockPanel.Dock="Top" />
+      <views:CsvCellDetailsBar x:Name="CellDetails" DockPanel.Dock="Bottom" />
+      <grid:CsvGridView x:Name="CsvGrid" />
+    </DockPanel>
+    </Panel>
   </DockPanel>
 </UserControl>

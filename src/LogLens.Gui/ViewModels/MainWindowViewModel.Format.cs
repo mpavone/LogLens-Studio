@@ -17,12 +17,13 @@ public partial class MainWindowViewModel
     {
         bool enabled = !IsFormattedViewEnabled;
         UpdateSettings(Settings with { FormattedView = Settings.FormattedView with { Enabled = enabled } });
-        // Switched off: no Format Line panel either.
+        // Switched off: no Format Line panel either, and every grid tab shows its text again.
         if (!enabled)
             foreach (var tab in Tabs)
             {
                 tab.FormatLine.CloseCommand.Execute(null);
                 tab.FormattedFrom?.FormatLine.CloseCommand.Execute(null);
+                tab.CloseGrid();
             }
         // Switched off: every formatted tab shows its source again; its copy and every kept one are deleted.
         List<Task> switching = enabled

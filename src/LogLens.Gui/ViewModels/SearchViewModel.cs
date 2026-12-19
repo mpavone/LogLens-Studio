@@ -120,7 +120,13 @@ public partial class SearchViewModel : ObservableObject
         if (_status.Search == SearchingMessage) _status.Search = null;
     }
 
-    [RelayCommand]
+    /// <summary>False in the CSV grid mode (Task 9 routes the search to the grid): the bar cannot be opened and
+    /// nothing is searched.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(FindNextCommand), nameof(FindPreviousCommand))]
+    private bool _isEnabled = true;
+
+    [RelayCommand(CanExecute = nameof(IsEnabled))]
     private void Open()
     {
         IsOpen = true;
@@ -136,10 +142,10 @@ public partial class SearchViewModel : ObservableObject
         Message = null;
     }
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(CanExecute = nameof(IsEnabled), AllowConcurrentExecutions = true)]
     private Task FindNext() => FindNextAsync();
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(CanExecute = nameof(IsEnabled), AllowConcurrentExecutions = true)]
     private Task FindPrevious() => FindPreviousAsync();
 
     partial void OnPatternChanged(string value) => QueryChanged();

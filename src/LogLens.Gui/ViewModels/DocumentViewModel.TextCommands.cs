@@ -51,14 +51,17 @@ public partial class DocumentViewModel
     }
 
     /// <summary>Edit › Copy, context menu Copy.</summary>
-    [RelayCommand(CanExecute = nameof(HasSelection))]
+    [RelayCommand(CanExecute = nameof(CanCopy))]
     private void Copy() => CopyRequested?.Invoke(this, EventArgs.Empty);
 
     /// <summary>Edit › Select All, context menu Select All.</summary>
     [RelayCommand]
     private void SelectAll() => SelectAllRequested?.Invoke(this, EventArgs.Empty);
 
-    private bool CanFindSelection() => _selectionSearchText is not null;
+    private bool CanFindSelection() => _selectionSearchText is not null && !IsGridView;
+
+    /// <summary>The text's selection, or (grid mode) the grid's: the grid always has a caret cell.</summary>
+    private bool CanCopy() => HasSelection || IsGridView;
 
     /// <summary>Find "‹selection›": the selected text as a literal pattern in the search bar, then find next.</summary>
     [RelayCommand(CanExecute = nameof(CanFindSelection), AllowConcurrentExecutions = true)]

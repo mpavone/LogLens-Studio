@@ -114,7 +114,7 @@ public partial class DocumentViewModel
 
     /// <summary>Adds or removes the bookmark of the caret's line (Ctrl+F2); in a JSON Lines formatted view, of the
     /// caret's record.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsTextView))]
     public void ToggleBookmark()
     {
         long line = Rows.DocumentLine(SelectionCaret.Row);
@@ -128,11 +128,11 @@ public partial class DocumentViewModel
     }
 
     /// <summary>Goes to the next bookmark after the caret's line, wrapping to the first (F2).</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsTextView))]
     public void NextBookmark() => GoToBookmark(forward: true);
 
     /// <summary>Goes to the previous bookmark before the caret's line, wrapping to the last (Shift+F2).</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsTextView))]
     public void PreviousBookmark() => GoToBookmark(forward: false);
 
     private void GoToBookmark(bool forward)

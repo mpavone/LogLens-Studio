@@ -72,7 +72,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         FormattedFrom = formattedFrom;
         Session = session;
         Path = formattedFrom?.Path ?? doc.Path;   // the source's: overrides, recent files, the Save As name
-        Title = formattedFrom is null ? System.IO.Path.GetFileName(doc.Path) : formattedFrom.Title + FormattedTitleSuffix;
+        _baseTitle = formattedFrom is null ? System.IO.Path.GetFileName(doc.Path) : formattedFrom.Title + FormattedTitleSuffix;
+        _title = _baseTitle;
         _documentRows = new DocumentRowSource(doc);
         FormatLine = new FormatLineViewModel(doc, CurrentFormatLine);   // before Rows: a rows change refreshes it
         Rows = _documentRows;
@@ -92,14 +93,20 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct) =>
         OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary), ct);
 
+    /// <summary>Like <see cref="OpenAsync(string, LockMode, AppSettings, CancellationToken)"/>, decoding with
+    /// <paramref name="encoding"/> (null = detected).</summary>
+    internal static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, System.Text.Encoding? encoding,
+        CancellationToken ct) =>
+        OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary), ct, encoding);
+
     /// <summary>Test seam: <paramref name="create"/> builds the tab from the opened document.</summary>
     internal static async Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s,
-        Func<LogDocument, bool, DocumentViewModel> create, CancellationToken ct)
+        Func<LogDocument, bool, DocumentViewModel> create, CancellationToken ct, System.Text.Encoding? encoding = null)
     {
         ArgumentNullException.ThrowIfNull(s);
         var (doc, binary) = await Task.Run(() =>
         {
-            var d = LogDocument.Open(path, new LogDocumentOptions { LockMode = mode });
+            var d = LogDocument.Open(path, new LogDocumentOptions { LockMode = mode, EncodingOverride = encoding });
             try
             {
                 ct.ThrowIfCancellationRequested();
@@ -136,6 +143,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public void OnUserScrolled()
     {
         _restoreRow = null;
+        if (!_gridPositionToGrid) CancelGridPosition();   // the text's place to come: the reader moved on
         ClearPendingTop();   // the formatted view's position to come: the reader moved on
         CancelRecordGoTo();
     }
@@ -144,7 +152,15 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private IRowSource _rows = null!;
 
-    public string Title { get; }
+    /// <summary>The file name; " · formatted" for a formatted view, " · grid" in grid mode.</summary>
+    public string Title
+    {
+        get => _title;
+        private set => SetProperty(ref _title, value);
+    }
+
+    private readonly string _baseTitle;
+    private string _title;
 
     public string Path { get; }
 
@@ -268,6 +284,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
         DetachSession();
+        await DisposeGridAsync();   // before the document: the index reads it
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
         Release(Rows);

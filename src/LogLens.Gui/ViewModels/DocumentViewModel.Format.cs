@@ -24,7 +24,11 @@ public partial class DocumentViewModel
     /// <summary>Completes when the detection started last has ended (tests).</summary>
     internal Task FormatReady { get; private set; } = Task.CompletedTask;
 
-    partial void OnFormatChanged(FormatDetection? value) => Status.FormatLabel = StatusBarViewModel.LabelFor(value);
+    partial void OnFormatChanged(FormatDetection? value)
+    {
+        Status.FormatLabel = StatusBarViewModel.LabelFor(value);
+        OnGridFormatChanged(value);
+    }
 
     /// <summary>Turns the feature on (detecting, or applying <paramref name="formatOverride"/>) or off (clears
     /// <see cref="Format"/>).</summary>
@@ -42,19 +46,64 @@ public partial class DocumentViewModel
         else FormatReady = DetectFormatAsync(_formatGeneration);
     }
 
-    /// <summary>View As: the format is the user's choice from now on.</summary>
+    /// <summary>View As: the format is the user's choice from now on (CSV and TSV: the dialect is detected again with
+    /// their delimiter preferred, and the grid takes it).</summary>
     internal void SetFormatOverride(DocumentFormat format)
     {
         if (!_formatEnabled) return;
         FormatOverride = format;
         _formatGeneration++;
-        ApplyOverride(format);
+        ApplyOverride(format, viewAs: true);
     }
 
-    private void ApplyOverride(DocumentFormat format)
+    private void ApplyOverride(DocumentFormat format, bool viewAs = false)
     {
+        if (format is DocumentFormat.Csv or DocumentFormat.Tsv)
+        {
+            FormatReady = DetectDialectAsync(format, _formatGeneration, viewAs);
+            return;
+        }
         FormatReady = Task.CompletedTask;
-        Format = new FormatDetection(format, format switch { DocumentFormat.Csv => ',', DocumentFormat.Tsv => '\t', _ => '\0' });
+        Format = new FormatDetection(format);
+    }
+
+    /// <summary>View As CSV/TSV: <see cref="FormatDetector.DetectCsvDialect"/> with <c>,</c> (CSV) or tab (TSV) preferred
+    /// — CSV takes the delimiter the content shows when it is not a tab — on the thread pool (reads at most 64 KiB).</summary>
+    private async Task DetectDialectAsync(DocumentFormat format, int generation, bool viewAs)
+    {
+        char preferred = format == DocumentFormat.Tsv ? '\t' : ',';
+        FormatDetection result;
+        try
+        {
+            // CSV: the delimiter the content shows (";" in an Excel export), unless that is a tab or none.
+            var dialect = await Task.Run(() =>
+                format == DocumentFormat.Csv && FormatDetector.DetectCsvDialect(Document, null) is { Delimiter: not '\t' } found
+                    ? found
+                    : FormatDetector.DetectCsvDialect(Document, preferred));
+            result = new FormatDetection(format, dialect?.Delimiter ?? preferred, dialect?.HasHeader ?? false);
+        }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"LogLens: CSV dialect detection of {Path} failed: {ex.Message}");
+            result = new FormatDetection(format, preferred);
+        }
+        if (generation != _formatGeneration || IsDisposed) return;
+        Format = result;
+        if (viewAs) ApplyViewAsDialect(result);
+    }
+
+    /// <summary>An encoding reopen: the format of the tab it replaces, without detecting it again.</summary>
+    internal void AdoptFormat(DocumentViewModel from)
+    {
+        _formatEnabled = from._formatEnabled;
+        FormatOverride = from.FormatOverride;
+        _formatGeneration++;
+        FormatReady = Task.CompletedTask;
+        Format = from.Format;
     }
 
     /// <summary>After a reload or rotation the content may be another format (unless the user chose one).</summary>

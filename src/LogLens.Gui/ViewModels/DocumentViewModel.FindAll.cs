@@ -41,12 +41,12 @@ public partial class DocumentViewModel
     }
 
     /// <summary>View › Filtered View: toggles <see cref="FilterEnabled"/> (refused without results).</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsTextView))]
     private void ToggleFilter() => FilterEnabled = !FilterEnabled;
 
     /// <summary>Find all with the search bar's query (Alt+Enter, the bar's "Find all" button); an empty pattern opens
     /// the bar instead.</summary>
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(CanExecute = nameof(IsTextView), AllowConcurrentExecutions = true)]
     private Task RunFindAll()
     {
         if (Search.CurrentQuery() is not { } query)

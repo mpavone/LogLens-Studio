@@ -31,6 +31,7 @@ public sealed class CsvGridSelectionTests
         var f = await CsvFixture.OpenAsync(sb.ToString(), header: true);
         var view = new CsvGridView
         {
+            HasHeader = true,
             Document = f.Doc, Index = f.Index, Rows = f.Rows,
             HeaderNames = Enumerable.Range(0, columns).Select(c => "h" + c).ToArray(),
         };
@@ -196,7 +197,7 @@ public sealed class CsvGridSelectionTests
             "2,\"say \"\"hi\"\"\",\"line1\r\nline2\"\n" +
             $"3,,{big}\n" +
             "4,cr\rinside,z\n", header: true);
-        var view = new CsvGridView { Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b", "c"] };
+        var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b", "c"] };
         var window = Show(view);
         view.Focus();
         await RenderUntilAsync(window, () => view.LastFrame.TextRows == 4, "the rows");
@@ -260,7 +261,7 @@ public sealed class CsvGridSelectionTests
         string huge = new string('h', 70_000);
         using var f = await CsvFixture.OpenAsync($"name,value\nalice,\"two\nlines\"\nbob,{huge},extra\n", header: true);
         var doc = new UiThreadCheckingDocument(f.Doc);
-        var view = new CsvGridView { Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["name", "value"] };
+        var view = new CsvGridView { HasHeader = true, Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["name", "value"] };
         var bar = new CsvCellDetailsBar { GridView = view };
         var panel = new DockPanel();
         DockPanel.SetDock(bar, Dock.Bottom);
@@ -298,7 +299,7 @@ public sealed class CsvGridSelectionTests
         string longText = new string('w', 300) + "END";
         using var f = await CsvFixture.OpenAsync($"a,b\nshort,{longText}\n", header: true);
         var doc = new UiThreadCheckingDocument(f.Doc);
-        var view = new CsvGridView { Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b"] };
+        var view = new CsvGridView { HasHeader = true, Document = doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b"] };
         var window = Show(view);
         await RenderUntilAsync(window, () => view.DrawnCell(0, 1)?.Collapsed == true, "the cut cell");
 
@@ -312,6 +313,85 @@ public sealed class CsvGridSelectionTests
         Assert.Null(ToolTip.GetTip(view));
 
         Assert.Equal(0, doc.UiThreadReads);
+        window.Close();
+    });
+
+    // ---- Carried from Task 7's review ----
+
+    [Fact]
+    public void Tooltip_ClearedWhenScrolled() => HeadlessApp.RunAsync(async () =>
+    {
+        string longText = new string('w', 300);
+        var sb = new StringBuilder("a,b\n");
+        for (int r = 0; r < 200; r++) sb.Append(r).Append(',').Append(r == 0 ? longText : "x").Append('\n');
+        using var f = await CsvFixture.OpenAsync(sb.ToString(), header: true);
+        var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b"] };
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.DrawnCell(0, 1)?.Collapsed == true, "the cut cell");
+        window.MouseMove(CellPoint(view, 0, 1));
+        await RenderUntilAsync(window, () => ToolTip.GetTip(view) as string == longText, "the tooltip");
+
+        view.Viewport.ScrollRows(50);   // another cell is under the pointer now
+
+        Assert.Null(ToolTip.GetTip(view));
+        window.Close();
+    });
+
+    [Fact]
+    public void HeaderNames_FewerColumns_ClampsSelection() => HeadlessApp.RunAsync(async () =>
+    {
+        // Record 0 has 2 fields and no record has more: 5 header names make 5 columns, 2 names make 2.
+        using var f = await CsvFixture.OpenAsync("a,b\n1,2\n3,4\n", header: true);
+        var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b", "c", "d", "e"] };
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows == 2, "the rows");
+        view.Select(P(0, 1), P(1, 4), reveal: false);
+        Assert.Equal(P(1, 4), view.Selection.Caret);
+
+        view.HeaderNames = ["a", "b"];
+
+        Assert.Equal(P(0, 1), view.Selection.Anchor);
+        Assert.Equal(P(1, 1), view.Selection.Caret);
+        window.Close();
+    });
+
+    [Fact]
+    public void Copy_EmptyCell_WritesEmptyText() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await CsvFixture.OpenAsync("a,b\n1,\n", header: true);
+        var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b"] };
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows == 1, "the row");
+        var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+        await clipboard.SetTextAsync("old");
+
+        view.Select(P(0, 1), P(0, 1), reveal: false);
+        await view.CopyAsync();
+
+        Assert.Equal("", await clipboard.TryGetTextAsync() ?? "");
+        Assert.NotEqual("old", await clipboard.TryGetTextAsync());
+        window.Close();
+    });
+
+    [Fact]
+    public void Copy_RecordFarBeyondTheBudget_NotDecoded() => HeadlessApp.RunAsync(async () =>
+    {
+        // A 3 MB record with a 100-char budget: refused from its length (4 bytes per char + 1 MiB slack), unread.
+        string huge = new string('z', 3_000_000);
+        using var f = await CsvFixture.OpenAsync($"a,b\n1,{huge}\n", header: true);
+        var doc = new UiThreadCheckingDocument(f.Doc);   // counts the reads made here, on the UI thread
+        var view = new CsvGridView { HasHeader = true, Document = f.Doc, Index = f.Index, Rows = f.Rows, HeaderNames = ["a", "b"] };
+        var window = Show(view);
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows == 1, "the row");
+
+        var result = CsvGridView.BuildTsv(doc, f.Index, f.Rows, f.Rows.Version, f.Index.Version, P(0, 0), P(0, 0), 100,
+            CancellationToken.None);
+
+        Assert.True(result.TooLarge);
+        Assert.Null(result.Text);
+        Assert.Equal(0, doc.UiThreadReads);
+        Assert.Equal("1", CsvGridView.BuildTsv(f.Doc, f.Index, f.Rows, f.Rows.Version, f.Index.Version, P(0, 0), P(0, 0),
+            3_000_000, CancellationToken.None).Text);   // with room for it, copied
         window.Close();
     });
 }
