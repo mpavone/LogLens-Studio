@@ -102,6 +102,24 @@ public sealed class VisibleRecordCache : IDisposable
         return false;
     }
 
+    /// <summary>Like <see cref="TryGet"/>, but a miss schedules nothing and a hit does not touch the LRU order (for
+    /// a consumer that samples what has arrived, such as the grid's column-width estimate).</summary>
+    public bool TryPeek(long row, out CsvRecord record)
+    {
+        long rv = _rows.Version, iv = _index.Version;
+        lock (_gate)
+        {
+            if (!_disposed && rv == _rowsVersion && iv == _indexVersion
+                && _map.TryGetValue(new Key(rv, iv, row), out var node))
+            {
+                record = node.Value.Record;
+                return true;
+            }
+        }
+        record = null!;
+        return false;
+    }
+
     /// <summary>Fetches rows [<paramref name="firstRow"/>, +<paramref name="count"/>) in the background; replaces any
     /// window still waiting. At most <c>capacity</c> rows are fetched.</summary>
     public void Prefetch(long firstRow, int count) => Request(firstRow, count, merge: false, remember: true);

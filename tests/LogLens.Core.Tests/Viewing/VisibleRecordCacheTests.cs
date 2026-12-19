@@ -38,6 +38,27 @@ public sealed class VisibleRecordCacheTests
     }
 
     [Fact]
+    public async Task TryPeek_MissSchedulesNothing_HitReturnsRecord()
+    {
+        using var f = TempFile.WithText("a,b\n1,x\n2,y\n3,z\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        var rec = new RecordingDocument(doc);
+        using var index = await IndexAsync(doc);
+        using var rows = new CsvRecordRowSource(index, skipHeader: true);
+        using var cache = new VisibleRecordCache(rec, index, rows);
+
+        Assert.False(cache.TryPeek(1, out _));
+        await Task.Delay(200, Ct);
+        Assert.Empty(rec.ReadThreads);   // nothing was fetched
+        Assert.Equal(0, cache.Usage.Rows);
+
+        cache.Prefetch(0, 3);
+        await Poll.UntilAsync(() => cache.TryPeek(2, out _), "the records");
+        Assert.True(cache.TryPeek(1, out var r));
+        Assert.Equal("y", r.Cells[1].Text);
+    }
+
+    [Fact]
     public async Task NeverReadsOnCallerThread()
     {
         using var f = TempFile.WithText("a,b\n1,x\n2,y\n3,z\n");
@@ -106,9 +127,13 @@ public sealed class VisibleRecordCacheTests
         await Poll.UntilAsync(() => cache.TryGet(1, out var r) && r.Cells.Count == 2, "the records");
         Assert.True(cache.TryGet(1, out var before));
         Assert.Equal("4", before.Cells[1].Text);
+        // The grid repaints on RecordsArrived: the growth itself must raise it (not a later TryGet miss).
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        cache.RecordsArrived += (_, _) => arrived.TrySetResult();
 
         f.AppendText("5,6\n");   // the unterminated record grows: 3,45,6 -> three cells
         await doc.CheckForChangesAsync();
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         await Poll.UntilAsync(() => cache.TryGet(1, out var r) && r.Cells[1].Text == "45", "the grown record");
         Assert.True(cache.TryGet(0, out var first));
         Assert.Equal("2", first.Cells[1].Text);
@@ -117,6 +142,7 @@ public sealed class VisibleRecordCacheTests
     [Fact]
     public async Task Budget_EvictsByChars()
     {
+        // Rows of 101-102 chars; a 500-char budget holds four.
         var sb = new StringBuilder("a,b\n");
         for (int i = 0; i < 20; i++) sb.Append(i).Append(',').Append(new string('x', 100)).Append('\n');
         using var f = TempFile.WithText(sb.ToString());
@@ -124,10 +150,16 @@ public sealed class VisibleRecordCacheTests
         using var index = await IndexAsync(doc);
         using var rows = new CsvRecordRowSource(index, skipHeader: true);
         using var cache = new VisibleRecordCache(doc, index, rows, capacity: 100, maxChars: 500);
-        cache.Prefetch(0, 20);
-        await Poll.UntilAsync(() => cache.Usage.Rows > 0, "stored");
-        await Task.Delay(300, Ct);
+
+        cache.Prefetch(0, 4);
+        await Poll.UntilAsync(() => cache.Usage.Rows == 4, "rows 0-3");
+        Assert.True(cache.TryGet(0, out _));
+        Assert.True(cache.TryGet(3, out _));
+
+        cache.Prefetch(10, 4);
+        await Poll.UntilAsync(() => cache.TryGet(13, out _), "row 13");
         var (n, chars) = cache.Usage;
-        Assert.True(chars <= 500 || n == 1, $"{n} rows, {chars} chars");
+        Assert.True(chars <= 500, $"{n} rows, {chars} chars");
+        Assert.False(cache.TryGet(0, out _));   // the least recently used rows were evicted
     }
 }
