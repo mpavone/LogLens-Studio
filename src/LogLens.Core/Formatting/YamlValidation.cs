@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using LogLens.Core.Documents;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 
 namespace LogLens.Core.Formatting;
 
@@ -10,18 +11,28 @@ public readonly record struct YamlError(long Line, long Column, string Message);
 /// <summary>
 /// Checks the syntax of a YAML document in the background. Only YamlDotNet's <see cref="Parser"/> is used and its
 /// events are discarded: nothing is constructed, tags are not resolved and aliases are not expanded. After an error
-/// the parser cannot go on, so the check resumes at the next <c>---</c> line (a new document). Memory is bounded: a
-/// line longer than <see cref="MaxLineChars"/> stops the check, and only the first <see cref="MaxKeptErrors"/>
-/// errors are kept.
+/// the parser cannot go on, so the check resumes at the next <c>---</c> line (a new document), in the same read of the
+/// source. Memory and time are bounded: a line longer than <see cref="MaxLineChars"/> stops the check, nesting deeper
+/// than <see cref="MaxNestingDepth"/> levels is an error (the check resumes at the next document), and only the first
+/// <see cref="MaxKeptErrors"/> errors are kept.
+/// <para>Error lines are lines of the document: they count LFs only, as the line index does, although the parser also
+/// breaks lines at a lone CR, NEL, LS and PS; an error the parser reports at the end of the stream, after a final LF,
+/// is on the last line. Only an error reported more than <see cref="SourceTextReader.KeepChars"/> chars behind what
+/// the parser had read (the start of a huge token) keeps the parser's own line count from the start of its document,
+/// so it may drift by the lone CR, NEL, LS or PS line breaks before it.</para>
 /// </summary>
 public sealed partial class YamlValidation : IDisposable
 {
     public const int MaxKeptErrors = 1000;
     public const int MaxLineChars = 16 * 1024 * 1024;
+    internal const int MaxNestingDepth = 1000;
 
     private const double ProgressStep = 0.01;
+    private const int EventsPerCancellationCheck = 4096;
+    private const string NestingMessage = "nesting deeper than 1,000 levels";
 
     private readonly ITextDocument _document;
+    private readonly bool _completeLinesOnly;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _gate = new();
     private readonly List<YamlError> _errors = [];
@@ -31,17 +42,23 @@ public sealed partial class YamlValidation : IDisposable
     private volatile bool _complete;
     private volatile string? _stopReason;
 
-    private YamlValidation(ITextDocument document)
+    private YamlValidation(ITextDocument document, bool completeLinesOnly)
     {
         _document = document;
-        Completion = Task.Run(RunAsync);
+        _completeLinesOnly = completeLinesOnly;
+        Completion = Task.Run(Run);
     }
 
     /// <summary>Starts the check on the thread pool.</summary>
-    public static YamlValidation Start(ITextDocument document)
+    public static YamlValidation Start(ITextDocument document) => Start(document, completeLinesOnly: false);
+
+    /// <summary>Starts the check on the thread pool. <paramref name="completeLinesOnly"/>: a UTF-8 source is checked
+    /// only up to the end of its last complete line, so the partial last line of a growing (followed) document is not
+    /// reported as an error before it is complete.</summary>
+    public static YamlValidation Start(ITextDocument document, bool completeLinesOnly)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return new YamlValidation(document);
+        return new YamlValidation(document, completeLinesOnly);
     }
 
     /// <summary>Completes (never faults) when the check is done, stopped or cancelled.</summary>
@@ -68,12 +85,12 @@ public sealed partial class YamlValidation : IDisposable
     /// <summary>Cancels the check.</summary>
     public void Dispose() => _cts.Cancel();
 
-    private async Task RunAsync()
+    private void Run()
     {
         CancellationToken ct = _cts.Token;
         try
         {
-            await CheckAsync(ct).ConfigureAwait(false);
+            Check(ct);
         }
         catch (OperationCanceledException)
         {
@@ -94,65 +111,107 @@ public sealed partial class YamlValidation : IDisposable
         RaiseChanged();
     }
 
-    private async Task CheckAsync(CancellationToken ct)
+    /// <summary>One read of the source: a parser from the start, then after each error a new parser on the same reader
+    /// from the next document start.</summary>
+    private void Check(CancellationToken ct)
     {
-        long start = 0;
-        long lineBase = 0;
+        var source = new SourceText(_document) { CompleteLinesOnly = _completeLinesOnly };
+        var reader = new SourceTextReader(source, MaxLineChars, ct);
+        reader.WindowRead = () => ReportProgress(source.Progress);
+        long start = 0;      // position (chars) where the current parser began
+        long lineBase = 0;   // its line
         while (true)
         {
-            long errorLine = Parse(start, lineBase, ct);
-            if (errorLine < 0)
+            if (Parse(reader, start, lineBase, ct) is not { } error)
             {
                 _complete = true;
                 return;
             }
-            await _document.WaitForIndexAsync(ct).ConfigureAwait(false);
             // Resume at the next document start; the error line itself may be one, if it is not where this parse began.
-            long from = errorLine > lineBase ? errorLine : errorLine + 1;
-            long found = -1;
-            for (long i = from; _document.TryGetLine(i, out LineText t, maxBytes: 16); i++)
+            long from;
+            bool skipFirstLine;
+            if (error.Position < reader.HeldStart)
             {
-                if ((i & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
-                if (IsDocumentStart(t.Text))
-                {
-                    start = t.StartOffset;
-                    lineBase = i;
-                    found = i;
-                    break;
-                }
+                // Reported at the start of a huge token: no document start lies between it and what the parser read.
+                from = reader.HeldStart;
+                skipFirstLine = true;
             }
-            if (found < 0)
+            else if (error.Line > lineBase && reader.LineStartOf(error.Position) is >= 0 and var lineStart)
+            {
+                from = lineStart;
+                skipFirstLine = false;
+            }
+            else
+            {
+                from = Math.Max(start, reader.HeldStart);
+                skipFirstLine = true;
+            }
+            start = reader.SkipToDocumentStart(from, skipFirstLine);
+            if (start < 0)
             {
                 _complete = true;
                 return;
             }
+            lineBase = reader.LinesBefore(start);
         }
     }
 
-    /// <summary>Parses from <paramref name="start"/>; the 0-based line of the first error, or -1 at the end.</summary>
-    private long Parse(long start, long lineBase, CancellationToken ct)
+    private readonly record struct Stop(long Position, long Line);
+
+    /// <summary>Parses from the reader's position (<paramref name="start"/>, on line <paramref name="lineBase"/>) and
+    /// records the first error; where and on which line it is, or null at the end.</summary>
+    private Stop? Parse(SourceTextReader reader, long start, long lineBase, CancellationToken ct)
     {
-        var source = new SourceText(_document, start);
-        var reader = new SourceTextReader(source, MaxLineChars, ct);
-        reader.WindowRead = () => ReportProgress(source.Progress);
         var parser = new Parser(reader);
+        int depth = 0;
+        int events = 0;
         try
         {
             while (parser.MoveNext())
             {
+                if (++events % EventsPerCancellationCheck == 0) ct.ThrowIfCancellationRequested();
+                if (parser.Current is SequenceStart or MappingStart)
+                {
+                    if (++depth > MaxNestingDepth)
+                        return Record(reader, start, lineBase, parser.Current.Start, NestingMessage);
+                }
+                else if (parser.Current is SequenceEnd or MappingEnd) depth--;
             }
-            return -1;
+            return null;
         }
         catch (YamlException e)
         {
-            long line = e.Start.Line - 1 + lineBase;
-            AddError(new YamlError(line, e.Start.Column - 1, CleanMessage(e.Message)));
-            return line;
+            return Record(reader, start, lineBase, e.Start, CleanMessage(e.Message));
         }
     }
 
-    private static bool IsDocumentStart(string text) =>
-        text == "---" || text.StartsWith("--- ", StringComparison.Ordinal) || text.StartsWith("---\t", StringComparison.Ordinal);
+    /// <summary>Adds the error at <paramref name="mark"/> (relative to <paramref name="start"/>) with its document line
+    /// and column, from the chars the reader still holds.</summary>
+    private Stop Record(SourceTextReader reader, long start, long lineBase, Mark mark, string message)
+    {
+        long position = Math.Min(start + mark.Index, reader.HeldEnd);
+        long line, column;
+        if (position >= reader.HeldStart)
+        {
+            line = reader.LinesBefore(position);
+            long at = position;
+            // At the end of the stream after a final LF: the last line, at its end.
+            if (position == reader.HeldEnd && position > reader.HeldStart && reader.LinesBefore(position - 1) < line)
+            {
+                line--;
+                at = position - 1;
+            }
+            long lineStart = reader.LineStartOf(at);
+            column = lineStart >= 0 ? at - lineStart : mark.Column - 1;
+        }
+        else
+        {
+            line = lineBase + mark.Line - 1;
+            column = mark.Column - 1;
+        }
+        AddError(new YamlError(line, column, message));
+        return new Stop(position, line);
+    }
 
     private static string CleanMessage(string message) => PositionPrefix().Replace(message, "");
 
