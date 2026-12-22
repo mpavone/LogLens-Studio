@@ -299,4 +299,23 @@ public class CsvCellSearchTests
             lock (_gate) report(value);
         }
     }
+
+    [Fact]
+    public async Task RecordFilter_SkipsOtherRecords()
+    {
+        using var fx = await Open("id,a\n1,foo\n2,foo\n3,foo\n4,foo\n");
+        var search = new CsvCellSearch(fx.Doc, fx.Index, Literal("foo"), skipHeader: true)
+        {
+            RecordFilter = r => r is 2 or 4,
+            ChunkBytes = 8,   // several chunks
+        };
+        Assert.Equal(2, (await search.FindNextAsync(1, 0, 0, backward: false, Ct))?.Record);
+        Assert.Equal(4, (await search.FindNextAsync(3, 0, 0, backward: false, Ct))?.Record);
+        Assert.Null(await search.FindNextAsync(5, 0, 0, backward: false, Ct));
+        Assert.Equal(2, (await search.FindNextAsync(4, 0, 0, backward: true, Ct))?.Record);
+        Assert.Null(await search.FindNextAsync(2, 0, 0, backward: true, Ct));
+        var results = new FilteredRowSource();
+        await search.CollectAsync(results, null, Ct);
+        Assert.Equal([2L, 4], Enumerable.Range(0, (int)results.RowCount).Select(r => results.DocumentLine(r)));
+    }
 }

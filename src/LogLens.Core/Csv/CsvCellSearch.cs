@@ -67,6 +67,10 @@ public sealed class CsvCellSearch
         _first = skipHeader ? 1 : 0;
     }
 
+    /// <summary>Only the records for which this returns true are searched (e.g. the records a filter shows); the
+    /// others are skipped before they are decoded. Called on pool threads, in parallel; null: every record.</summary>
+    public Func<long, bool>? RecordFilter { get; init; }
+
     /// <summary>Test seam: nominal bytes of a chunk (also bounds the read buffer).</summary>
     internal long ChunkBytes { get; set; } = 8L * 1024 * 1024;
 
@@ -112,7 +116,7 @@ public sealed class CsvCellSearch
             (fromRecord, fromColumn, fromChar) = (_first, 0, 0);
         }
         if (backward && fromRecord >= count) (fromRecord, fromColumn, fromChar) = (count, int.MaxValue, 0);
-        if (fromRecord < count)
+        if (fromRecord < count && Searched(fromRecord))
         {
             var hits = Matches(ReadRecord(fromRecord), _matcher, _column);
             if (backward)
@@ -225,6 +229,8 @@ public sealed class CsvCellSearch
         return false;
     }
 
+    private bool Searched(long record) => RecordFilter is not { } filter || filter(record);
+
     private CsvRecord ReadRecord(long record) =>
         CsvRecordReader.Read(_doc, _index, record, MaxCellChars, CsvScanner.MaxRecordBytes);
 
@@ -326,6 +332,7 @@ public sealed class CsvCellSearch
                     long s = Math.Max(_index.RecordStart(record), preamble);
                     long e = Math.Max(s, _index.RecordEnd(record));
                     if (e > bufferEnd) break;
+                    if (!Searched(record)) continue;
                     var bytes = buffer.AsSpan((int)(s - bufferStart), (int)(e - s));
                     if (needle is not null && bytes.IndexOf(needle) < 0) continue;
                     var decoded = CsvRecordReader.Read(_index, record, bytes, truncated: false, _index.IsMalformed(record), MaxCellChars);
@@ -335,7 +342,7 @@ public sealed class CsvCellSearch
                 {
                     // The record does not fit the buffer, or the document shrank under the scan.
                     if (n < want) return result.MarkStale();
-                    if (Process(ReadRecord(record), mode, maxRecords, result)) return result;
+                    if (Searched(record) && Process(ReadRecord(record), mode, maxRecords, result)) return result;
                     record++;
                 }
             }

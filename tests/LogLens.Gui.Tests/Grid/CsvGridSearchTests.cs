@@ -556,4 +556,43 @@ public sealed class CsvGridSearchTests : IDisposable
         Assert.Equal(new GridPosition(0, 0), grid.Caret);
         await main.CloseAllAsync();
     });
+
+    /// <summary>Timing: one at a time, apart from the parallel tests (<see cref="SerialCollection"/>).</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Timing
+    {
+        [Fact]
+        [Trait("Category", "Timing")]
+        public async Task FindNext_UnderFilter_NotFound_ScansOnce()
+        {
+            // 1,000,000 records (~14 MB), every one matching "hidden" but none of the shown ones: a find next walks
+            // the file once, not a search per hidden hit (7 s before the fix).
+            const int Records = 1_000_000;
+            var sb = new StringBuilder("id,note\n");
+            for (int i = 0; i < Records; i++) sb.Append(i).Append(i % 1000 == 0 ? ",shown\n" : ",hidden\n");
+            using var csv = await CsvGridViewTests.CsvFixture.OpenAsync(sb.ToString(), header: true);
+            var filter = new FilteredRowSource(Enumerable.Range(0, Records / 1000).Select(k => 1L + k * 1000L).ToList());
+            var scope = new GridScope(csv.Doc, csv.Index, filter, HasHeader: true);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var outcome = await CsvGridSearch.FindAsync(scope, new Core.Search.SearchQuery("hidden"), null, column: null,
+                fromRecord: 1, fromColumn: 1, backward: false, timeout.Token);
+            sw.Stop();
+
+            Assert.Null(outcome.Hit);
+            Assert.True(sw.ElapsedMilliseconds <= TimeBudget.Ms(300), $"not found took {sw.ElapsedMilliseconds} ms");
+
+            // A shown hit is still found, past hidden ones, both ways.
+            var found = await CsvGridSearch.FindAsync(scope, new Core.Search.SearchQuery("shown"), null, column: null,
+                fromRecord: 1, fromColumn: 2, backward: false, timeout.Token);
+            Assert.Equal(1001, found.Hit?.Record);
+            Assert.Equal(1, found.Row);
+            var back = await CsvGridSearch.FindAsync(scope, new Core.Search.SearchQuery("shown"), null, column: null,
+                fromRecord: 1, fromColumn: 0, backward: true, timeout.Token);
+            Assert.True(back.Wrapped);
+            Assert.Equal(999_001, back.Hit?.Record);
+        }
+    }
 }

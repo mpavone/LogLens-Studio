@@ -49,7 +49,11 @@ internal static class CsvGridSearch
         long fromRecord, int fromColumn, bool backward, CancellationToken ct)
     {
         highlighter ??= TextMatcher.Create(query with { RegexTimeout = SearchViewModel.HighlightRegexTimeout });
-        var search = new CsvCellSearch(scope.Document, scope.Index, query, column, scope.HasHeader);
+        // Under a filter only the shown records are searched: one pass, not a search per hidden hit.
+        var search = new CsvCellSearch(scope.Document, scope.Index, query, column, scope.HasHeader)
+        {
+            RecordFilter = scope.Rows is FilteredRowSource rows ? record => Shows(rows, record) : null,
+        };
         var found = fromRecord < 0 ? null : await NextShownAsync(search, scope.Rows, fromRecord, fromColumn, backward, ct).ConfigureAwait(false);
         bool wrapped = found is null && fromRecord >= 0;
         found ??= await NextShownAsync(search, scope.Rows, backward ? long.MaxValue : 0, 0, backward, ct).ConfigureAwait(false);
@@ -58,7 +62,8 @@ internal static class CsvGridSearch
             : new FindOutcome(null, -1, wrapped, highlighter);
     }
 
-    /// <summary>The next hit on a record the rows show, with its row; hits on hidden records (a filter) are skipped.</summary>
+    /// <summary>The next hit on a record the rows show, with its row; hits on hidden records are skipped (the search's
+    /// <see cref="CsvCellSearch.RecordFilter"/> already leaves a filter's hidden records out).</summary>
     private static async Task<(CsvCellHit Hit, long Row)?> NextShownAsync(CsvCellSearch search, IRowSource rows, long record,
         int column, bool backward, CancellationToken ct)
     {
@@ -71,6 +76,12 @@ internal static class CsvGridSearch
             // Not shown: continue past the record (backward: before its first cell).
             (record, column) = backward ? (h.Record, 0) : (h.Record + 1, 0);
         }
+    }
+
+    private static bool Shows(IRowSource rows, long record)
+    {
+        long row = rows.RowOfLine(record);
+        return row >= 0 && rows.DocumentLine(row) == record;
     }
 
     /// <summary>Appends the records with a match (in <paramref name="column"/> when given) to
