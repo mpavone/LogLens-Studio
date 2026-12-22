@@ -58,19 +58,9 @@ public class CsvRecordIndexTests
     [Fact]
     public async Task Index_MatchesScanner_OnGeneratedFile()
     {
-        // TODO(Task 11): build with LogGen --format csv.
-        var sb = new StringBuilder("id,level,message,extra\n");
-        for (int i = 0; i < 10_000; i++)
-        {
-            string message = (i % 3) switch
-            {
-                0 => $"\"multi\nline {i}\r\nwith \"\"quotes\"\", and commas\"",
-                1 => $"plain message {i} with some padding to make the file larger than one mebibyte and then some more padding",
-                _ => $"\"quoted, single line {i}, padded with more text to reach the size we need\"",
-            };
-            sb.Append(i).Append(i % 7 == 0 ? ",ERROR," : ",INFO,").Append(message).Append(",extra column with padding text\n");
-        }
-        byte[] data = Encoding.UTF8.GetBytes(sb.ToString());
+        using var generated = new MemoryStream();
+        LogGen.LogGenerator.Generate(new LogGen.LogGenOptions { SizeBytes = 1_500_000, Format = LogGen.LogFormat.Csv, Seed = 5 }, generated);
+        byte[] data = generated.ToArray();
         Assert.True(data.Length > 1 << 20);
         var expected = ScanOnce(data).Records;
 
@@ -80,7 +70,7 @@ public class CsvRecordIndexTests
         using (index)
         {
             Assert.True(index.IsComplete);
-            Assert.Equal(10_001, expected.Count);
+            Assert.True(expected.Count > 1_000);
             Assert.Equal(expected.Count, index.RecordCount);
             Assert.Equal(data.Length, index.IndexedBytes);
             for (int r = 0; r < expected.Count; r++)
@@ -90,9 +80,10 @@ public class CsvRecordIndexTests
                 Assert.Equal(expected[r].Fields, index.FieldCount(r));
                 Assert.False(index.IsMalformed(r));
             }
-            Assert.Equal(4, index.MaxFieldCount);
+            Assert.Equal(5, index.MaxFieldCount);
             Assert.Equal(1, index.RecordAtOffset(expected[1].Start));
-            Assert.Equal(3, index.RecordAtOffset(expected[3].Start + 12)); // inside the multi-line cell
+            long multi = Enumerable.Range(0, expected.Count).First(r => expected[r].Next - expected[r].Start > 200 && Encoding.UTF8.GetString(data, (int)expected[r].Start, (int)(expected[r].Next - expected[r].Start)).Contains("\n   at "));
+            Assert.Equal(multi, index.RecordAtOffset(expected[(int)multi].Start + 12 + 100)); // inside the multi-line cell
             Assert.Equal(-1, index.RecordAtOffset(data.Length));
         }
     }

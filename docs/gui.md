@@ -237,7 +237,7 @@ reloaded or rotated during the export, nothing is written and you are told why.
 
 JSON, JSON Lines and XML files are often written compact, on one huge line. LogLens Studio can show them
 **formatted**: indented, one value or element per line, coloured. It is a view only: the file on disk is never
-changed. YAML and CSV are not formatted yet.
+changed. CSV and TSV files are shown as a table (see [CSV grid](#csv-grid)); YAML is not formatted yet.
 
 ### Turning the feature on and off
 
@@ -312,6 +312,60 @@ copies the formatted payload (not over 64 MB); ✕ closes the panel. A line with
   the formatted view off and on again reuses it instead of formatting again.
 - Format Line reads at most 16 Mi characters of a line.
 
+## CSV grid
+
+CSV and TSV files can be shown as a table instead of text. The grid reads the file directly (the file is never
+changed, no copy is made), so a file of several GiB opens at once and the records are indexed in the background.
+
+### Switching
+
+- **View › Formatted View** (Ctrl+Shift+B) or a click on the format label in the status bar (`CSV ,`, `TSV`, ...)
+  switches the selected CSV/TSV tab between the text and the grid. It stays the same tab; the title gets the suffix
+  ` · grid`. The place you were reading is kept in both directions, also when records contain line breaks.
+- While the file is indexed, the status bar shows *"Indexing records N%"*; the grid is usable from the first
+  records. Then it shows `record n / m`.
+- With **View › Enable Formatted View** unchecked there is no grid and nothing of it is shown.
+
+### Reading the table
+
+- The first column is the row number. Rows are **data rows, 1-based**: the header row, when there is one, is not
+  counted. Without a header, the columns are named A, B, ... Z, AA, AB, ...
+- Numbers are right-aligned, text left-aligned (a decimal comma counts as a number when the delimiter is `;`).
+  Line breaks inside a cell are shown as `↵`, text wider than its column is cut with `…`. Column widths follow the
+  header and the first 1,000 records (4 to 60 characters). Cells are cut at 4,096 characters in the grid; the
+  details bar and the tooltip show the whole cell up to 64 KiB.
+- A row with a different number of fields than the header is marked with a warning sign (tooltip *"{n} fields,
+  header has {m}"*); extra fields get unnamed columns. A quoted field that does not close within 1 MiB, or a record
+  longer than 16 MiB, ends at the next line break and is marked *"Malformed record"*; later records are not affected.
+- Keys: arrows, Tab / Shift+Tab, Page Up / Page Down, Home / End (row start / end), Ctrl+Home / Ctrl+End, Shift
+  extends the selection, Ctrl+A selects all. **Ctrl+C** copies the selection as TSV, quoted as Excel expects when a
+  cell holds a tab, quote or line break, so it pastes straight into a spreadsheet.
+
+### Dialect bar
+
+The bar above the grid sets how the file is read; the choices apply at once and last while the tab is open.
+
+- **Delimiter**: `,`, `;`, Tab, `|` or Custom (one character). **Quote**: `"`, `'` or None.
+- **Header row**: whether the first record names the columns. Detected when the file is opened.
+- **Encoding**: Auto, UTF-8, UTF-16 LE, UTF-16 BE, Windows-1252, ISO-8859-1. Changing it reopens the file (the tab
+  is replaced in place and keeps the place and the dialect).
+
+### Search, filter and go to
+
+- The search bar works in the grid: **F3 / Shift+F3** go from cell to cell (wrapping at the end), and the
+  column chooser next to the text limits the search to one column (**All columns** by default).
+- **Filter** shows only the matching records. **Find all** lists *"Record {n}"* items with a preview (double-click
+  or Enter selects the matching cell) and the summary *"{n} matching records"* (*"1 matching record"*).
+- **Go › Go to Line…** (Ctrl+G) asks for a data row number. When the filter hides that row, the grid goes to the
+  nearest shown one and says so. **Go › Go to Column…** (Ctrl+Shift+G) takes a header name, a column letter or the
+  start of a name; if there is none, the status bar says *"No column named {text}"*.
+
+### Export
+
+**File › Export…** writes the records of the selection (a single selected cell exports its row), or all records of
+the filter when one is shown. The header comes first when the header row is on. The file is UTF-8 without a byte
+order mark, the suggested name is `<name>-export.csv`, and the status bar says *"Exported N row(s)"*.
+
 ## Settings
 
 Settings are stored in `settings.json` in the per-user configuration folder:
@@ -371,7 +425,8 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Go to line | Ctrl+G |
 | Toggle bookmark | Ctrl+F2 |
 | Next / previous bookmark | F2 / Shift+F2 |
-| Formatted view on / off | Ctrl+Shift+B |
+| Formatted view / CSV grid on / off | Ctrl+Shift+B |
+| Go to column (CSV grid) | Ctrl+Shift+G |
 | Format Line | Ctrl+Shift+J |
 | Reformat | F5 |
 | Next format error | F8 |

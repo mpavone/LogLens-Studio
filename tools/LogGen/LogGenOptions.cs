@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace LogGen;
 
-public enum LogFormat { Plain, Log4Net, Json, JsonDoc, Jsonl, XmlDoc }
+public enum LogFormat { Plain, Log4Net, Json, JsonDoc, Jsonl, XmlDoc, Csv }
 
 public enum LogLineEnding { Lf, Crlf }
 
@@ -24,6 +24,9 @@ public sealed record LogGenOptions
 
     /// <summary>json-doc only: writes the whole document on one line, without a line break at the end.</summary>
     public bool SingleLine { get; init; }
+
+    /// <summary>csv only: the field delimiter (',', ';' or a tab).</summary>
+    public char Delimiter { get; init; } = ',';
 
     /// <summary>Parses "123", "512KB", "10MB", "1.5GB", "1TB" (binary units, case-insensitive).</summary>
     public static long ParseSize(string text)

@@ -5,7 +5,7 @@ namespace LogGen;
 /// <summary>
 /// Writes a deterministic synthetic log (ASCII content): timestamped records at DEBUG/INFO/WARN/ERROR,
 /// about 5 % ERROR records followed by a 3–10 line .NET stack trace (one escaped field in JSON),
-/// optional 1 MiB lines, and a final marker line (<see cref="EndMarker"/>) ending with a line break.
+/// optional 1 MiB lines (CSV: one record per event, the stack trace inside the quoted message), and a final marker line (<see cref="EndMarker"/>) ending with a line break.
 /// </summary>
 public sealed class LogGenerator
 {
@@ -104,6 +104,13 @@ public sealed class LogGenerator
                 : "<?xml version=\"1.0\" encoding=\"utf-8\"?>");
             Append(_newLine);
             Append("<log>");
+            Append(_newLine);
+        }
+
+        if (_options.Format == LogFormat.Csv)
+        {
+            char d = _options.Delimiter;
+            Append("time" + d + "level" + d + "thread" + d + "logger" + d + "message");
             Append(_newLine);
         }
 
@@ -206,6 +213,29 @@ public sealed class LogGenerator
             return;
         }
 
+        if (_options.Format == LogFormat.Csv)
+        {
+            char d = _options.Delimiter;
+            AppendTimestamp(' ', '.');
+            Append(d);
+            Append(level);
+            Append(d);
+            AppendNumber(thread, 1);
+            Append(d);
+            Append(logger);
+            Append(d);
+            int fieldStart = _charCount;
+            timeout = AppendMessage(level);
+            if (level == "ERROR")
+            {
+                Append(_newLine);
+                AppendStackTrace(timeout, _newLine);
+            }
+            QuoteFieldIfNeeded(fieldStart, d);
+            Append(_newLine);
+            return;
+        }
+
         if (_options.Format == LogFormat.Log4Net)
         {
             AppendTimestamp(' ', ',');
@@ -231,6 +261,19 @@ public sealed class LogGenerator
             AppendStackTrace(timeout, _newLine);
             Append(_newLine);
         }
+    }
+
+    /// <summary>Wraps the field written since <paramref name="start"/> in quotes (doubling any quote) when it holds the delimiter, a quote or a line break.</summary>
+    private void QuoteFieldIfNeeded(int start, char delimiter)
+    {
+        var field = _chars.AsSpan(start, _charCount - start);
+        if (field.IndexOfAny(delimiter, '"', '\n') < 0 && field.IndexOf('\r') < 0) return;
+        string text = field.ToString();
+        _written -= (long)text.Length * _unitSize;
+        _charCount = start;
+        Append('"');
+        Append(text.Replace("\"", "\"\""));
+        Append('"');
     }
 
     /// <summary>Appends a message for <paramref name="level"/>; true when it reports a timeout.</summary>
@@ -293,12 +336,13 @@ public sealed class LogGenerator
                         Append(" ms");
                         break;
                     case 1:
-                        Append("User user");
+                        Append(_options.Format == LogFormat.Csv ? "User \"user" : "User user");
                         AppendNumber(Next(5000), 1);
-                        Append(" logged in from 10.0.");
+                        Append(_options.Format == LogFormat.Csv ? "\" logged in from 10.0." : " logged in from 10.0.");
                         AppendNumber(Next(256), 1);
                         Append(".");
                         AppendNumber(Next(256), 1);
+                        if (_options.Format == LogFormat.Csv) Append(", new session");
                         break;
                     default:
                         Append("Processed batch ");
