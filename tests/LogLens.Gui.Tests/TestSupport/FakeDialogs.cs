@@ -26,6 +26,16 @@ internal sealed class FakeDialogs : IAppDialogs
         return Task.FromResult(LineAnswer);
     }
 
+    /// <summary>The Go to Column answer (null = cancelled).</summary>
+    public string? ColumnAnswer { get; set; }
+    public int ColumnQuestions { get; private set; }
+
+    public Task<string?> AskColumnAsync()
+    {
+        ColumnQuestions++;
+        return Task.FromResult(ColumnAnswer);
+    }
+
     /// <summary>The save picker's answer (null = cancelled).</summary>
     public string? ExportTarget { get; set; }
     public List<(string SuggestedName, string? Folder)> ExportQuestions { get; } = [];

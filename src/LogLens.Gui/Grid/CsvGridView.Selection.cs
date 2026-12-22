@@ -159,7 +159,16 @@ public sealed partial class CsvGridView
     /// <summary>The 1-based data row number shown for <paramref name="row"/> (M4/M10): its record, less the header,
     /// plus one — under a filter, view rows and data rows differ.</summary>
     internal long DataRowNumber(long row) =>
-        Rows?.DocumentLine(row) is >= 0 and var record ? record - (HasHeader ? 1 : 0) + 1 : row + 1;
+        Rows?.DocumentLine(row) is >= 0 and var record ? DataRowOfRecord(record, HasHeader) : row + 1;
+
+    /// <summary>The 1-based data row number of <paramref name="record"/> (M4/M10): the record less the header, plus
+    /// one. Every row number the user sees — row-number column, details bar, status, find all, go to row — comes
+    /// from here.</summary>
+    internal static long DataRowOfRecord(long record, bool hasHeader) => record - (hasHeader ? 1 : 0) + 1;
+
+    /// <summary>The record of 1-based data row <paramref name="dataRow"/> (the inverse of
+    /// <see cref="DataRowOfRecord"/>).</summary>
+    internal static long RecordOfDataRow(long dataRow, bool hasHeader) => dataRow - 1 + (hasHeader ? 1 : 0);
 
     /// <summary>The header name of <paramref name="column"/>, or its letter when the header has no (or an empty) name
     /// for it.</summary>

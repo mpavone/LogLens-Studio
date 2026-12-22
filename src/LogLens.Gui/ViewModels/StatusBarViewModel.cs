@@ -81,6 +81,11 @@ public partial class StatusBarViewModel : ObservableObject
         _ => null,
     };
 
+    /// <summary>The status bar text of a CSV dialect in use (the grid's): "TSV" for a tab, else "CSV" and the
+    /// delimiter.</summary>
+    public static string LabelFor(LogLens.Core.Csv.CsvDialect dialect) =>
+        dialect.Delimiter == '\t' ? "TSV" : "CSV " + dialect.Delimiter;
+
     /// <summary>Reads the document's current state (cheap: no I/O).</summary>
     public void Update(LogDocument doc, bool follow)
     {

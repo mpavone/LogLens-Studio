@@ -6,15 +6,16 @@ using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 using LogLens.Core.Viewing;
 using LogLens.Gui.Grid;
+using LogLens.Gui.TextView;
 
 namespace LogLens.Gui.ViewModels;
 
 /// <summary>
 /// The CSV grid of a tab (its grid mode): the record index of the tab's document in the tab's dialect, the rows (the
-/// data records), the header names and the grid's place (top row, caret). A delimiter or quote change rebuilds the
-/// index (the old one is disposed); the header choice only changes the rows and the names (M3). The header names are
-/// read from record 0 on the thread pool, once the index has it. Members are used on the UI thread; the index's
-/// events are marshalled to it.
+/// data records, or a filter's matching records), the header names and the grid's place (top row, caret). A delimiter
+/// or quote change rebuilds the index (the old one is disposed); the header choice only changes the rows and the names
+/// (M3); either drops the filter. The header names are read from record 0 on the thread pool, once the index has it.
+/// Members are used on the UI thread; the index's events are marshalled to it.
 /// </summary>
 public sealed class CsvGridViewModel : ObservableObject, IDisposable
 {
@@ -38,6 +39,8 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     private readonly Dispatcher _dispatcher;
     private CsvRecordIndex _index;
     private CsvRecordRowSource _rows;
+    private FilteredRowSource? _filter;   // the records shown instead of _rows, if any
+    private long _heldRecord = -1;        // the caret's record while an empty filter is shown
     private CsvDialect _dialect;
     private IReadOnlyList<string>? _headerNames;
     private string _delimiterChoice;
@@ -83,8 +86,19 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>The data records (the header record skipped when <see cref="CsvDialect.HasHeader"/>).</summary>
-    public IRowSource Rows => _rows;
+    /// <summary>The rows shown: the data records (the header record skipped when <see cref="CsvDialect.HasHeader"/>),
+    /// or the filter's matching records (<see cref="SetFilter"/>). <see cref="IRowSource.DocumentLine"/> is a record
+    /// index either way.</summary>
+    public IRowSource Rows => (IRowSource?)_filter ?? _rows;
+
+    /// <summary>A filter is shown (<see cref="SetFilter"/>).</summary>
+    public bool IsFiltered => _filter is not null;
+
+    /// <summary>Data records indexed so far (the header excluded).</summary>
+    public long DataRowCount => Math.Max(0, Index.RecordCount - (Dialect.HasHeader ? 1 : 0));
+
+    /// <summary>Columns of the grid: the header names or the most fields of a record, whichever is more.</summary>
+    public int ColumnCount => Math.Max(HeaderNames?.Count ?? 0, Index.MaxFieldCount);
 
     /// <summary>The header record's cells; null without a header (the grid shows letters) or until it is read.</summary>
     public IReadOnlyList<string>? HeaderNames
@@ -120,6 +134,18 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
 
     /// <summary>Raised (UI thread) when the view should show this row at the top.</summary>
     public event EventHandler<long>? ScrollToRowRequested;
+
+    /// <summary>Raised (UI thread) when the view should select a cell (a search match, a find-all result, a go-to,
+    /// the filter toggled) and scroll to it; <see cref="Caret"/> already holds it.</summary>
+    public event EventHandler<GridSelection>? SelectionRequested;
+
+    /// <summary>Raised (UI thread) before a new dialect is applied: work on the current index or rows (a place
+    /// being mapped, a go-to, a search) should stop.</summary>
+    public event EventHandler? DialectChanging;
+
+    /// <summary>Raised (UI thread) once a new dialect is applied: the rows (and, for a delimiter or quote, the index)
+    /// were replaced and the filter dropped.</summary>
+    public event EventHandler? DialectApplied;
 
     // ---- Dialect bar ----
 
@@ -198,6 +224,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     {
         ArgumentNullException.ThrowIfNull(dialect);
         if (IsDisposed || dialect == Dialect) return;
+        DialectChanging?.Invoke(this, EventArgs.Empty);
         Message = null;
         var oldRows = _rows;
         if (dialect.Delimiter == Dialect.Delimiter && dialect.Quote == Dialect.Quote)
@@ -209,6 +236,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
             RequestHeader();
             if (topRecord >= 0) ShowRecordAtTop(topRecord);
             else ShowRowAtTop(0);
+            DialectApplied?.Invoke(this, EventArgs.Empty);
             return;
         }
         CsvRecordIndex index;
@@ -237,6 +265,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         RequestHeader();
         Caret = default;
         ShowRowAtTop(0);
+        DialectApplied?.Invoke(this, EventArgs.Empty);
         await Task.Run(oldIndex.Dispose).ConfigureAwait(true);   // may wait for its run to stop
     }
 
@@ -249,12 +278,39 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasHeader));
     }
 
+    /// <summary>New data rows (a dialect change): the filter, made over the old ones, is dropped.</summary>
     private void ReplaceRows(CsvRecordRowSource rows)
     {
         _rows = rows;
+        _filter = null;
+        _heldRecord = -1;
         OnPropertyChanged(nameof(Rows));
+        OnPropertyChanged(nameof(IsFiltered));
         RaiseStatusChanged();
     }
+
+    // ---- Filter ----
+
+    /// <summary>Shows only <paramref name="filter"/>'s records (record indices in order, as find all collects them),
+    /// or all the data records again (null). The caret's record stays selected and in view (centered) when shown, else
+    /// the nearest shown record after it (the last one when none follows); leaving an empty filter (still searching,
+    /// or nothing found) uses the record held when it was entered.</summary>
+    public void SetFilter(FilteredRowSource? filter)
+    {
+        if (ReferenceEquals(filter, _filter)) return;
+        var old = Rows;
+        long count = old.RowCount;
+        long record = count == 0 ? _heldRecord : old.DocumentLine(Math.Clamp(Caret.Row, 0, count - 1));
+        _filter = filter;
+        var rows = Rows;
+        _heldRecord = rows.RowCount == 0 ? record : -1;
+        OnPropertyChanged(nameof(Rows));
+        OnPropertyChanged(nameof(IsFiltered));
+        long row = record < 0 ? 0 : rows.RowOfLine(record);
+        if (row < 0) row = Math.Max(0, rows.RowCount - 1);
+        Select(new GridPosition(row, Caret.Column), ScrollAlign.Center);
+    }
+
 
     private CsvRecordIndex StartIndex(CsvDialect dialect)
     {
@@ -283,6 +339,115 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         RaiseStatusChanged();
     }
 
+    /// <summary>Selects the cell <paramref name="caret"/> (view rows) and asks the view to scroll it into view as
+    /// <paramref name="align"/> says (a view bound later restores <see cref="Caret"/>).</summary>
+    internal void Select(GridPosition caret, ScrollAlign align)
+    {
+        Caret = caret;
+        RaiseStatusChanged();
+        SelectionRequested?.Invoke(this, new GridSelection(caret, caret, align));
+    }
+
+    /// <summary>The state a search on the thread pool works on (<see cref="CsvGridSearch"/>).</summary>
+    internal GridScope Scope() => new(Document, Index, Rows, Dialect.HasHeader);
+
+    /// <summary>The header name of <paramref name="column"/>, or its letter without one (as the grid's header shows).</summary>
+    internal string ColumnName(int column) =>
+        HeaderNames is { } names && column < names.Count && names[column].Length > 0 ? names[column] : CsvColumns.Name(column);
+
+    // ---- Go to ----
+
+    /// <summary>Selects column A of 1-based data row <paramref name="dataRow"/> (M4: the header is not a row),
+    /// centered; a row the index has not reached yet is gone to once it has (cancel with <paramref name="ct"/>). Beyond
+    /// the last row: the last row; under a filter: the nearest shown record at or after it (else the last shown).
+    /// Completes with true once the caret moved, false when cancelled, rebuilt meanwhile or without rows.</summary>
+    internal async Task<bool> GoToRowAsync(long dataRow, CancellationToken ct)
+    {
+        var index = Index;
+        long record = CsvGridView.RecordOfDataRow(Math.Max(1, dataRow), Dialect.HasHeader);
+        if (record >= index.RecordCount && !index.IsComplete)
+        {
+            try
+            {
+                await Task.Run(() => WaitForRecordAsync(index, record, ct), ct);
+            }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+            {
+                return false;
+            }
+        }
+        if (ct.IsCancellationRequested || IsDisposed || !ReferenceEquals(index, Index)) return false;
+        var rows = Rows;
+        long count = rows.RowCount;
+        if (count == 0) return false;
+        long row = rows.RowOfLine(Math.Min(record, index.RecordCount - 1));
+        if (row < 0) row = count - 1;
+        Select(new GridPosition(row, 0), ScrollAlign.Center);
+        return true;
+    }
+
+    /// <summary>Selects <paramref name="column"/> in the caret's row and scrolls to it.</summary>
+    internal void GoToColumn(int column) =>
+        Select(new GridPosition(Math.Clamp(Caret.Row, 0, Math.Max(0, Rows.RowCount - 1)), column), ScrollAlign.MinimalReveal);
+
+    /// <summary>The column <paramref name="text"/> names, case-insensitively: a header name, else a column letter
+    /// (A, B, … AA) within the columns, else the first header name starting with it; null when none.</summary>
+    internal int? FindColumn(string text)
+    {
+        string name = text.Trim();
+        if (name.Length == 0) return null;
+        var names = HeaderNames ?? [];
+        for (int c = 0; c < names.Count; c++)
+            if (string.Equals(names[c].Trim(), name, StringComparison.OrdinalIgnoreCase)) return c;
+        if (ColumnOfLetters(name) is { } letter && letter < ColumnCount) return letter;
+        for (int c = 0; c < names.Count; c++)
+            if (names[c].Trim().StartsWith(name, StringComparison.OrdinalIgnoreCase)) return c;
+        return null;
+    }
+
+    /// <summary>The 0-based column of a spreadsheet name (A = 0, Z = 25, AA = 26; any case); null when not one.</summary>
+    internal static int? ColumnOfLetters(string name)
+    {
+        if (name.Length is 0 or > 6) return null;   // ZZZZZZ is past any grid
+        int n = 0;
+        foreach (char ch in name)
+        {
+            char upper = char.ToUpperInvariant(ch);
+            if (upper is < 'A' or > 'Z') return null;
+            n = n * 26 + (upper - 'A' + 1);
+        }
+        return n - 1;
+    }
+
+    /// <summary>Thread pool: completes once <paramref name="index"/> has <paramref name="record"/> or is complete.</summary>
+    internal static async Task WaitForRecordAsync(CsvRecordIndex index, long record, CancellationToken ct)
+    {
+        while (true)
+        {
+            var changed = IndexChangedAsync(index, ct);   // subscribed before the check: no change is missed
+            if (index.RecordCount > record || index.IsComplete) return;
+            await changed.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Completes at the index's next <see cref="CsvRecordIndex.Changed"/> or <see cref="CsvRecordIndex.Rebuilt"/>
+    /// (cancelled with <paramref name="ct"/>).</summary>
+    internal static Task IndexChangedAsync(CsvRecordIndex index, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler handler = (_, _) => tcs.TrySetResult();
+        index.Changed += handler;
+        index.Rebuilt += handler;
+        var registration = ct.Register(() => tcs.TrySetCanceled(ct));
+        _ = tcs.Task.ContinueWith(_ =>
+        {
+            index.Changed -= handler;
+            index.Rebuilt -= handler;
+            registration.Dispose();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return tcs.Task;
+    }
+
     /// <summary>The record at the top of the grid; -1 without rows.</summary>
     internal long TopRecord()
     {
@@ -308,7 +473,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     {
         var index = Index;
         if (!index.IsComplete) return IndexingText(index.IndexedBytes, Document.ByteLength);
-        long rows = Math.Max(0, index.RecordCount - (Dialect.HasHeader ? 1 : 0));
+        long rows = DataRowCount;
         long n = rows == 0 ? 0 : DataRowNumber(Math.Clamp(Caret.Row, 0, Math.Max(0, Rows.RowCount - 1)));
         return string.Create(CultureInfo.InvariantCulture, $"record {n:N0} / {rows:N0}");
     }
@@ -318,9 +483,9 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         string.Create(CultureInfo.InvariantCulture,
             $"Indexing records {(length <= 0 ? 0 : (int)Math.Clamp(indexed * 100.0 / length, 0, 99))}%");
 
-    /// <summary>The 1-based data row number of view row <paramref name="row"/> (M4): its record less the header.</summary>
+    /// <summary>The 1-based data row number of view row <paramref name="row"/> (M4/M10): its record less the header.</summary>
     internal long DataRowNumber(long row) =>
-        Rows.DocumentLine(row) is >= 0 and var record ? record - (Dialect.HasHeader ? 1 : 0) + 1 : row + 1;
+        Rows.DocumentLine(row) is >= 0 and var record ? CsvGridView.DataRowOfRecord(record, Dialect.HasHeader) : row + 1;
 
     private void RaiseStatusChanged() => StatusChanged?.Invoke(this, EventArgs.Empty);
 
@@ -396,3 +561,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         index.Dispose();
     }
 }
+
+/// <summary>A selection the view should make: <paramref name="Anchor"/> to <paramref name="Caret"/> (view rows),
+/// scrolled into view as <paramref name="Align"/> says.</summary>
+public readonly record struct GridSelection(GridPosition Anchor, GridPosition Caret, ScrollAlign Align);

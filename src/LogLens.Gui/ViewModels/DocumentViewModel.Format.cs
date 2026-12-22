@@ -26,7 +26,7 @@ public partial class DocumentViewModel
 
     partial void OnFormatChanged(FormatDetection? value)
     {
-        Status.FormatLabel = StatusBarViewModel.LabelFor(value);
+        UpdateFormatLabel();
         OnGridFormatChanged(value);
     }
 

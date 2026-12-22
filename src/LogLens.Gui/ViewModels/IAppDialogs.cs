@@ -8,6 +8,10 @@ public interface IAppDialogs
 {
     Task<IReadOnlyList<string>> PickFilesToOpenAsync();
     Task<long?> AskLineNumberAsync(long knownLines, bool indexing);
+
+    /// <summary>Asks a column of the CSV grid: a header name or a column letter (Go › Go to Column…); null when
+    /// cancelled.</summary>
+    Task<string?> AskColumnAsync();
     Task<FontChoice?> AskFontAsync(FontChoice current);
 
     /// <summary>Asks for a folder (the platform's folder picker): a local path, or null when cancelled.</summary>

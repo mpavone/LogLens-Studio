@@ -9,7 +9,8 @@ namespace LogLens.Gui.ViewModels;
 /// Find all and the filtered view of a tab: <see cref="RunFindAllCommand"/> searches with the search bar's query,
 /// <see cref="FilterEnabled"/> swaps <see cref="Rows"/> between all lines and the matching lines (the gutter keeps the
 /// real line numbers; a JSON Lines formatted view shows the whole records of the matching lines), keeping the current
-/// line in view and the selection where its line is shown.
+/// line in view and the selection where its line is shown. In grid mode find all collects the matching records and the
+/// filter shows them in the grid (<see cref="CsvGridViewModel.SetFilter"/>), keeping the caret's record.
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -35,18 +36,19 @@ public partial class DocumentViewModel
             }
             _filterEnabled = value;
             OnPropertyChanged();
-            ShowRows(value ? FilterRows(FindAll.Results!) : _documentRows);
+            if (IsGridView && Grid is { } grid) grid.SetFilter(value ? FindAll.Results : null);
+            else ShowRows(value ? FilterRows(FindAll.Results!) : _documentRows);
             UpdateCanExport();
         }
     }
 
     /// <summary>View › Filtered View: toggles <see cref="FilterEnabled"/> (refused without results).</summary>
-    [RelayCommand(CanExecute = nameof(IsTextView))]
+    [RelayCommand]
     private void ToggleFilter() => FilterEnabled = !FilterEnabled;
 
     /// <summary>Find all with the search bar's query (Alt+Enter, the bar's "Find all" button); an empty pattern opens
-    /// the bar instead.</summary>
-    [RelayCommand(CanExecute = nameof(IsTextView), AllowConcurrentExecutions = true)]
+    /// the bar instead. In grid mode, in the column of the bar's column chooser.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task RunFindAll()
     {
         if (Search.CurrentQuery() is not { } query)
@@ -54,7 +56,7 @@ public partial class DocumentViewModel
             Search.OpenCommand.Execute(null);
             return Task.CompletedTask;
         }
-        return FindAll.RunAsync(query);
+        return FindAll.RunAsync(query, Search.Column);
     }
 
     /// <summary>Swaps the rows shown. The current line — the caret's when it is on the page, else the top row's — stays
@@ -123,9 +125,13 @@ public partial class DocumentViewModel
         {
             _filterEnabled = false;
             OnPropertyChanged(nameof(FilterEnabled));
-            var old = Rows;
-            Rows = _documentRows;
-            Release(old);
+            if (IsGridView) Grid?.SetFilter(null);
+            else
+            {
+                var old = Rows;
+                Rows = _documentRows;
+                Release(old);
+            }
         }
         FindAll.Clear();
     }
@@ -136,6 +142,9 @@ public partial class DocumentViewModel
         if (e.PropertyName is nameof(SearchViewModel.Pattern) or nameof(SearchViewModel.Regex)
             or nameof(SearchViewModel.MatchCase) or nameof(SearchViewModel.WholeWord))
             FindAll.Cancel();
+        // Grid mode: another column is another query (the choices being remade keep the same one).
+        else if (e.PropertyName == nameof(SearchViewModel.SelectedColumnIndex) && FindAll.Column != Search.Column)
+            FindAll.Cancel();
     }
 
     private void OnFindAllPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -145,8 +154,9 @@ public partial class DocumentViewModel
         {
             case nameof(FindAllViewModel.Results) when _filterEnabled:
                 // New results replace the filtered rows (a new numbering); none: back to all lines.
-                if (FindAll.Results is { } results) ShowRows(FilterRows(results));
-                else FilterEnabled = false;
+                if (FindAll.Results is not { } results) FilterEnabled = false;
+                else if (IsGridView && Grid is { } grid) grid.SetFilter(results);
+                else ShowRows(FilterRows(results));
                 break;
             case nameof(FindAllViewModel.IsOpen) when !FindAll.IsOpen:
                 FilterEnabled = false;   // the panel holds the filter toggle

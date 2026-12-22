@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
@@ -11,7 +12,9 @@ namespace LogLens.Gui.ViewModels;
 /// line of the top record's start, both computed on the thread pool, waiting (cancellably) for the index that has not
 /// reached the place yet. The grid, with its record index and the dialect bar's choices, is kept while the tab is
 /// open (toggling back is instant); it goes with the feature switched off, a format that is no longer CSV/TSV, or
-/// the tab. Search, find all, the filter, go to, export and bookmarks are off in grid mode (Tasks 9/10 route them).
+/// the tab. In grid mode the search bar, find all, the filter and go to work on the grid (Task 9; find-all results
+/// and the filter are dropped when switching, lines and records being different results); export and bookmarks are
+/// off (Task 10 routes export).
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -20,6 +23,7 @@ public partial class DocumentViewModel
     private CsvGridViewModel? _grid;
     private CancellationTokenSource? _gridPosition;   // the place being mapped between the views, if any
     private bool _gridPositionToGrid;                 // ... and its direction
+    private CancellationTokenSource? _gridGoTo;       // a go to row waiting for the index, if any
 
     /// <summary>The grid of this tab once shown (kept while the tab is open); null before, and after the feature was
     /// switched off or the format stopped being CSV/TSV.</summary>
@@ -40,8 +44,7 @@ public partial class DocumentViewModel
     /// <summary>Completes when the place mapped last between the text and the grid is shown (tests).</summary>
     internal Task GridPositionReady { get; private set; } = Task.CompletedTask;
 
-    /// <summary>The text view is shown: search, find all, the filter, go to, export and bookmarks work (Tasks 9/10
-    /// route them to the grid).</summary>
+    /// <summary>The text view is shown: export and bookmarks work (Task 10 routes export to the grid).</summary>
     private bool IsTextView() => !IsGridView;
 
     internal static bool IsCsv(FormatDetection? format) => format?.Format is DocumentFormat.Csv or DocumentFormat.Tsv;
@@ -67,7 +70,6 @@ public partial class DocumentViewModel
         }
         CancelGridPosition();
         long line = TopLine;
-        Search.CloseCommand.Execute(null);
         IsGridView = true;
         if (Follow) grid.ShowRowAtTop(long.MaxValue);
         else GridPositionReady = topRecord is { } record ? ShowRecordWhenIndexedAsync(grid, record) : MapToGridAsync(grid, line);
@@ -93,7 +95,7 @@ public partial class DocumentViewModel
         CancelGridPosition();
         if (Grid is not { } grid) return;
         Grid = null;
-        grid.StatusChanged -= OnGridStatusChanged;
+        Unsubscribe(grid);
         _ = Task.Run(grid.Dispose);
     }
 
@@ -110,16 +112,28 @@ public partial class DocumentViewModel
     {
         var grid = new CsvGridViewModel(Document, dialect, EncodingChoice);
         grid.StatusChanged += OnGridStatusChanged;
+        grid.PropertyChanged += OnGridPropertyChanged;
+        grid.DialectChanging += OnGridDialectChanging;
+        grid.DialectApplied += OnGridDialectApplied;
         return grid;
+    }
+
+    private void Unsubscribe(CsvGridViewModel grid)
+    {
+        grid.StatusChanged -= OnGridStatusChanged;
+        grid.PropertyChanged -= OnGridPropertyChanged;
+        grid.DialectChanging -= OnGridDialectChanging;
+        grid.DialectApplied -= OnGridDialectApplied;
     }
 
     partial void OnIsGridViewChanged(bool value)
     {
         Title = value ? _baseTitle + GridTitleSuffix : _baseTitle;
         IsFormatted = value;   // View › Formatted View is checked in grid mode
-        Search.IsEnabled = !value;
-        RunFindAllCommand.NotifyCanExecuteChanged();
-        ToggleFilterCommand.NotifyCanExecuteChanged();
+        CancelGoToLine();
+        Search.Cancel();
+        Search.Grid = value ? Grid : null;
+        DropResultsOfOtherMode(value ? Grid : null);
         ToggleBookmarkCommand.NotifyCanExecuteChanged();
         NextBookmarkCommand.NotifyCanExecuteChanged();
         PreviousBookmarkCommand.NotifyCanExecuteChanged();
@@ -128,6 +142,108 @@ public partial class DocumentViewModel
         CopyCommand.NotifyCanExecuteChanged();
         UpdateCanExport();
         UpdateGridStatus();
+        UpdateFormatLabel();
+    }
+
+    /// <summary>Text ↔ grid: the find-all results (lines, or records) and the filter of the other view are dropped;
+    /// find all then runs on <paramref name="grid"/> (null: the text).</summary>
+    private void DropResultsOfOtherMode(CsvGridViewModel? grid)
+    {
+        _heldPlace = null;
+        if (_filterEnabled)
+        {
+            _filterEnabled = false;
+            OnPropertyChanged(nameof(FilterEnabled));
+            var old = Rows;
+            Rows = _documentRows;
+            Release(old);
+        }
+        Grid?.SetFilter(null);
+        FindAll.Grid = grid;
+        FindAll.Clear("");
+    }
+
+    /// <summary>The status bar's format: in grid mode the dialect in use (the dialect bar's choice), else the
+    /// detected format.</summary>
+    private void UpdateFormatLabel() => Status.FormatLabel = IsGridView && Grid is { } grid
+        ? StatusBarViewModel.LabelFor(grid.Dialect)
+        : StatusBarViewModel.LabelFor(Format);
+
+    /// <summary>Go › Go to Line in grid mode: column A of 1-based data row <paramref name="dataRow"/> (see
+    /// <see cref="CsvGridViewModel.GoToRowAsync"/>); the status says "Waiting for indexing…" while the index has not
+    /// reached it (Esc, another go-to or a dialect change cancel). Completes with true once the caret moved.</summary>
+    internal async Task<bool> GoToGridRowAsync(long dataRow)
+    {
+        CancelGoToLine();
+        if (Grid is not { } grid) return false;
+        var cts = new CancellationTokenSource();
+        _gridGoTo = cts;
+        var going = grid.GoToRowAsync(dataRow, cts.Token);
+        if (!going.IsCompleted) Status.Navigation = WaitingForIndexNotice;
+        try
+        {
+            return await going;
+        }
+        finally
+        {
+            if (_gridGoTo == cts)
+            {
+                _gridGoTo = null;
+                if (Status.Navigation == WaitingForIndexNotice) Status.Navigation = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>Stops a grid go to row waiting for the index.</summary>
+    private void CancelGridGoTo()
+    {
+        if (_gridGoTo is not { } cts) return;
+        _gridGoTo = null;
+        cts.Cancel();
+        if (Status.Navigation == WaitingForIndexNotice) Status.Navigation = null;
+    }
+
+    /// <summary>Go › Go to Column in grid mode: the column <paramref name="text"/> names (header name, letter, or
+    /// a header name's start; see <see cref="CsvGridViewModel.FindColumn"/>), in the caret's row; the status says
+    /// "No column named …" when there is none.</summary>
+    internal void GoToGridColumn(string text)
+    {
+        if (Grid is not { } grid) return;
+        if (grid.FindColumn(text) is not { } column)
+        {
+            Status.Navigation = $"No column named {text.Trim()}";
+            return;
+        }
+        Status.Navigation = null;
+        grid.GoToColumn(column);
+    }
+
+    private void OnGridPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, Grid)) return;
+        if (e.PropertyName is nameof(CsvGridViewModel.HeaderNames) or nameof(CsvGridViewModel.Index)) Search.RefreshColumns();
+        else if (e.PropertyName == nameof(CsvGridViewModel.Dialect)) UpdateFormatLabel();
+    }
+
+    /// <summary>A new dialect is about to be applied: what works on the current index or rows stops — a place still
+    /// being mapped to the grid (it would wait forever on the old index), a go to row, a search, a find all.</summary>
+    private void OnGridDialectChanging(object? sender, EventArgs e)
+    {
+        if (!ReferenceEquals(sender, Grid)) return;
+        if (_gridPositionToGrid) CancelGridPosition();
+        CancelGridGoTo();
+        Search.Cancel();
+        if (FindAll.Grid is not null) FindAll.Cancel();
+    }
+
+    /// <summary>A new dialect was applied (the grid dropped its filter): find all runs again with the same query and
+    /// column, so its results and the filter — if on — are the new records'; results nobody looks at are dropped.</summary>
+    private void OnGridDialectApplied(object? sender, EventArgs e)
+    {
+        if (!ReferenceEquals(sender, Grid) || !IsGridView || FindAll.Query is not { } query) return;
+        if (FindAll.IsOpen || _filterEnabled) _ = FindAll.RunAsync(query, FindAll.Column);
+        else FindAll.Clear("");
     }
 
     /// <summary>The detected or chosen format changed: a tab that is no longer CSV/TSV (or whose feature was
@@ -145,7 +261,9 @@ public partial class DocumentViewModel
 
     private void OnGridStatusChanged(object? sender, EventArgs e)
     {
-        if (ReferenceEquals(sender, Grid)) UpdateGridStatus();
+        if (!ReferenceEquals(sender, Grid)) return;
+        UpdateGridStatus();
+        Search.RefreshColumns();   // the index may have found records with more fields
     }
 
     /// <summary>Status "Indexing records {p}%" / "record {n} / {m}" in grid mode; the text view's otherwise.</summary>
@@ -215,15 +333,7 @@ public partial class DocumentViewModel
         var index = grid.Index;
         try
         {
-            await Task.Run(async () =>
-            {
-                while (true)
-                {
-                    var changed = IndexChangedAsync(index, ct);
-                    if (index.RecordCount > record || index.IsComplete) return;
-                    await changed.ConfigureAwait(false);
-                }
-            }, ct);
+            await Task.Run(() => CsvGridViewModel.WaitForRecordAsync(index, record, ct), ct);
             if (ct.IsCancellationRequested || IsDisposed || !ReferenceEquals(index, grid.Index)) return;
             grid.ShowRecordAtTop(Math.Min(record, Math.Max(0, index.RecordCount - 1)));
         }
@@ -266,7 +376,7 @@ public partial class DocumentViewModel
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var changed = IndexChangedAsync(index, ct);   // subscribed before the check: no change is missed
+            var changed = CsvGridViewModel.IndexChangedAsync(index, ct);   // subscribed before the check: no change is missed
             long record = index.RecordAtOffset(offset);
             if (record >= 0) return record;
             if (index.IsComplete) return Math.Max(0, index.RecordCount - 1);
@@ -289,24 +399,6 @@ public partial class DocumentViewModel
         }
     }
 
-    /// <summary>Completes at the index's next <see cref="CsvRecordIndex.Changed"/> or <see cref="CsvRecordIndex.Rebuilt"/>
-    /// (cancelled with <paramref name="ct"/>).</summary>
-    private static Task IndexChangedAsync(CsvRecordIndex index, CancellationToken ct)
-    {
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        EventHandler handler = (_, _) => tcs.TrySetResult();
-        index.Changed += handler;
-        index.Rebuilt += handler;
-        var registration = ct.Register(() => tcs.TrySetCanceled(ct));
-        _ = tcs.Task.ContinueWith(_ =>
-        {
-            index.Changed -= handler;
-            index.Rebuilt -= handler;
-            registration.Dispose();
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        return tcs.Task;
-    }
-
     private static Task DocumentChangedAsync(ITextDocument doc, CancellationToken ct)
     {
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -325,8 +417,9 @@ public partial class DocumentViewModel
     private async Task DisposeGridAsync()
     {
         CancelGridPosition();
+        CancelGridGoTo();
         if (Grid is not { } grid) return;
-        grid.StatusChanged -= OnGridStatusChanged;
+        Unsubscribe(grid);
         await Task.Run(grid.Dispose).ConfigureAwait(false);
     }
 }

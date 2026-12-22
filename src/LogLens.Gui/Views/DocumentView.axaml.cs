@@ -63,6 +63,13 @@ public partial class DocumentView : UserControl
         CsvGrid.CopyTooLarge += (_, _) => _vm?.OnCopyTooLarge();   // exporting the grid comes with Task 10
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             CsvGrid.AddHandler(routed, OnGridUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Esc in the grid (not cancelling a copy) cancels a running search and a go to row waiting for the index.
+        CsvGrid.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
+            _vm?.Search.Cancel();
+            _vm?.CancelGoToLine();
+        };
     }
 
     /// <summary>Font (null or blank = the default monospace list), size and tab width.</summary>
@@ -182,6 +189,7 @@ public partial class DocumentView : UserControl
         {
             old.PropertyChanged -= OnGridPropertyChanged;
             old.ScrollToRowRequested -= OnGridScrollToRowRequested;
+            old.SelectionRequested -= OnGridSelectionRequested;
         }
         _grid = null;   // the swap below changes the viewport and the selection: nothing is reported
         DialectBar.DataContext = grid;
@@ -190,12 +198,15 @@ public partial class DocumentView : UserControl
         CsvGrid.Rows = grid?.Rows;
         CsvGrid.HeaderNames = grid?.HeaderNames;
         CsvGrid.HasHeader = grid?.Dialect.HasHeader ?? false;
+        CsvGrid.Highlighter = grid is null ? null : _vm?.Search.Highlighter;
+        CsvGrid.ColumnFilter = grid is null ? null : _vm?.Search.HighlightColumn;
         if (grid is null) return;
         if (_vm is { Follow: true }) CsvGrid.ScrollToEnd();
         else CsvGrid.ScrollToRow(grid.TopRow, ScrollAlign.Top);
         CsvGrid.Select(grid.Caret, grid.Caret, reveal: false);
         grid.PropertyChanged += OnGridPropertyChanged;
         grid.ScrollToRowRequested += OnGridScrollToRowRequested;
+        grid.SelectionRequested += OnGridSelectionRequested;
         _seenGridRows = CsvGrid.Viewport.RowCount;
         _seenGridAtEnd = CsvGrid.Viewport.IsAtEnd;
         _grid = grid;
@@ -221,6 +232,15 @@ public partial class DocumentView : UserControl
             if (_vm is { Follow: true }) CsvGrid.ScrollToEnd();
             else CsvGrid.ScrollToRow(row, ScrollAlign.Top);
         }, DispatcherPriority.Background);
+
+    /// <summary>A search match, a find-all result, a go-to or the filter: the row is scrolled to first (taking the rows
+    /// that arrived meanwhile, so a just-learnt row is not clamped away), then the cell selected and revealed.</summary>
+    private void OnGridSelectionRequested(object? sender, GridSelection selection)
+    {
+        if (!ReferenceEquals(sender, _grid)) return;
+        CsvGrid.ScrollToRow(selection.Caret.Row, selection.Align);
+        CsvGrid.Select(selection.Anchor, selection.Caret, reveal: true);
+    }
 
     /// <summary>Light, like <see cref="OnViewportChanged"/>: reports the top row; follow keeps the last record in view
     /// as records arrive.</summary>
@@ -368,11 +388,18 @@ public partial class DocumentView : UserControl
         if (e.PropertyName == nameof(SearchViewModel.Highlighter))
         {
             TextView.Highlighter = vm.Search.Highlighter;
+            if (_grid is not null) CsvGrid.Highlighter = vm.Search.Highlighter;
+        }
+        else if (e.PropertyName == nameof(SearchViewModel.HighlightColumn))
+        {
+            if (_grid is not null) CsvGrid.ColumnFilter = vm.Search.HighlightColumn;
         }
         else if (e.PropertyName == nameof(SearchViewModel.IsOpen) && !vm.Search.IsOpen
                  && (SearchBar.IsKeyboardFocusWithin || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null))
         {
-            TextView.Focus();   // closing the bar hands the keyboard back to the text
+            // Closing the bar hands the keyboard back to the text, or the grid.
+            if (_grid is not null) CsvGrid.Focus();
+            else TextView.Focus();
         }
     }
 

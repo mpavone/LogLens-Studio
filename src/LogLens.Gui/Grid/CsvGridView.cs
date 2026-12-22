@@ -385,9 +385,10 @@ public sealed partial class CsvGridView : Control
         return finalSize;
     }
 
-    /// <summary>Width of the row-number column: the digits of the last row number, a space and the ⚠ marker, plus
-    /// padding.</summary>
-    private double RowNumberWidth(GridSettings s) => s.WidthOfChars(Digits(Viewport.RowCount) + 2);
+    /// <summary>Width of the row-number column: the digits of the last row number (a data row number: under a filter
+    /// it exceeds the row count), a space and the ⚠ marker, plus padding.</summary>
+    private double RowNumberWidth(GridSettings s) =>
+        s.WidthOfChars(Digits(Viewport.RowCount == 0 ? 0 : DataRowNumber(Viewport.RowCount - 1)) + 2);
 
     private static int Digits(long rows) => Math.Max(1, (int)Math.Floor(Math.Log10(Math.Max(1, rows))) + 1);
 

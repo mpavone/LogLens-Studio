@@ -109,17 +109,20 @@ public sealed class CsvGridModeTests : IDisposable
         var (main, tab) = await OpenAsync(NewFile("x.csv", Csv(10)));
         tab.ReportSelection(new(0, 0), new(1, 0), "x");
         Assert.True(main.ExportCommand.CanExecute(null));
+        Assert.False(main.GoToColumnCommand.CanExecute(null));
         await GridOnAsync(main, tab);
 
-        Assert.False(tab.Search.OpenCommand.CanExecute(null));
-        Assert.False(tab.Search.FindNextCommand.CanExecute(null));
-        Assert.False(tab.RunFindAllCommand.CanExecute(null));
-        Assert.False(tab.ToggleFilterCommand.CanExecute(null));
+        // Search, find all, the filter and go to work on the grid (Task 9).
+        Assert.True(tab.Search.OpenCommand.CanExecute(null));
+        Assert.True(tab.Search.FindNextCommand.CanExecute(null));
+        Assert.True(tab.RunFindAllCommand.CanExecute(null));
+        Assert.True(tab.ToggleFilterCommand.CanExecute(null));
+        Assert.True(main.GoToLineCommand.CanExecute(null));
+        Assert.True(main.GoToColumnCommand.CanExecute(null));
         Assert.False(tab.ToggleBookmarkCommand.CanExecute(null));
         Assert.False(tab.NextBookmarkCommand.CanExecute(null));
         Assert.False(tab.PreviousBookmarkCommand.CanExecute(null));
         Assert.False(tab.FindSelectionCommand.CanExecute(null));
-        Assert.False(main.GoToLineCommand.CanExecute(null));
         Assert.False(main.ExportCommand.CanExecute(null));
         Assert.True(main.ChangeEncodingCommand.CanExecute("UTF-8"));
         await main.CloseAllAsync();
@@ -365,5 +368,82 @@ public sealed class CsvGridModeTests : IDisposable
         Assert.Equal(9, view.DataRowNumber(1));
         view.HasHeader = false;
         Assert.Equal(6, view.DataRowNumber(0));
+    });
+
+    [Fact]
+    public void DialectChange_CancelsPendingMapping() => HeadlessApp.RunAsync(async () =>
+    {
+        // Large enough that the index cannot reach the last lines before the dialect changes.
+        var text = new StringBuilder("id,name\n");
+        for (int i = 0; i < 1_200_000; i++) text.Append(i).Append(",name ").Append(i).Append('\n');
+        var (main, tab) = await OpenAsync(NewFile("big.csv", text.ToString()));
+        tab.ReportViewport(1_199_990, 0);
+
+        var mapping = tab.ShowGridAsync();   // not awaited: the mapping is pending
+        var grid = tab.Grid!;
+        Assert.False(mapping.IsCompleted);   // waiting for the index to reach the top line
+
+        grid.DelimiterChoice = ";";          // the old index is disposed: its place means nothing now
+
+        await mapping.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await grid.DialectChanged;
+        Assert.Equal(0, grid.TopRow);        // the rebuilt grid starts at the top
+        await grid.Index.WaitForCompleteAsync(Ct);
+        // The grid had its place (the top), so going back to text maps it instead of keeping the text's place.
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        await tab.GridPositionReady.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Equal(1, tab.TopRow);   // record 1, the first data row, starts on line 1
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void StatusBar_FormatLabel_FollowsDialectBar() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab) = await OpenAsync(NewFile("x.csv", "a;b\n1;2\n"));
+        Assert.Equal("CSV ;", tab.Status.FormatLabel);
+        var grid = await GridOnAsync(main, tab);
+        Assert.Equal("CSV ;", tab.Status.FormatLabel);
+
+        grid.DelimiterChoice = ",";
+        await grid.DialectChanged;
+        Assert.Equal("CSV ,", tab.Status.FormatLabel);
+        grid.DelimiterChoice = "Tab";
+        await grid.DialectChanged;
+        Assert.Equal("TSV", tab.Status.FormatLabel);
+
+        // The text view shows the detected format again.
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Equal("CSV ;", tab.Status.FormatLabel);
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Equal("TSV", tab.Status.FormatLabel);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void StatusBar_Follow_LeavesIndexingWhenCaughtUp() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("grow.csv", Csv(200));
+        var (main, tab) = await OpenAsync(path);
+        var grid = await GridOnAsync(main, tab);
+        tab.Follow = true;
+        Assert.Equal("record 1 / 200", tab.Status.Record);
+
+        int rows = 200;
+        for (int round = 0; round < 5; round++)
+        {
+            using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                stream.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(rows, 30).Select(i => $"{i},n{i}\n"))));
+            rows += 30;
+            await Task.Delay(30, Ct);
+        }
+
+        string expected = $"record 1 / {rows}";
+        await Poll.UntilAsync(() =>
+        {
+            Dispatcher.UIThread.RunJobs();
+            return tab.Status.Record == expected;
+        }, $"the status to leave indexing ({tab.Status.Record})");
+        Assert.True(grid.Index.IsComplete);
+        await main.CloseAllAsync();
     });
 }

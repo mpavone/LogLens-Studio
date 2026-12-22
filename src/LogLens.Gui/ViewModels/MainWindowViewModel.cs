@@ -152,11 +152,16 @@ public partial class MainWindowViewModel : ObservableObject
     private Task OpenRecent(string? path) => path is null ? Task.CompletedTask : OpenFileAsync(path);
 
     /// <summary>Go › Go to Line… (Ctrl+G): asks the 1-based line and goes there in the selected tab (a JSON Lines
-    /// formatted view asks a source line).</summary>
-    [RelayCommand(CanExecute = nameof(CanGoToLine))]
+    /// formatted view asks a source line; the CSV grid a data row, see <see cref="GoToGridRowAsync"/>).</summary>
+    [RelayCommand]
     private async Task GoToLine()
     {
         if (SelectedTab is not { } tab || Dialogs is not { } dialogs) return;
+        if (tab is { IsGridView: true, Grid: not null })
+        {
+            await GoToGridRowAsync(tab, dialogs);
+            return;
+        }
         var doc = tab is { CopyRecords: not null, FormattedFrom: { } source } ? source.Document : tab.Document;
         long? line = await dialogs.AskLineNumberAsync(doc.LineCount, !doc.IsIndexComplete);
         if (line is { } n && ReferenceEquals(tab, SelectedTab) && !tab.IsDisposed) await tab.GoToLine(n);

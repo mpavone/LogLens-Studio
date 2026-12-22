@@ -14,6 +14,7 @@
     <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}" />
     <KeyBinding Gesture="Ctrl+Shift+F" Command="{Binding SelectedTab.ToggleFollowCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+G" Command="{Binding GoToLineCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+G" Command="{Binding GoToColumnCommand}" />
     <KeyBinding Gesture="Ctrl+F2" Command="{Binding SelectedTab.ToggleBookmarkCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="F2" Command="{Binding SelectedTab.NextBookmarkCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Shift+F2" Command="{Binding SelectedTab.PreviousBookmarkCommand, FallbackValue={x:Null}}" />
@@ -89,6 +90,7 @@
       </MenuItem>
       <MenuItem Header="_Go">
         <MenuItem Header="_Go to Line…" Command="{Binding GoToLineCommand}" InputGesture="Ctrl+G" />
+        <MenuItem Header="Go to _Column…" Command="{Binding GoToColumnCommand}" InputGesture="Ctrl+Shift+G" />
         <Separator />
         <MenuItem Header="_Toggle Bookmark" InputGesture="Ctrl+F2"
                   Command="{Binding SelectedTab.ToggleBookmarkCommand, FallbackValue={x:Null}}" />

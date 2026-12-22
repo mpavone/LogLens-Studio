@@ -5,7 +5,8 @@ using LogLens.Gui.ViewModels;
 namespace LogLens.Gui.Views;
 
 /// <summary><see cref="IAppDialogs"/> shown over <paramref name="owner"/>: the platform's open-file picker (several
-/// files) and save picker (export), <see cref="GoToLineDialog"/> and <see cref="FontDialog"/>.</summary>
+/// files) and save picker (export), <see cref="GoToLineDialog"/>, <see cref="GoToColumnDialog"/> and
+/// <see cref="FontDialog"/>.</summary>
 internal sealed class WindowDialogs(Window owner) : IAppDialogs
 {
     public async Task<IReadOnlyList<string>> PickFilesToOpenAsync()
@@ -19,6 +20,8 @@ internal sealed class WindowDialogs(Window owner) : IAppDialogs
 
     public Task<long?> AskLineNumberAsync(long knownLines, bool indexing) =>
         new GoToLineDialog(knownLines, indexing).ShowDialog<long?>(owner);
+
+    public Task<string?> AskColumnAsync() => new GoToColumnDialog().ShowDialog<string?>(owner);
 
     public async Task<string?> PickExportTargetAsync(string suggestedName, string? folder)
     {

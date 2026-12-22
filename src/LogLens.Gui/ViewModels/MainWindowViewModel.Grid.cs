@@ -3,8 +3,8 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace LogLens.Gui.ViewModels;
 
-/// <summary>The CSV grid mode of a tab (View › Formatted View on a CSV/TSV tab) and the dialect bar's encoding, which
-/// reopens the tab's document.</summary>
+/// <summary>The CSV grid mode of a tab (View › Formatted View on a CSV/TSV tab), the dialect bar's encoding, which
+/// reopens the tab's document, and go to row / column in the grid.</summary>
 public partial class MainWindowViewModel
 {
     /// <summary>The <see cref="Encoding"/> of a dialect bar choice (<see cref="CsvGridViewModel.EncodingChoices"/>); null
@@ -61,12 +61,33 @@ public partial class MainWindowViewModel
 
     private bool CanChangeEncoding(string? choice) => SelectedTab is { IsGridView: true };
 
-    private bool CanGoToLine() => SelectedTab is not { IsGridView: true };
+    /// <summary>Go to Line in grid mode: asks a 1-based data row (the data-record count as the range: the header is
+    /// not a row, M4) and selects column A of it.</summary>
+    private static async Task GoToGridRowAsync(DocumentViewModel tab, IAppDialogs dialogs)
+    {
+        var grid = tab.Grid!;
+        long? row = await dialogs.AskLineNumberAsync(grid.DataRowCount, !grid.Index.IsComplete);
+        if (row is { } n && tab is { IsDisposed: false, IsGridView: true } && ReferenceEquals(grid, tab.Grid))
+            await tab.GoToGridRowAsync(n);
+    }
+
+    /// <summary>Go › Go to Column… (Ctrl+Shift+G, grid mode): asks a header name or a column letter and goes to that
+    /// column in the caret's row (see <see cref="DocumentViewModel.GoToGridColumn"/>).</summary>
+    [RelayCommand(CanExecute = nameof(CanGoToColumn))]
+    private async Task GoToColumn()
+    {
+        if (SelectedTab is not { IsGridView: true } tab || Dialogs is not { } dialogs) return;
+        string? text = await dialogs.AskColumnAsync();
+        if (text is null || !ReferenceEquals(tab, SelectedTab) || tab is not { IsDisposed: false, IsGridView: true }) return;
+        tab.GoToGridColumn(text);
+    }
+
+    private bool CanGoToColumn() => SelectedTab is { IsGridView: true };
 
     private void NotifyGridCommands()
     {
         ChangeEncodingCommand.NotifyCanExecuteChanged();
-        GoToLineCommand.NotifyCanExecuteChanged();
+        GoToColumnCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
     }
 }

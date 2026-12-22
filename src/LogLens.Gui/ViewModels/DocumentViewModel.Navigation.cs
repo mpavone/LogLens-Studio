@@ -73,9 +73,10 @@ public partial class DocumentViewModel
         return pending.Done.Task;
     }
 
-    /// <summary>Stops a go-to waiting for the index (it completes with false).</summary>
+    /// <summary>Stops a go-to waiting for the index (it completes with false); in grid mode, a go to row.</summary>
     public void CancelGoToLine()
     {
+        CancelGridGoTo();
         if (_pendingGoTo is not { } pending) return;
         _pendingGoTo = null;
         Status.Navigation = null;
