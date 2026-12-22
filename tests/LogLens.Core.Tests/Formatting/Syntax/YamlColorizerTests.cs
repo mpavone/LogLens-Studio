@@ -36,15 +36,15 @@ public class YamlColorizerTests
     [Fact]
     public void Scalars_NumberLiteralString()
     {
-        string[] lines = ["a: 12", "b: -1.5e3", "c: 0x1F", "d: .inf", "e: true", "f: null", "g: ~", "h: 12abc"];
+        string[] lines = ["a: 12", "b: -1.5e3", "c: 0x1F", "d: .inf", "e: true", "f: null", "g: ~", "h: 12abc",
+            "i: TRUE", "j: -.Inf", "k: .nan", "l: 0o17"];
+        string[] values = ["12", "-1.5e3", "0x1F", ".inf", "true", "null", "~", "12abc", "TRUE", "-.Inf", ".nan", "0o17"];
         TokenClass[] expected = [TokenClass.Number, TokenClass.Number, TokenClass.Number, TokenClass.Number,
-            TokenClass.Literal, TokenClass.Literal, TokenClass.Literal, TokenClass.String];
+            TokenClass.Literal, TokenClass.Literal, TokenClass.Literal, TokenClass.String, TokenClass.Literal,
+            TokenClass.Number, TokenClass.Number, TokenClass.Number];
         for (int i = 0; i < lines.Length; i++)
-            Assert.Equal(expected[i], Spans(lines, i)[^1].Class);
-        Assert.Equal(TokenClass.Literal, Spans(["x: TRUE"], 0)[^1].Class);
-        Assert.Equal(TokenClass.Number, Spans(["x: -.Inf"], 0)[^1].Class);
-        Assert.Equal(TokenClass.Number, Spans(["x: .nan"], 0)[^1].Class);
-        Assert.Equal(TokenClass.Number, Spans(["x: 0o17"], 0)[^1].Class);
+            Assert.Equal([(lines[i][..1], TokenClass.Key), (":", TokenClass.Punctuation), (values[i], expected[i])],
+                Spans(lines, i));
     }
 
     [Fact]
@@ -124,6 +124,41 @@ public class YamlColorizerTests
         string[] lines = ["k: >-2", "    text", "k2: v"];
         Assert.Equal([("k", TokenClass.Key), (":", TokenClass.Punctuation), (">-2", TokenClass.Punctuation)],
             Spans(lines, 0));
+        Assert.Equal([("text", TokenClass.String)], Spans(lines, 1));
+        Assert.Equal(TokenClass.Key, Spans(lines, 2)[0].Class);
+    }
+
+    [Fact]
+    public void BlockScalar_ParentIndentIsTheKeyColumn()
+    {
+        string[] lines = ["- run: |", "    x", "  shell: bash", "- - k: |", "      y", "    j: 1"];
+        Assert.Equal([("x", TokenClass.String)], Spans(lines, 1));
+        Assert.Equal([("shell", TokenClass.Key), (":", TokenClass.Punctuation), ("bash", TokenClass.String)],
+            Spans(lines, 2));
+        Assert.Equal([("y", TokenClass.String)], Spans(lines, 4));
+        Assert.Equal([("j", TokenClass.Key), (":", TokenClass.Punctuation), ("1", TokenClass.Number)], Spans(lines, 5));
+    }
+
+    [Fact]
+    public void ExplicitKey_VerbatimTag_AndSingleQuotedMultiLine()
+    {
+        Assert.Equal([("?", TokenClass.Punctuation), ("long key", TokenClass.Key)], Spans(["? long key"], 0));
+        Assert.Equal([("a", TokenClass.Key), (":", TokenClass.Punctuation),
+            ("!<tag:yaml.org,2002:str>", TokenClass.ElementName), ("12", TokenClass.String)],
+            Spans(["a: !<tag:yaml.org,2002:str> 12"], 0));
+        string[] lines = ["a: 'one", "  two'", "b: 1"];
+        Assert.Equal([("a", TokenClass.Key), (":", TokenClass.Punctuation), ("'one", TokenClass.String)],
+            Spans(lines, 0));
+        Assert.Equal([("two'", TokenClass.String)], Spans(lines, 1));
+        Assert.Equal(TokenClass.Key, Spans(lines, 2)[0].Class);
+    }
+
+    [Fact]
+    public void BlockHeader_WithTrailingComment()
+    {
+        string[] lines = ["k: | # c", "  text", "n: 1"];
+        Assert.Equal([("k", TokenClass.Key), (":", TokenClass.Punctuation), ("|", TokenClass.Punctuation),
+            ("# c", TokenClass.Comment)], Spans(lines, 0));
         Assert.Equal([("text", TokenClass.String)], Spans(lines, 1));
         Assert.Equal(TokenClass.Key, Spans(lines, 2)[0].Class);
     }

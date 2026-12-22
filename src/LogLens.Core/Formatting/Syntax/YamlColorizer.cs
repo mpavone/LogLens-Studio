@@ -6,7 +6,9 @@ namespace LogLens.Core.Formatting.Syntax;
 /// Colours YAML: keys, scalars (strings, numbers, <c>true</c>/<c>false</c>/<c>null</c>), punctuation, comments,
 /// anchors, aliases and tags. Constructs spanning lines are block scalars (<c>|</c>, <c>&gt;</c>) and quoted scalars
 /// continuing on the next line. State: 0 outside; <c>1 + indent</c> inside a block scalar whose parent line has
-/// indentation <c>indent</c>; −1 / −2 inside a double / single quoted scalar. Plain multi-line scalars are not tracked.
+/// indentation <c>indent</c> (the column of its key, after any <c>- </c> prefixes); −1 / −2 inside a double / single
+/// quoted scalar. Plain multi-line scalars are not tracked. Best effort, as the base class documents: the look-back may
+/// anchor on a block-scalar content line that looks like <c>key:</c> and holds a marker.
 /// </summary>
 public sealed partial class YamlColorizer : SyntaxColorizer
 {
@@ -167,6 +169,7 @@ public sealed partial class YamlColorizer : SyntaxColorizer
                 bool isKey = closed && !(noKey && flow == 0) && k < n && text[k] == ':'
                     && (k + 1 == n || text[k + 1] is ' ' or '\t' || flow > 0);
                 Add(spans, i, end - i, isKey ? TokenClass.Key : TokenClass.String);
+                if (isKey && flow == 0) indent = i;
                 if (!closed) { result = double_ ? InDouble : InSingle; i = n; break; }
                 i = end; quotedEnd = end;
                 nodeStart = false; tagged = false; explicitKey = false;
@@ -190,6 +193,7 @@ public sealed partial class YamlColorizer : SyntaxColorizer
                 if (explicitKey || colon && !(noKey && flow == 0)) cls = TokenClass.Key;
                 else cls = tagged ? TokenClass.String : ClassifyScalar(text.AsSpan(i, stop - i));
                 Add(spans, i, stop - i, cls);
+                if (cls == TokenClass.Key && flow == 0 && !explicitKey) indent = i;
                 i = end;
                 nodeStart = false; tagged = false; explicitKey = false;
             }
