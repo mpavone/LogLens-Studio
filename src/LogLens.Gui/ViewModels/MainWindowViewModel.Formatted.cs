@@ -24,19 +24,27 @@ public partial class MainWindowViewModel
         new(MaxTempBytes: (long)(Settings.FormattedView.MaxTempGiB * (1L << 30)));
 
     /// <summary>View › Formatted View (Ctrl+Shift+B, the status bar label): enabled for JSON, JSON Lines and XML (a
-    /// formatted tab), CSV and TSV (the same tab's grid mode).</summary>
+    /// formatted tab), CSV and TSV (the same tab's grid mode), YAML (the same tab's colours and validation marks).</summary>
     [RelayCommand(CanExecute = nameof(CanToggleFormattedView), AllowConcurrentExecutions = true)]
     private Task ToggleFormattedView() => SelectedTab switch
     {
         { FormattedFrom: not null } formatted => SwitchToSourceAsync(formatted),
         { IsGridView: true } grid => grid.ShowTextAsync(),
+        { IsYamlView: true } yaml => CloseYaml(yaml),
+        { Format.Format: DocumentFormat.Yaml } yaml => yaml.ShowYamlViewAsync(),
         { } csv when DocumentViewModel.IsCsv(csv.Format) => csv.ShowGridAsync(),
         { } tab => SwitchToFormattedAsync(tab),
         _ => Task.CompletedTask,
     };
 
     private bool CanToggleFormattedView() =>
-        IsFormattable(SelectedTab?.Format) || DocumentViewModel.IsCsv(SelectedTab?.Format);
+        IsFormattable(SelectedTab?.Format) || DocumentViewModel.IsCsv(SelectedTab?.Format) || SelectedTab?.Format?.Format is DocumentFormat.Yaml;
+
+    private static Task CloseYaml(DocumentViewModel tab)
+    {
+        tab.CloseYamlView();
+        return Task.CompletedTask;
+    }
 
     /// <summary>The formatted view keeps the top line: JSON and XML at its first token (an indented line's leading
     /// blanks belong to no formatted line), read on the thread pool.</summary>
@@ -189,7 +197,7 @@ public partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(CanNextFormatError))]
     private Task NextFormatError() => SelectedTab?.NextFormatErrorAsync() ?? Task.CompletedTask;
 
-    private bool CanNextFormatError() => SelectedTab?.Session is not null;
+    private bool CanNextFormatError() => SelectedTab is { Session: not null } or { IsYamlView: true };
 
     /// <summary>View › Reformat (F5): formats the source again (it changed, or writing stopped), keeping the place.</summary>
     [RelayCommand(CanExecute = nameof(CanReformat))]

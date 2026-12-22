@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using LogGen;
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 
 namespace LogLens.Core.Tests;
 
@@ -188,6 +189,35 @@ public class LogGeneratorTests
     {
         var text = Encoding.UTF8.GetString(Generate(new LogGenOptions { SizeBytes = 10_000, Format = LogFormat.Csv, Delimiter = '\t' }));
         Assert.StartsWith("time\tlevel\tthread\tlogger\tmessage\n", text);
+    }
+
+    [Fact]
+    public async Task Yaml_IsValidAndSized()
+    {
+        var opts = new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.Yaml, Seed = 1 };
+        var bytes = Generate(opts);
+        Assert.InRange(bytes.Length, 1_000_000, 1_000_000 + 4096);
+        Assert.Equal(SHA256.HashData(bytes), SHA256.HashData(Generate(opts)));
+        string text = Encoding.UTF8.GetString(bytes);
+        Assert.StartsWith("---\n", text);
+        Assert.Contains("\ncontext:\n  ", text);
+        Assert.Contains("\ntags: [", text);
+        Assert.Contains("\nstack: |\n  ", text);
+        Assert.Contains("\n# batch checkpoint ", text);
+
+        string path = Path.Combine(Path.GetTempPath(), "loggen-yaml-" + Guid.NewGuid().ToString("N") + ".yaml");
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            using var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+            await doc.WaitForIndexAsync(TestContext.Current.CancellationToken);
+            using var validation = YamlValidation.Start(doc);
+            await validation.Completion.WaitAsync(TestContext.Current.CancellationToken);
+            Assert.True(validation.IsComplete);
+            Assert.Null(validation.StopReason);
+            Assert.Equal(0, validation.ErrorCount);
+        }
+        finally { File.Delete(path); }
     }
 
     [Theory]

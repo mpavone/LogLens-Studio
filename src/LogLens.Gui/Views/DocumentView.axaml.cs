@@ -154,6 +154,7 @@ public partial class DocumentView : UserControl
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;
+        TextView.ErrorMarks = vm?.ErrorMarks;
         if (vm is null) return;
         Restore(vm);
         vm.SelectionRequested += OnSelectionRequested;
@@ -410,6 +411,8 @@ public partial class DocumentView : UserControl
         if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
         if (e.PropertyName == nameof(DocumentViewModel.Rows)) TextView.Rows = vm.Rows;
         else if (e.PropertyName == nameof(DocumentViewModel.Bookmarks)) TextView.Bookmarks = vm.Bookmarks;
+        else if (e.PropertyName == nameof(DocumentViewModel.Colorizer)) TextView.Colorizer = vm.Colorizer;
+        else if (e.PropertyName == nameof(DocumentViewModel.ErrorMarks)) TextView.ErrorMarks = vm.ErrorMarks;
         else if (e.PropertyName is nameof(DocumentViewModel.IsGridView) or nameof(DocumentViewModel.Grid)) ShowMode();
     }
 }

@@ -2,8 +2,8 @@ using System.Diagnostics;
 using LogGen;
 
 // dotnet run -c Release --project tools/LogGen -- --out <path> --size <e.g. 2GB>
-//   [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv] [--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines] [--single-line] [--delimiter ,|;|tab]
-const string Usage = "usage: LogGen --out <path> --size <e.g. 2GB> [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv] " +
+//   [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv|yaml] [--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines] [--single-line] [--delimiter ,|;|tab]
+const string Usage = "usage: LogGen --out <path> --size <e.g. 2GB> [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv|yaml] " +
                      "[--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines] [--single-line] [--delimiter ,|;|tab]";
 
 string? output = null;
@@ -31,6 +31,7 @@ try
                         "jsonl" => LogFormat.Jsonl,
                         "xml-doc" => LogFormat.XmlDoc,
                         "csv" => LogFormat.Csv,
+                        "yaml" => LogFormat.Yaml,
                         var v => throw new ArgumentException($"Unknown format '{v}'."),
                     },
                 };
@@ -78,7 +79,7 @@ try
     }
     if (output is null || !sizeGiven) throw new ArgumentException("--out and --size are required.");
     if (options.SingleLine && options.Format != LogFormat.JsonDoc) throw new ArgumentException("--single-line applies to --format json-doc only.");
-    if (options.LongLines && options.Format is LogFormat.JsonDoc or LogFormat.Jsonl or LogFormat.XmlDoc or LogFormat.Csv) throw new ArgumentException("--long-lines does not apply to json-doc, jsonl, xml-doc or csv.");
+    if (options.LongLines && options.Format is LogFormat.JsonDoc or LogFormat.Jsonl or LogFormat.XmlDoc or LogFormat.Csv or LogFormat.Yaml) throw new ArgumentException("--long-lines does not apply to json-doc, jsonl, xml-doc, csv or yaml.");
     if (delimiterGiven && options.Format != LogFormat.Csv) throw new ArgumentException("--delimiter applies to --format csv only.");
 }
 catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)

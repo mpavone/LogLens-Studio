@@ -81,6 +81,10 @@ public sealed class SourceText
     /// up to a complete line, for example); unlimited by default.</summary>
     internal long ReadLimit { get; set; } = long.MaxValue;
 
+    /// <summary>A UTF-8 source is read only up to the end of its last complete line (an LF): a partial last line, which
+    /// a growing document may still complete, is left for a later read. Other encodings are read to the end.</summary>
+    internal bool CompleteLinesOnly { get; set; }
+
     /// <summary>True when the source is UTF-8 and every window byte maps to its exact source offset.</summary>
     public bool ExactOffsets { get; }
 
@@ -208,6 +212,8 @@ public sealed class SourceText
             if (n <= 0) break;
             read += n;
         }
+        if (CompleteLinesOnly && ExactOffsets && read > 0 && _next + read >= length)
+            read = _raw.AsSpan(0, read).LastIndexOf((byte)'\n') + 1;   // 0 when no LF: the partial line waits
         _next += read;
         return read;
     }

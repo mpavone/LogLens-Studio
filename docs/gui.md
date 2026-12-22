@@ -237,7 +237,8 @@ reloaded or rotated during the export, nothing is written and you are told why.
 
 JSON, JSON Lines and XML files are often written compact, on one huge line. LogLens Studio can show them
 **formatted**: indented, one value or element per line, coloured. It is a view only: the file on disk is never
-changed. CSV and TSV files are shown as a table (see [CSV grid](#csv-grid)); YAML is not formatted yet.
+changed. CSV and TSV files are shown as a table (see [CSV grid](#csv-grid)); YAML files get colours and syntax
+checking in the same tab (see [YAML view](#yaml-view)).
 
 ### Turning the feature on and off
 
@@ -292,6 +293,39 @@ context menu of the text) opens a panel below the text with that payload formatt
 switching the document. It works in the plain and in the formatted view, and follows the selected line. **Copy**
 copies the formatted payload (not over 64 MB); ✕ closes the panel. A line without a payload shows
 **"No JSON or XML found on this line"**.
+
+### YAML view
+
+A YAML file (`.yaml` or `.yml`, or detected from its content; **View › View As ▸ YAML** forces it) is not
+reformatted: the YAML view is the **same tab and the same text**, with colours and a syntax check. No copy is made.
+
+- **View › Formatted View** (Ctrl+Shift+B, or a click on the `YAML` label in the status bar) turns it on and off.
+  The tab title gets the suffix ` · formatted`. Keys, strings, numbers, `true` / `false` / `null`, anchors, aliases,
+  tags, comments, document markers (`---`, `...`) and block scalars (`|`, `>`) are coloured. The content of a block
+  scalar is coloured as a string, whatever it looks like. Only the lines on screen are coloured, so any size of file
+  opens at once; a line that depends on context more than 1,000 lines above it is shown uncoloured rather than
+  wrongly coloured.
+- The whole file is **checked in the background** (the text stays usable). The status bar shows *"Checking YAML N%"*,
+  then *"YAML errors (N)"* when there are errors, and nothing when the file is valid. A multi-document file is
+  checked document by document: an error in one document does not hide the errors of the next ones.
+- Each line with an error has a **red mark in the gutter** and a red bar at the left edge of the text; hover the gutter
+  mark to read the message. **Go › Next Format Error** (F8) selects the next error after the caret (wrapping around) and
+  the status bar shows *"YAML error at line L, column C: message"*; with no error it shows *"No format errors"*. At
+  most 1,000 errors are kept (the count of the status bar goes on).
+- A document nested deeper than 1,000 levels (`[[[…`, or mappings inside mappings) is reported as an error at the
+  1,001st level; the check goes on at the next document (`---`).
+- The check stops early, and the status bar then shows *"YAML check incomplete: reason"*, when a single line is longer
+  than 16 Mi characters (about 16.8 million).
+- A file that grows (follow, appends) is checked again: a running check is not interrupted by appends (it reads the
+  appended lines too) and starts again once it has ended, at most once a second; the marks of the previous check stay
+  until the new one is complete. While the tab follows the file, or once it has grown, the last line is checked only
+  when it is complete, so a line still being written is not marked as an error. After a reload or rotation the check
+  restarts at once and the old marks are removed, so a mark never points at a line of content that is gone.
+- The check only reads events from the YAML parser. It never builds objects, resolves tags or expands aliases, so a
+  hostile file cannot run code. Memory stays bounded (a part of the file at a time, the line limit, at most 1,000
+  errors kept) and so does the time per document (the nesting limit); turning the view off or closing the tab stops
+  the check at once. The file is never written, locked or copied.
+- With **View › Enable Formatted View** off, none of this is available.
 
 ### Temporary copies, space and limits
 
@@ -435,11 +469,11 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Go to line | Ctrl+G |
 | Toggle bookmark | Ctrl+F2 |
 | Next / previous bookmark | F2 / Shift+F2 |
-| Formatted view / CSV grid on / off | Ctrl+Shift+B |
+| Formatted view / CSV grid / YAML view on / off | Ctrl+Shift+B |
 | Go to column (CSV grid) | Ctrl+Shift+G |
 | Format Line | Ctrl+Shift+J |
 | Reformat | F5 |
-| Next format error | F8 |
+| Next format error (formatted view, YAML view) | F8 |
 | Find (open the search bar) | Ctrl+F |
 | Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
 | Find all | Ctrl+Shift+A, Alt+Enter |

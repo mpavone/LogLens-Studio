@@ -1,0 +1,20 @@
+%YAML 1.2
+---
+x-defaults: &defaults
+  restart: unless-stopped
+  environment:
+    LOG_LEVEL: "info"
+    TIMEOUT: 30
+services:
+  app:
+    <<: *defaults
+    image: !!str 12
+    command: ["run", "--verbose"]
+    ports:
+      - "8080:80"
+  worker:
+    <<: *defaults
+    image: 'it''s'
+    labels:
+      ? long key
+      : value

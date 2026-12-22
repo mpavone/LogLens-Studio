@@ -28,6 +28,7 @@ public partial class DocumentViewModel
     {
         UpdateFormatLabel();
         OnGridFormatChanged(value);
+        LeaveYamlViewUnlessYaml(value);
     }
 
     /// <summary>Turns the feature on (detecting, or applying <paramref name="formatOverride"/>) or off (clears

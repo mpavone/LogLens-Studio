@@ -52,8 +52,15 @@ public partial class DocumentViewModel
     /// <summary>The position map of this tab's copy (a JSON Lines restart gives the session a new one).</summary>
     internal PositionMap? CopyPositions { get; private set; }
 
-    /// <summary>The syntax colouring of this tab's text: the formatted format's colorizer; null for an ordinary tab.</summary>
-    public ISyntaxColorizer? Colorizer { get; private set; }
+    /// <summary>The syntax colouring of this tab's text: the formatted format's colorizer, the YAML colorizer in the YAML
+    /// view; null for an ordinary tab.</summary>
+    public ISyntaxColorizer? Colorizer
+    {
+        get => _colorizer;
+        private set => SetProperty(ref _colorizer, value);
+    }
+
+    private ISyntaxColorizer? _colorizer;
 
     /// <summary>JSON Lines: the records of this tab's copy; null otherwise.</summary>
     internal RecordMap? CopyRecords { get; private set; }
@@ -302,6 +309,11 @@ public partial class DocumentViewModel
     /// searched off the UI thread.</summary>
     internal async Task NextFormatErrorAsync()
     {
+        if (_yaml is { } check)
+        {
+            await NextYamlErrorAsync(check);
+            return;
+        }
         if (Session is not { } session) return;
         _errorSearch?.Cancel();
         if (session.ErrorCount == 0)

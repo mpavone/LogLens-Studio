@@ -44,7 +44,7 @@ public partial class MainWindowViewModel
     private void OnSelectedTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(DocumentViewModel.CanExport)) ExportCommand.NotifyCanExecuteChanged();
-        if (e.PropertyName == nameof(DocumentViewModel.Format)) NotifyFormatCommands();
+        if (e.PropertyName is nameof(DocumentViewModel.Format) or nameof(DocumentViewModel.IsYamlView)) NotifyFormatCommands();
         if (e.PropertyName == nameof(DocumentViewModel.IsGridView)) NotifyGridCommands();
     }
 

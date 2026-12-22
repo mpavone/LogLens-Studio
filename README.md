@@ -79,6 +79,8 @@ start again from the new beginning of the file).
 - Copy and export (selection or filtered lines) without loading the file.
 - **Formatted view**: JSON, JSON Lines and XML shown indented and coloured, on files of any size, with
   whole records for JSON Lines and **Format Line** for a JSON or XML payload inside a log line.
+- **YAML view**: YAML files coloured in the same tab, with a background syntax check (red gutter marks, F8 to the
+  next error), on files of any size.
 - **CSV grid**: CSV and TSV files as a table (dialect bar, search, filter, go to row and column, export), on files
   of any size.
 - Full Unicode display (emoji, CJK, right-to-left), light and dark theme.

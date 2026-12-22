@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request: {branches: [main]}
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          set -e
+          echo "building: $OS"
+          dotnet build -c Release
+      - name: Quote
+        run: "echo one
+          two"

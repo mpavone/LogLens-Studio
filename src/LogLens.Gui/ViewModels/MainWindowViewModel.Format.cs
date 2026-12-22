@@ -65,6 +65,7 @@ public partial class MainWindowViewModel
     private void ViewAs(DocumentFormat format)
     {
         if (SelectedTab is not { } tab) return;
+        if (format != DocumentFormat.Yaml) tab.CloseYamlView();   // before the format changes
         tab.SetFormatOverride(format);
         string full = RecentFileList.FullPath(tab.Path);
         var overrides = Settings.FormatOverrides
