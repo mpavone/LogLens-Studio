@@ -8,13 +8,16 @@
   <Border Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
     <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+        <!-- CSV grid mode: search, filter and find all in one column. -->
+        <ComboBox x:Name="ColumnBox" ItemsSource="{Binding ColumnChoices}" SelectedIndex="{Binding SelectedColumnIndex}"
+                  IsVisible="{Binding IsGridMode}" MaxWidth="200" ToolTip.Tip="Search in this column" />
         <ToggleButton Content="Aa" Padding="6,0" IsChecked="{Binding MatchCase}" ToolTip.Tip="Match case" />
         <ToggleButton Content="W" Padding="6,0" IsChecked="{Binding WholeWord}" ToolTip.Tip="Whole word" />
         <ToggleButton Content=".*" Padding="6,0" IsChecked="{Binding Regex}" ToolTip.Tip="Regular expression" />
         <Button Content="↑" Padding="6,0" Command="{Binding FindPreviousCommand}"
                 ToolTip.Tip="Previous match (Shift+Enter, Shift+F3)" />
         <Button Content="↓" Padding="6,0" Command="{Binding FindNextCommand}" ToolTip.Tip="Next match (Enter, F3)" />
-        <Button Content="Find all" Padding="6,0" ToolTip.Tip="List every matching line (Alt+Enter)"
+        <Button Content="Find all" Padding="6,0" ToolTip.Tip="List every matching line, or record in the grid (Alt+Enter)"
                 Command="{Binding $parent[views:DocumentView].((vm:DocumentViewModel)DataContext).RunFindAllCommand, FallbackValue={x:Null}}" />
         <Button Content="✕" Padding="6,0" Command="{Binding CloseCommand}" ToolTip.Tip="Close (Esc)" />
       </StackPanel>

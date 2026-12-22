@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace LogLens.Gui.ViewModels;
@@ -13,10 +14,11 @@ public sealed partial class FindAllItem : ObservableObject
     private bool _previewRequested;
     private string? _preview;
 
-    internal FindAllItem(long documentLine, Action<FindAllItem>? loadPreview)
+    internal FindAllItem(long documentLine, Action<FindAllItem>? loadPreview, string? label = null)
     {
         DocumentLine = documentLine;
         _loadPreview = loadPreview;
+        Label = label ?? LineNumber.ToString("N0", CultureInfo.InvariantCulture);
     }
 
     /// <summary>0-based document line.</summary>
@@ -24,6 +26,10 @@ public sealed partial class FindAllItem : ObservableObject
 
     /// <summary>1-based line number, as shown.</summary>
     public long LineNumber => DocumentLine + 1;
+
+    /// <summary>The number shown: the 1-based line number, or (JSON Lines formatted view) the record's source line
+    /// number as the gutter shows it.</summary>
+    public string Label { get; }
 
     /// <summary>Text around the first hit; null while it loads. Reading it starts the load.</summary>
     public string? Preview

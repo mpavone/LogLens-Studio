@@ -10,7 +10,7 @@
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
           <ToggleButton Content="Filter" Padding="8,0" IsChecked="{Binding FilterEnabled}"
                         IsEnabled="{Binding FindAll.Results, Converter={x:Static ObjectConverters.IsNotNull}}"
-                        ToolTip.Tip="Show only the matching lines in the text view" />
+                        ToolTip.Tip="Show only the matching lines (records in the grid)" />
           <Button Content="Stop" Padding="8,0" Command="{Binding FindAll.StopCommand}"
                   IsVisible="{Binding FindAll.IsSearching}" ToolTip.Tip="Stop the search" />
           <Button Content="✕" Padding="6,0" Command="{Binding FindAll.CloseCommand}" ToolTip.Tip="Close" />
@@ -18,18 +18,18 @@
         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
           <TextBlock Text="{Binding FindAll.Summary}" VerticalAlignment="Center" />
           <TextBlock Text="{x:Static vm:FindAllViewModel.CappedNote}" VerticalAlignment="Center" Foreground="OrangeRed"
-                     IsVisible="{Binding FindAll.Capped}" />
+                     IsVisible="{Binding FindAll.ShowCappedNote}" />
           <TextBlock Text="{Binding FindAll.Error}" VerticalAlignment="Center" Foreground="OrangeRed"
                      TextTrimming="CharacterEllipsis" MaxWidth="500" ToolTip.Tip="{Binding FindAll.Error}"
                      IsVisible="{Binding FindAll.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
       </DockPanel>
       <ListBox x:Name="ResultList" ItemsSource="{Binding FindAll.Items}" SelectionMode="Single"
-               ToolTip.Tip="Double-click or Enter: go to the line">
+               ToolTip.Tip="Double-click or Enter: go to the line (the matching cell in the grid)">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:FindAllItem">
             <StackPanel Orientation="Horizontal" Spacing="12">
-              <TextBlock Text="{Binding LineNumber, StringFormat={}{0:N0}}" MinWidth="80" TextAlignment="Right"
+              <TextBlock Text="{Binding Label}" MinWidth="80" TextAlignment="Right"
                          Opacity="0.7" />
               <TextBlock Text="{Binding Preview}" />
             </StackPanel>

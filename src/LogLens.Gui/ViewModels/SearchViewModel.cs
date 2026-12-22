@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Avalonia.Threading;
 using LogLens.Core.Documents;
 using LogLens.Core.Search;
+using LogLens.Gui.Grid;
 using LogLens.Gui.TextView;
 
 namespace LogLens.Gui.ViewModels;
@@ -22,6 +23,10 @@ namespace LogLens.Gui.ViewModels;
 /// <see cref="VisibleLineCache.MaxDisplayBytes"/>) cannot be selected: the caret goes to the truncation marker,
 /// <see cref="BeyondDisplayMessage"/> is shown, and the next search continues from that match (it is remembered as
 /// long as the selection stays where the search put it). A match crossing the cap is selected up to the cap.
+/// <para>CSV grid mode (<see cref="Grid"/> set): the search runs on the grid's cells (<see cref="CsvGridSearch"/>),
+/// cell by cell from the caret cell, in every column or the one of the column chooser (<see cref="ColumnChoices"/>,
+/// <see cref="SelectedColumnIndex"/>); the matching cell is selected, and <see cref="HighlightColumn"/> limits the
+/// highlights to that column.</para>
 /// </remarks>
 public partial class SearchViewModel : ObservableObject
 {
@@ -46,6 +51,12 @@ public partial class SearchViewModel : ObservableObject
     private CancellationTokenSource? _cts;
     private LastMatch? _last;
     private SearchQuery? _highlighterQuery;   // the query Highlighter was made for
+    private CsvGridViewModel? _grid;          // grid mode: the grid searched
+    private int _selectedColumnIndex;
+    private (IReadOnlyList<string>? Names, int Count) _columnsOf = (null, -1);   // what ColumnChoices was made from
+    // The cell the last grid search selected, and the column of its hit (beyond the grid's last column, M15, the
+    // selected cell is the last column).
+    private (CsvGridViewModel Grid, long Version, GridPosition Cell, int HitColumn)? _lastGridCell;
 
     /// <summary>The match the last search selected, and the selection it produced.</summary>
     private sealed record LastMatch(long Version, SearchHit Hit, TextPosition Anchor, TextPosition Caret);
@@ -102,6 +113,76 @@ public partial class SearchViewModel : ObservableObject
     [ObservableProperty]
     private TextMatcher? _highlighter;
 
+    /// <summary>Grid mode: the column chooser is shown and the search runs on <see cref="Grid"/>.</summary>
+    [ObservableProperty]
+    private bool _isGridMode;
+
+    /// <summary>The column chooser's choices: <see cref="CsvGridSearch.AllColumns"/>, then the grid's columns by header
+    /// name (letter without one).</summary>
+    [ObservableProperty]
+    private IReadOnlyList<string> _columnChoices = [CsvGridSearch.AllColumns];
+
+    /// <summary>The column of the matches <see cref="Highlighter"/> highlights (grid mode); null: every column.</summary>
+    [ObservableProperty]
+    private int? _highlightColumn;
+
+    /// <summary>The column chooser's choice: 0 every column, n column n − 1. A negative value (a list control with
+    /// nothing selected while its items are replaced) is ignored.</summary>
+    public int SelectedColumnIndex
+    {
+        get => _selectedColumnIndex;
+        set
+        {
+            if (value < 0) return;
+            SetProperty(ref _selectedColumnIndex, value);
+        }
+    }
+
+    /// <summary>The column searched (0-based) in grid mode; null for every column, and in the text view.</summary>
+    internal int? Column => IsGridMode && SelectedColumnIndex > 0 ? SelectedColumnIndex - 1 : null;
+
+    /// <summary>The grid the bar searches (grid mode); null in the text view. Setting it cancels a running search.</summary>
+    internal CsvGridViewModel? Grid
+    {
+        get => _grid;
+        set
+        {
+            if (ReferenceEquals(_grid, value)) return;
+            Cancel();
+            _grid = value;
+            _lastGridCell = null;
+            IsGridMode = value is not null;
+            HighlightColumn = null;   // a column of the other view's (or grid's) last search
+            RefreshColumns();
+        }
+    }
+
+    /// <summary>Makes <see cref="ColumnChoices"/> again when the grid's columns changed (cheap otherwise: call it on
+    /// any grid change). The choice is kept while its column exists.</summary>
+    internal void RefreshColumns()
+    {
+        var names = _grid?.HeaderNames;
+        int count = _grid?.ColumnCount ?? 0;
+        if (ReferenceEquals(names, _columnsOf.Names) && count == _columnsOf.Count) return;
+        _columnsOf = (names, count);
+        int selected = SelectedColumnIndex;
+        var choices = new string[count + 1];
+        choices[0] = CsvGridSearch.AllColumns;
+        for (int c = 0; c < count; c++) choices[c + 1] = _grid!.ColumnName(c);
+        ColumnChoices = choices;
+        // The list control may have dropped its selection with the old items: set it again.
+        _selectedColumnIndex = selected <= count ? selected : 0;
+        OnPropertyChanged(nameof(SelectedColumnIndex));
+    }
+
+    /// <summary>The grid's records were split anew (a delimiter or quote change): its columns are others now, so the
+    /// chooser goes back to every column and the highlights cover every column.</summary>
+    internal void ResetColumn()
+    {
+        SelectedColumnIndex = 0;
+        HighlightColumn = null;
+    }
+
     /// <summary>Raised when the bar should take the keyboard focus (Ctrl+F).</summary>
     public event EventHandler? FocusRequested;
 
@@ -133,6 +214,7 @@ public partial class SearchViewModel : ObservableObject
         Cancel();
         IsOpen = false;
         Highlighter = null;
+        HighlightColumn = null;
         Message = null;
     }
 
@@ -160,10 +242,29 @@ public partial class SearchViewModel : ObservableObject
             return;
         }
         var query = CurrentQuery()!;
+        if (_grid is { } grid)
+        {
+            await RunAsync(ct => FindInGridAsync(grid, query, backward, ct));
+            return;
+        }
         var rows = _rows();
         long version = rows.Version;
         var (fromLine, fromChar) = StartPosition(rows, version, backward);
+        await RunAsync(async ct =>
+        {
+            var reuse = _highlighterQuery == query ? Highlighter : null;
+            // Not Task.Run(…, ct): the token source is disposed below only after the work stopped using it.
+            var outcome = await Task.Run(() => SearchAsync(query, reuse, rows, fromLine, fromChar, backward, ct), CancellationToken.None);
+            if (ct.IsCancellationRequested || _rows() != rows || rows.Version != version) return;   // superseded
+            Apply(outcome, query, version);
+        });
+    }
 
+    /// <summary>Runs one search: <paramref name="search"/> does the work on the thread pool and applies its outcome
+    /// (UI thread) unless superseded; this keeps the state (<see cref="IsSearching"/>, <see cref="SearchingMessage"/>
+    /// after <see cref="SearchingDelay"/>) and turns failures into <see cref="Error"/> or <see cref="Message"/>.</summary>
+    private async Task RunAsync(Func<CancellationToken, Task> search)
+    {
         var cts = new CancellationTokenSource();
         _cts = cts;
         var ct = cts.Token;
@@ -176,11 +277,7 @@ public partial class SearchViewModel : ObservableObject
         }, SearchingDelay);
         try
         {
-            var reuse = _highlighterQuery == query ? Highlighter : null;
-            // Not Task.Run(…, ct): the token source is disposed below only after the work stopped using it.
-            var outcome = await Task.Run(() => SearchAsync(query, reuse, rows, fromLine, fromChar, backward, ct), CancellationToken.None);
-            if (ct.IsCancellationRequested || _rows() != rows || rows.Version != version) return;   // superseded
-            Apply(outcome, query, version);
+            await search(ct);
         }
         catch (OperationCanceledException)
         {
@@ -210,6 +307,41 @@ public partial class SearchViewModel : ObservableObject
             }
             cts.Dispose();
         }
+    }
+
+    /// <summary>Grid mode: the next matching cell after the caret cell (before it, <paramref name="backward"/>), searched
+    /// on the thread pool, then selected — unless the grid's rows or index changed meanwhile.</summary>
+    private async Task FindInGridAsync(CsvGridViewModel grid, SearchQuery query, bool backward, CancellationToken ct)
+    {
+        var scope = grid.Scope();
+        long version = scope.Rows.Version;
+        int? column = Column;
+        var caret = grid.Caret;
+        long count = scope.Rows.RowCount;
+        long record = count == 0 ? -1 : scope.Rows.DocumentLine(Math.Clamp(caret.Row, 0, count - 1));
+        // Forward: the caret cell is searched unless this search selected it (then it is left); backward: the cells before.
+        bool selectedBySearch = _lastGridCell is { } last && last.Grid == grid && last.Version == version && last.Cell == caret;
+        int caretColumn = selectedBySearch ? _lastGridCell!.Value.HitColumn : caret.Column;
+        int fromColumn = backward || !selectedBySearch ? caretColumn : caretColumn + 1;
+        var reuse = _highlighterQuery == query ? Highlighter : null;
+        // Not Task.Run(…, ct): the token source is disposed only after the work stopped using it.
+        var outcome = await Task.Run(() => CsvGridSearch.FindAsync(scope, query, reuse, column, record, fromColumn, backward, ct),
+            CancellationToken.None);
+        if (ct.IsCancellationRequested || _grid != grid || !ReferenceEquals(grid.Rows, scope.Rows)
+            || scope.Rows.Version != version || !ReferenceEquals(grid.Index, scope.Index))
+            return;   // superseded
+        Highlighter = outcome.Highlighter;
+        HighlightColumn = column;
+        _highlighterQuery = query;
+        if (outcome.Hit is not { } hit)
+        {
+            Message = NotFoundMessage;
+            return;
+        }
+        // "All columns" matches every cell of a record; a hit past the grid's columns selects its last column.
+        grid.Select(new GridPosition(outcome.Row, hit.Column), ScrollAlign.MinimalReveal);
+        _lastGridCell = (grid, version, grid.Caret, hit.Column);
+        Message = outcome.Wrapped ? WrappedMessage : null;
     }
 
     /// <summary>The query of the bar (pattern and options); null when the pattern is empty.</summary>

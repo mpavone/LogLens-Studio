@@ -195,11 +195,18 @@ public sealed class LogTextViewTests
         window.Close();
     });
 
-    [Fact]
-    public void Render_NeverReadsLinesOnUiThread() => HeadlessApp.RunAsync(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // syntax colouring (look-back included) runs with the fetch, on the pool
+    public void Render_NeverReadsLinesOnUiThread(bool coloured) => HeadlessApp.RunAsync(async () =>
     {
         var doc = new UiThreadCheckingDocument(5000);
-        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(5000) };
+        var view = new LogTextView
+        {
+            Document = doc,
+            Rows = new FakeRowSource(5000),
+            Colorizer = coloured ? new LogLens.Core.Formatting.Syntax.JsonColorizer() : null,
+        };
         var window = Show(view);
         await RenderUntilAsync(window, () => view.LastFrame.TextRows == view.Viewport.RenderedRows, "first page");
         view.Focus();
@@ -289,30 +296,6 @@ public sealed class LogTextViewTests
     });
 
     [Fact]
-    [Trait("Category", "Timing")]
-    public void PageOfLongLines_ShapedOverSeveralFrames_WithinBudget() => HeadlessApp.RunAsync(async () =>
-    {
-        var doc = new ListDocument(Enumerable.Range(0, 100).Select(i => new string((char)('a' + i % 26), 65_536)).ToArray());
-        var view = new LogTextView { Document = doc, Rows = new FakeRowSource(100) };
-        var frames = new List<FrameInfo>();
-        view.FrameRendered = frames.Add;
-        var window = Show(view);
-        int rendered = 0;
-        // The view schedules the next frames itself until the page is complete.
-        await RenderUntilAsync(window, () => (rendered = view.Viewport.RenderedRows) > 0 && view.LastFrame.TextRows == rendered,
-            "page completed");
-        Assert.True(rendered > 20);
-
-        var shapingFrames = frames.Where(f => f.ShapedRows > 0).ToList();
-        Assert.Equal(rendered, shapingFrames.Sum(f => f.ShapedRows));
-        Assert.True(shapingFrames.Count >= 3, $"page shaped in {shapingFrames.Count} frame(s)");
-        Assert.All(shapingFrames, f => Assert.True(f.ShapedRows < rendered / 2, $"{f.ShapedRows} rows shaped in one frame"));
-        // Budget 8 ms + one row (~30 ms warm at this length); generous for Debug/CI.
-        Assert.All(shapingFrames, f => Assert.True(f.ShapingMs < 300, $"frame spent {f.ShapingMs:F0} ms shaping"));
-        window.Close();
-    });
-
-    [Fact]
     public void DefaultFont_FirstInstalledOfList_ElseMonospace()
     {
         Assert.Equal("DejaVu Sans Mono", LogTextView.ResolveDefaultFontName(["Arial", "dejavu sans mono", "Consolas"]));
@@ -354,36 +337,6 @@ public sealed class LogTextViewTests
         docView.ApplySettings(new LogLens.Gui.Settings.AppSettings());
         Assert.Null(view.FontFamily);
     });
-
-    /// <summary>Lines from a replaceable array.</summary>
-    private sealed class ListDocument(string[] lines) : ITextDocument
-    {
-        public volatile string[] Lines = lines;
-        public DetectedEncoding Encoding { get; } = new(TextEncodingKind.Utf8, new UTF8Encoding(false), 0);
-        public long ByteLength => Lines.Length * 1024L;
-        public long LineCount => Lines.Length;
-        public long IndexedBytes => ByteLength;
-        public bool IsIndexComplete => true;
-        public LineEnding DominantLineEnding => LineEnding.Lf;
-        public long LfCount => LineCount;
-        public long CrLfCount => 0;
-        public (long Line, long Bytes) LongestLine => (0, 1024);
-        public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes) =>
-            TryGetLine(line, out var t, maxBytes) ? t : throw new ArgumentOutOfRangeException(nameof(line));
-        public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes)
-        {
-            var l = Lines;
-            if (line < 0 || line >= l.Length) { text = default; return false; }
-            text = new LineText(line, line * 1024, line * 1024 + l[line].Length, (line + 1) * 1024, l[line], false);
-            return true;
-        }
-        public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes) => GetLine(startOffset / 1024, maxBytes);
-        public long FindNextLineStart(long byteOffset) => byteOffset;
-        public long LineAtOffset(long byteOffset) => byteOffset / 1024;
-        public int ReadBytes(long offset, Span<byte> destination) => 0;
-        public Task WaitForIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public event EventHandler<DocumentChangedEventArgs>? Changed { add { } remove { } }
-    }
 
     /// <summary>Counts reads made on the UI thread (they must never happen).</summary>
     private sealed class UiThreadCheckingDocument(long lineCount) : ITextDocument
@@ -428,5 +381,34 @@ public sealed class LogTextViewTests
         public void SetRowCount(long rows) { Interlocked.Exchange(ref _rows, rows); Raise(); }
         public void BumpVersion() { Interlocked.Increment(ref _version); Raise(); }
         private void Raise() => Task.Run(() => Changed?.Invoke(this, EventArgs.Empty)).Wait();
+    }
+
+    /// <summary>Timing: one at a time, apart from the parallel tests (<see cref="SerialCollection"/>).</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Timing
+    {
+        [Fact]
+        [Trait("Category", "Timing")]
+        public void PageOfLongLines_ShapedOverSeveralFrames_WithinBudget() => HeadlessApp.RunAsync(async () =>
+        {
+            var doc = new ListDocument(Enumerable.Range(0, 100).Select(i => new string((char)('a' + i % 26), 65_536)).ToArray());
+            var view = new LogTextView { Document = doc, Rows = new FakeRowSource(100) };
+            var frames = new List<FrameInfo>();
+            view.FrameRendered = frames.Add;
+            var window = Show(view);
+            int rendered = 0;
+            // The view schedules the next frames itself until the page is complete.
+            await RenderUntilAsync(window, () => (rendered = view.Viewport.RenderedRows) > 0 && view.LastFrame.TextRows == rendered,
+                "page completed");
+            Assert.True(rendered > 20);
+
+            var shapingFrames = frames.Where(f => f.ShapedRows > 0).ToList();
+            Assert.Equal(rendered, shapingFrames.Sum(f => f.ShapedRows));
+            Assert.True(shapingFrames.Count >= 3, $"page shaped in {shapingFrames.Count} frame(s)");
+            Assert.All(shapingFrames, f => Assert.True(f.ShapedRows < rendered / 2, $"{f.ShapedRows} rows shaped in one frame"));
+            // Budget 8 ms + one row (~30 ms warm at this length); generous for Debug/CI.
+            Assert.All(shapingFrames, f => Assert.True(f.ShapingMs < 300, $"frame spent {f.ShapingMs:F0} ms shaping"));
+            window.Close();
+        });
     }
 }

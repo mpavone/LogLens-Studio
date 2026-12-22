@@ -3,14 +3,17 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.Search;
 
 namespace LogLens.Gui.TextView;
 
 /// <summary>Font and brush settings every shaped line depends on. A different instance (value equality) means
-/// every cached layout is stale. <see cref="CharWidth"/> is the font's average advance (tab grid and gutter).</summary>
+/// every cached layout is stale. <see cref="CharWidth"/> is the font's average advance (tab grid and gutter).
+/// <see cref="SyntaxBrushes"/> are the brushes of the <see cref="TokenClass"/> values, indexed by class (null: syntax
+/// colours are drawn in <see cref="Foreground"/>).</summary>
 internal sealed record ShapingSettings(Typeface Typeface, double FontSize, int TabWidth, double LineHeight, double CharWidth,
-    IBrush Foreground, IBrush DimForeground, IBrush GutterForeground);
+    IBrush Foreground, IBrush DimForeground, IBrush GutterForeground, IReadOnlyList<IBrush>? SyntaxBrushes = null);
 
 /// <summary>One rectangle of a search match on a shaped row: the match (<see cref="Start"/>, <see cref="Length"/> in
 /// the display text) and the area it covers in layout coordinates.</summary>
@@ -18,7 +21,8 @@ internal readonly record struct HighlightRect(int Start, int Length, Rect Bounds
 
 /// <summary>One row shaped for drawing: the text layout (display text plus the dim truncation marker, if any)
 /// and the gutter's line-number layout, plus the search highlights computed for it (<see cref="SetHighlights"/>).</summary>
-internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber)
+internal sealed class ShapedLine(DisplayLine source, string text, int markerStart, TextLayout layout, TextLayout lineNumber,
+    string gutterText)
     : IDisposable
 {
     /// <summary>The display line this was shaped from (identity of the cache entry).</summary>
@@ -32,8 +36,11 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 
     public TextLayout Layout { get; } = layout;
 
-    /// <summary>1-based document line number, drawn right-aligned in the gutter.</summary>
+    /// <summary>1-based document line number (or the line's label), drawn right-aligned in the gutter.</summary>
     public TextLayout LineNumber { get; } = lineNumber;
+
+    /// <summary>The text of <see cref="LineNumber"/> ("" for a line without a label).</summary>
+    public string GutterText { get; } = gutterText;
 
     /// <summary>Vertical offset to draw <see cref="Layout"/> at, so its baseline is the primary font's baseline (the
     /// line number's) even when fallback fonts with a larger ascent (CJK, emoji) moved it within the fixed line height.</summary>
@@ -41,6 +48,14 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 
     /// <summary>Advance width of the whole row (trailing whitespace included): the horizontal extent it needs.</summary>
     public double Width => Layout.WidthIncludingTrailingWhitespace;
+
+    /// <summary>The syntax colours the row was shaped with (<see cref="DisplayLine.Colors"/>: char indices into
+    /// <see cref="DisplayLine.Text"/>, as the search highlights'); empty when uncoloured.</summary>
+    public IReadOnlyList<ColorSpan> Colors => Source.Colors ?? [];
+
+    /// <summary>The row shaped without syntax colours (the current search match's text is drawn from it); created on
+    /// first use by <see cref="ShapedLineCache.PlainLayout"/>.</summary>
+    internal TextLayout? Plain { get; set; }
 
     /// <summary>The matcher <see cref="Highlights"/> were computed for (null: none).</summary>
     public TextMatcher? HighlightMatcher { get; private set; }
@@ -73,6 +88,7 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
     {
         Layout.Dispose();
         LineNumber.Dispose();
+        Plain?.Dispose();
     }
 }
 
@@ -85,6 +101,8 @@ internal sealed class ShapedLine(DisplayLine source, string text, int markerStar
 /// the rendered rows) or the char budget is exceeded — a layout costs tens of bytes per char, so long lines are
 /// bounded by chars, not rows. Rows of the current frame — its visible range and every row it used — are never
 /// evicted (see <see cref="BeginFrame"/>).
+/// Rows are shaped with the syntax colours their line was fetched with (<see cref="DisplayLine.Colors"/>); a line that
+/// arrives again with other colours is another line, and is shaped again.
 /// </summary>
 internal sealed class ShapedLineCache : IDisposable
 {
@@ -104,6 +122,7 @@ internal sealed class ShapedLineCache : IDisposable
     private readonly LinkedList<Entry> _lru = new(); // most recently used first
     private readonly long _maxChars;
     private ShapingSettings? _settings;
+    private ILineLabels? _labels;
     private int _capacity;
     private long _chars;
     private long _frame;
@@ -123,6 +142,19 @@ internal sealed class ShapedLineCache : IDisposable
         {
             if (Equals(_settings, value)) return;
             _settings = value;
+            Clear();
+        }
+    }
+
+    /// <summary>Gutter labels in place of the 1-based line numbers (null: the numbers); assigning others clears the
+    /// cache.</summary>
+    public ILineLabels? Labels
+    {
+        get => _labels;
+        set
+        {
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             Clear();
         }
     }
@@ -197,7 +229,7 @@ internal sealed class ShapedLineCache : IDisposable
             }
             Remove(node);
         }
-        var entry = new Entry(key, Shape(line, settings)) { Frame = _frame };
+        var entry = new Entry(key, Shape(line, settings, _labels)) { Frame = _frame };
         ShapeCount++;
         _map[key] = _lru.AddFirst(entry);
         _chars += entry.Line.Text.Length;
@@ -245,7 +277,23 @@ internal sealed class ShapedLineCache : IDisposable
     private bool IsProtected(Entry e) =>
         e.Frame == _frame || (e.Key.Version == _visibleVersion && e.Key.Row >= _visibleFirst && e.Key.Row < _visibleEnd);
 
-    private static ShapedLine Shape(DisplayLine line, ShapingSettings s)
+    /// <summary>The layout of <paramref name="line"/> without syntax colours (made once, kept with the row).</summary>
+    public TextLayout PlainLayout(ShapedLine line)
+    {
+        if (line.Plain is { } plain) return plain;
+        var s = _settings ?? throw new InvalidOperationException("Settings not set.");
+        var (normal, dim, paragraph) = Styles(s);
+        return line.Plain = Layout(line.Text, line.MarkerStart, new RunStyles(normal, dim, [], s), paragraph);
+    }
+
+    private static (TextRunProperties Normal, TextRunProperties Dim, LineParagraphProperties Paragraph) Styles(ShapingSettings s)
+    {
+        var normal = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.Foreground);
+        var dim = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.DimForeground);
+        return (normal, dim, new LineParagraphProperties(normal, s.LineHeight, s.TabWidth * s.CharWidth));
+    }
+
+    private static ShapedLine Shape(DisplayLine line, ShapingSettings s, ILineLabels? labels)
     {
         string text = line.Text;
         int markerStart = -1;
@@ -254,16 +302,18 @@ internal sealed class ShapedLineCache : IDisposable
             markerStart = text.Length;
             text += string.Format(CultureInfo.InvariantCulture, DisplayText.TruncationFormat, line.FullByteLength);
         }
-        var normal = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.Foreground);
-        var dim = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.DimForeground);
-        var paragraph = new LineParagraphProperties(normal, s.LineHeight, s.TabWidth * s.CharWidth);
-        var layout = Layout(text, markerStart, normal, dim, paragraph);
+        var (normal, dim, paragraph) = Styles(s);
+        var styles = new RunStyles(normal, dim, line.Colors ?? [], s);
+        var layout = Layout(text, markerStart, styles, paragraph);
 
         var gutter = new GenericTextRunProperties(s.Typeface, s.FontSize, foregroundBrush: s.GutterForeground);
-        string number = (line.DocumentLine + 1).ToString(CultureInfo.InvariantCulture);
-        var lineNumber = new TextLayout(new LineSource(number, -1, gutter, gutter, null),
+        string number = labels is null
+            ? (line.DocumentLine + 1).ToString(CultureInfo.InvariantCulture)
+            : labels.Label(line.DocumentLine) ?? "";
+        // A blank label is laid out as a space: the row keeps the gutter font's baseline (TextOffsetY).
+        var lineNumber = new TextLayout(new LineSource(number.Length == 0 ? " " : number, -1, new RunStyles(gutter, gutter, [], s), null),
             new LineParagraphProperties(gutter, s.LineHeight, 0));
-        return new ShapedLine(line, text, markerStart, layout, lineNumber);
+        return new ShapedLine(line, text, markerStart, layout, lineNumber, number);
     }
 
     /// <summary>
@@ -275,18 +325,17 @@ internal sealed class ShapedLineCache : IDisposable
     /// Positions are summed in visual order, which equals logical order for left-to-right text; tabs separate bidi
     /// segments (UAX #9 rule L1), so right-to-left text between tabs does not move a tab.
     /// </summary>
-    private static TextLayout Layout(string text, int markerStart, TextRunProperties normal, TextRunProperties dim,
-        LineParagraphProperties paragraph)
+    private static TextLayout Layout(string text, int markerStart, RunStyles styles, LineParagraphProperties paragraph)
     {
         int end = markerStart >= 0 ? markerStart : text.Length;
         List<TabRun>? tabs = null;
         for (int i = text.IndexOf('\t', 0, end); i >= 0; i = i + 1 < end ? text.IndexOf('\t', i + 1, end - i - 1) : -1)
-            (tabs ??= []).Add(new TabRun(i, normal));
-        if (tabs is null) return new TextLayout(new LineSource(text, markerStart, normal, dim, null), paragraph);
+            (tabs ??= []).Add(new TabRun(i, styles.Normal));
+        if (tabs is null) return new TextLayout(new LineSource(text, markerStart, styles, null), paragraph);
 
         TabRun[] runs = [.. tabs];
         using var runCache = new TextRunCache();
-        using var probe = new TextLayout(new LineSource(text, markerStart, normal, dim, runs), paragraph, textRunCache: runCache);
+        using var probe = new TextLayout(new LineSource(text, markerStart, styles, runs), paragraph, textRunCache: runCache);
         double stop = paragraph.DefaultIncrementalTab, x = 0;
         foreach (var line in probe.TextLines)
         {
@@ -305,12 +354,50 @@ internal sealed class ShapedLineCache : IDisposable
                 }
             }
         }
-        return new TextLayout(new LineSource(text, markerStart, normal, dim, runs), paragraph, textRunCache: runCache);
+        return new TextLayout(new LineSource(text, markerStart, styles, runs), paragraph, textRunCache: runCache);
     }
 
-    /// <summary>One paragraph: the text in the normal style, the marker (from <c>markerStart</c>) in the dim style,
-    /// each tab as its <see cref="TabRun"/> when <c>tabs</c> is given.</summary>
-    private sealed class LineSource(string text, int markerStart, TextRunProperties normal, TextRunProperties dim, TabRun[]? tabs)
+    /// <summary>The run styles of a row: the text in the normal style or, inside a colour span, its class's brush (an
+    /// error in bold, so it stands out); the truncation marker dim.</summary>
+    private sealed class RunStyles(TextRunProperties normal, TextRunProperties dim, IReadOnlyList<ColorSpan> colors,
+        ShapingSettings settings)
+    {
+        private TextRunProperties?[]? _classes;
+
+        public TextRunProperties Normal => normal;
+        public TextRunProperties Dim => dim;
+
+        /// <summary>The style at char <paramref name="index"/> of the display text and where it ends (at most
+        /// <paramref name="end"/>).</summary>
+        public TextRunProperties At(int index, ref int end)
+        {
+            if (colors.Count == 0 || settings.SyntaxBrushes is not { } brushes) return normal;
+            int lo = 0, hi = colors.Count;   // first span ending after index (spans are sorted and do not overlap)
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >>> 1;
+                if (colors[mid].Start + colors[mid].Length <= index) lo = mid + 1; else hi = mid;
+            }
+            if (lo == colors.Count) return normal;
+            var span = colors[lo];
+            if (span.Start > index)
+            {
+                end = Math.Min(end, span.Start);
+                return normal;
+            }
+            end = Math.Min(end, span.Start + span.Length);
+            int c = (int)span.Class;
+            if ((uint)c >= (uint)brushes.Count) return normal;
+            _classes ??= new TextRunProperties?[brushes.Count];
+            return _classes[c] ??= new GenericTextRunProperties(
+                span.Class == TokenClass.Error ? new Typeface(settings.Typeface.FontFamily, settings.Typeface.Style, FontWeight.Bold) : settings.Typeface,
+                settings.FontSize, foregroundBrush: brushes[c]);
+        }
+    }
+
+    /// <summary>One paragraph: the text in its styles (normal or syntax colours), the marker (from <c>markerStart</c>) in
+    /// the dim style, each tab as its <see cref="TabRun"/> when <c>tabs</c> is given.</summary>
+    private sealed class LineSource(string text, int markerStart, RunStyles styles, TabRun[]? tabs)
         : ITextSource
     {
         public TextRun? GetTextRun(int textSourceIndex)
@@ -322,7 +409,7 @@ internal sealed class ShapedLineCache : IDisposable
                 if (tab.Index == textSourceIndex) return tab;
                 if (tab.Index < end) end = tab.Index;
             }
-            var props = markerStart >= 0 && textSourceIndex >= markerStart ? dim : normal;
+            var props = markerStart >= 0 && textSourceIndex >= markerStart ? styles.Dim : styles.At(textSourceIndex, ref end);
             return new TextCharacters(text.AsMemory(textSourceIndex, end - textSourceIndex), props);
         }
 

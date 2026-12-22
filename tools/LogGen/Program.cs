@@ -2,13 +2,14 @@ using System.Diagnostics;
 using LogGen;
 
 // dotnet run -c Release --project tools/LogGen -- --out <path> --size <e.g. 2GB>
-//   [--format plain|log4net|json] [--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines]
-const string Usage = "usage: LogGen --out <path> --size <e.g. 2GB> [--format plain|log4net|json] " +
-                     "[--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines]";
+//   [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv] [--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines] [--single-line] [--delimiter ,|;|tab]
+const string Usage = "usage: LogGen --out <path> --size <e.g. 2GB> [--format plain|log4net|json|json-doc|jsonl|xml-doc|csv] " +
+                     "[--line-endings lf|crlf] [--encoding utf8|utf16le] [--seed N] [--long-lines] [--single-line] [--delimiter ,|;|tab]";
 
 string? output = null;
 var options = new LogGenOptions();
 bool sizeGiven = false;
+bool delimiterGiven = false;
 try
 {
     for (int i = 0; i < args.Length; i++)
@@ -26,6 +27,10 @@ try
                         "plain" => LogFormat.Plain,
                         "log4net" => LogFormat.Log4Net,
                         "json" => LogFormat.Json,
+                        "json-doc" => LogFormat.JsonDoc,
+                        "jsonl" => LogFormat.Jsonl,
+                        "xml-doc" => LogFormat.XmlDoc,
+                        "csv" => LogFormat.Csv,
                         var v => throw new ArgumentException($"Unknown format '{v}'."),
                     },
                 };
@@ -54,10 +59,27 @@ try
                 break;
             case "--seed": options = options with { Seed = long.Parse(Value(), System.Globalization.CultureInfo.InvariantCulture) }; break;
             case "--long-lines": options = options with { LongLines = true }; break;
+            case "--delimiter":
+                options = options with
+                {
+                    Delimiter = Value().ToLowerInvariant() switch
+                    {
+                        "," => ',',
+                        ";" => ';',
+                        "tab" => '\t',
+                        var v => throw new ArgumentException($"Unknown delimiter '{v}' (use , ; or tab)."),
+                    },
+                };
+                delimiterGiven = true;
+                break;
+            case "--single-line": options = options with { SingleLine = true }; break;
             default: throw new ArgumentException($"Unknown argument '{args[i]}'.");
         }
     }
     if (output is null || !sizeGiven) throw new ArgumentException("--out and --size are required.");
+    if (options.SingleLine && options.Format != LogFormat.JsonDoc) throw new ArgumentException("--single-line applies to --format json-doc only.");
+    if (options.LongLines && options.Format is LogFormat.JsonDoc or LogFormat.Jsonl or LogFormat.XmlDoc or LogFormat.Csv) throw new ArgumentException("--long-lines does not apply to json-doc, jsonl, xml-doc or csv.");
+    if (delimiterGiven && options.Format != LogFormat.Csv) throw new ArgumentException("--delimiter applies to --format csv only.");
 }
 catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
 {

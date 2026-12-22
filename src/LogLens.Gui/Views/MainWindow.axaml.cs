@@ -31,13 +31,16 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Settings saves still queued (recent files, font) are waited for, at most <see cref="SaveFlushBound"/>,
-    /// before the window closes: the close is deferred once, then repeated.</summary>
+    /// and formatted views are closed (their temporary copies deleted), at most as long again, before the window closes:
+    /// the close is deferred once, then repeated.</summary>
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_savesFlushed || _vm is not { } vm || vm.SettingsSaved.IsCompleted) return;
+        if (_savesFlushed || _vm is not { } vm || (vm.SettingsSaved.IsCompleted && !vm.HasFormattedViews)) return;
         e.Cancel = true;
         _savesFlushed = true;
         await vm.FlushSettingsAsync(SaveFlushBound);   // never throws
+        var closing = vm.CloseFormattedViewsAsync();   // never throws
+        await Task.WhenAny(closing, Task.Delay(SaveFlushBound));
         Close();
     }
 

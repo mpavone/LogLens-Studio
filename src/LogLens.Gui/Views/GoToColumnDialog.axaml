@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LogLens.Gui.Views.GoToColumnDialog"
+        Title="Go to Column" Width="360" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="12">
+    <TextBlock Text="Column name or letter:" TextWrapping="Wrap" />
+    <TextBox x:Name="ColumnBox" />
+    <TextBlock x:Name="ErrorText" Foreground="OrangeRed" IsVisible="False" Text="Enter a column name or letter" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="OkButton" Content="Go" IsDefault="True" MinWidth="80" />
+      <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="80" />
+    </StackPanel>
+  </StackPanel>
+</Window>

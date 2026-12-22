@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LogLens.Gui.ViewModels"
+             x:Class="LogLens.Gui.Views.FormatLinePanel"
+             x:DataType="vm:DocumentViewModel"
+             IsVisible="{Binding FormatLine.IsOpen}">
+  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="8,4">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="CopyButton" Content="Copy" Padding="8,0" IsEnabled="{Binding FormatLine.CanCopy}"
+                  ToolTip.Tip="Copy the formatted payload" />
+          <Button Content="✕" Padding="6,0" Command="{Binding FormatLine.CloseCommand}" ToolTip.Tip="Close" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <TextBlock Text="Format Line" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding FormatLine.Summary}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding FormatLine.Message}" VerticalAlignment="Center" Opacity="0.7"
+                     IsVisible="{Binding FormatLine.Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
+      </DockPanel>
+      <ListBox x:Name="LineList" ItemsSource="{Binding FormatLine.Rows}" SelectionMode="Single" />
+    </DockPanel>
+  </Border>
+</UserControl>

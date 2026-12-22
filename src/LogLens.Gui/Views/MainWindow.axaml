@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:LogLens.Gui.ViewModels"
         xmlns:views="using:LogLens.Gui.Views"
+        xmlns:fmt="using:LogLens.Core.Formatting"
         x:Class="LogLens.Gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="LogLens Studio" Icon="avares://loglens-studio/Assets/loglens-256.png" Width="1100" Height="700">
@@ -13,6 +14,7 @@
     <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseTabCommand}" CommandParameter="{Binding SelectedTab}" />
     <KeyBinding Gesture="Ctrl+Shift+F" Command="{Binding SelectedTab.ToggleFollowCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+G" Command="{Binding GoToLineCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+G" Command="{Binding GoToColumnCommand}" />
     <KeyBinding Gesture="Ctrl+F2" Command="{Binding SelectedTab.ToggleBookmarkCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="F2" Command="{Binding SelectedTab.NextBookmarkCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Shift+F2" Command="{Binding SelectedTab.PreviousBookmarkCommand, FallbackValue={x:Null}}" />
@@ -21,6 +23,10 @@
     <KeyBinding Gesture="Shift+F3" Command="{Binding SelectedTab.Search.FindPreviousCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Alt+Enter" Command="{Binding SelectedTab.RunFindAllCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+Shift+A" Command="{Binding SelectedTab.RunFindAllCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Ctrl+Shift+B" Command="{Binding ToggleFormattedViewCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+J" Command="{Binding FormatLineCommand}" />
+    <KeyBinding Gesture="F8" Command="{Binding NextFormatErrorCommand}" />
+    <KeyBinding Gesture="F5" Command="{Binding ReformatCommand}" />
   </Window.KeyBindings>
   <DockPanel>
     <Menu DockPanel.Dock="Top">
@@ -32,6 +38,8 @@
                   InputGesture="Ctrl+W" />
         <Separator />
         <MenuItem Header="_Export…" Command="{Binding ExportCommand}" />
+        <MenuItem Header="Save Formatted _As…" Command="{Binding SaveFormattedAsCommand}"
+                  IsVisible="{Binding IsFormattedViewEnabled}" />
         <Separator />
         <MenuItem x:Name="ExitItem" Header="E_xit" />
       </MenuItem>
@@ -57,10 +65,32 @@
         <MenuItem Header="_Line Numbers" ToggleType="CheckBox" IsChecked="{Binding ShowLineNumbers, Mode=OneWay}"
                   Command="{Binding ToggleLineNumbersCommand}" />
         <Separator />
+        <MenuItem Header="Enable Formatted Vie_w" ToggleType="CheckBox"
+                  IsChecked="{Binding IsFormattedViewEnabled, Mode=OneWay}"
+                  Command="{Binding ToggleFormattedViewEnabledCommand}" />
+        <MenuItem Header="Forma_tted View" ToggleType="CheckBox" InputGesture="Ctrl+Shift+B"
+                  IsVisible="{Binding IsFormattedViewEnabled}"
+                  IsChecked="{Binding SelectedTab.IsFormatted, Mode=OneWay, FallbackValue=False}"
+                  Command="{Binding ToggleFormattedViewCommand}" />
+        <MenuItem Header="View A_s" IsVisible="{Binding IsFormattedViewEnabled}">
+          <MenuItem Header="Text" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Text}" />
+          <MenuItem Header="JSON" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Json}" />
+          <MenuItem Header="JSON Lines" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.JsonLines}" />
+          <MenuItem Header="YAML" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Yaml}" />
+          <MenuItem Header="XML" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Xml}" />
+          <MenuItem Header="CSV" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Csv}" />
+          <MenuItem Header="TSV" Command="{Binding ViewAsCommand}" CommandParameter="{x:Static fmt:DocumentFormat.Tsv}" />
+        </MenuItem>
+        <MenuItem Header="Format Li_ne" InputGesture="Ctrl+Shift+J" IsVisible="{Binding IsFormattedViewEnabled}"
+                  Command="{Binding FormatLineCommand}" />
+        <MenuItem Header="_Reformat" InputGesture="F5" IsVisible="{Binding IsFormattedViewEnabled}"
+                  Command="{Binding ReformatCommand}" />
+        <Separator />
         <MenuItem Header="F_ont…" Command="{Binding ChangeFontCommand}" />
       </MenuItem>
       <MenuItem Header="_Go">
         <MenuItem Header="_Go to Line…" Command="{Binding GoToLineCommand}" InputGesture="Ctrl+G" />
+        <MenuItem Header="Go to _Column…" Command="{Binding GoToColumnCommand}" InputGesture="Ctrl+Shift+G" />
         <Separator />
         <MenuItem Header="_Toggle Bookmark" InputGesture="Ctrl+F2"
                   Command="{Binding SelectedTab.ToggleBookmarkCommand, FallbackValue={x:Null}}" />
@@ -68,6 +98,8 @@
                   Command="{Binding SelectedTab.NextBookmarkCommand, FallbackValue={x:Null}}" />
         <MenuItem Header="_Previous Bookmark" InputGesture="Shift+F2"
                   Command="{Binding SelectedTab.PreviousBookmarkCommand, FallbackValue={x:Null}}" />
+        <MenuItem Header="Next _Format Error" InputGesture="F8" IsVisible="{Binding IsFormattedViewEnabled}"
+                  Command="{Binding NextFormatErrorCommand}" />
       </MenuItem>
       <MenuItem Header="_Search">
         <MenuItem Header="_Find…" InputGesture="Ctrl+F"

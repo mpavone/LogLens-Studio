@@ -95,5 +95,5 @@ registro di esecuzione (`.superpowers/sdd/2026-12-11-tui-viewer/progress.md`).
 
 ## Prossimo passo
 
-Fase 5 (profili di formato ed evidenziazione) o fase 7 (eseguibili autonomi, tempo di avvio), secondo la
-specifica §15. Prima di unire la fase 4: le verifiche manuali sopra.
+Fase 7 (eseguibili autonomi, tempo di avvio). Le fasi 5 (profili di formato ed evidenziazione) e 6
+(modifica dei file) non fanno parte del primo rilascio (decisione del product owner, 2026-12-17). Prima di unire la fase 4: le verifiche manuali sopra.

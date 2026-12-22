@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Xml;
 using System.Text.RegularExpressions;
 using LogGen;
+using LogLens.Core.Csv;
+using LogLens.Core.Documents;
 
 namespace LogLens.Core.Tests;
 
@@ -83,6 +87,107 @@ public class LogGeneratorTests
         var lengths = Encoding.UTF8.GetString(bytes).Split('\n').Select(l => l.Length).ToList();
         Assert.Equal(2, lengths.Count(n => n >= LogGenerator.LongLineLength));
         Assert.Equal(100L * 1024 * 1024, new LogGenOptions().LongLineInterval);
+    }
+
+    [Fact]
+    public void JsonDoc_IsValidJson()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.JsonDoc });
+        using var doc = JsonDocument.Parse(bytes);
+        Assert.True(doc.RootElement.GetProperty("records").GetArrayLength() > 100);
+        Assert.Contains((byte)'\n', bytes);
+    }
+
+    [Fact]
+    public void JsonDocSingleLine_HasOneLine()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.JsonDoc, SingleLine = true });
+        Assert.DoesNotContain((byte)'\n', bytes);
+        using var doc = JsonDocument.Parse(bytes);
+        Assert.True(doc.RootElement.GetProperty("records").GetArrayLength() > 100);
+    }
+
+    [Fact]
+    public void Jsonl_EachLineParses()
+    {
+        var text = Encoding.UTF8.GetString(Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.Jsonl }));
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(lines.Length > 100);
+        foreach (var line in lines) using (JsonDocument.Parse(line)) { }
+    }
+
+    [Fact]
+    public void XmlDoc_IsWellFormed()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.XmlDoc });
+        using var reader = XmlReader.Create(new MemoryStream(bytes), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        int records = 0;
+        while (reader.Read())
+            if (reader.NodeType == XmlNodeType.Element && reader.Name == "record") records++;
+        Assert.True(records > 100);
+    }
+
+    private static async Task<(long Records, long Lines)> IndexCsvAsync(byte[] bytes, CsvDialect dialect)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "loggen-csv-" + Guid.NewGuid().ToString("N") + ".csv");
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            using var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+            await doc.WaitForIndexAsync();
+            using var index = CsvRecordIndex.Start(doc, dialect);
+            await index.WaitForCompleteAsync(TestContext.Current.CancellationToken);
+            for (long r = 0; r < index.RecordCount; r++) Assert.False(index.IsMalformed(r));
+            return (index.RecordCount, doc.LineCount);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Csv_ParsesWithRecordIndex()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 1_000_000, Format = LogFormat.Csv });
+        string text = Encoding.UTF8.GetString(bytes);
+        Assert.StartsWith("time,level,thread,logger,message\n", text);
+        Assert.EndsWith(LogGenerator.EndMarker(1) + "\n", text);
+        int events = Regex.Count(text, @"^\d{4}-\d\d-\d\d \d\d:", RegexOptions.Multiline);
+        Assert.True(events > 100);
+
+        var (records, lines) = await IndexCsvAsync(bytes, new CsvDialect(',', '"', true));
+        Assert.Equal(events + 2, records); // header, events, end marker
+        Assert.True(lines > records, "ERROR records span several lines");
+        Assert.Contains("\n   at Contoso.", text);   // a stack trace inside a quoted message
+        Assert.Contains("\"\"user", text);          // an escaped quote
+    }
+
+    [Fact]
+    public async Task Csv_Semicolon()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 500_000, Format = LogFormat.Csv, Delimiter = ';' });
+        string text = Encoding.UTF8.GetString(bytes);
+        Assert.StartsWith("time;level;thread;logger;message\n", text);
+        int events = Regex.Count(text, @"^\d{4}-\d\d-\d\d \d\d:", RegexOptions.Multiline);
+        var (records, _) = await IndexCsvAsync(bytes, new CsvDialect(';', '"', true));
+        Assert.Equal(events + 2, records);
+        Assert.Matches("(?m)^[^\"\n]*;INFO;[^\"\n]*;Processed batch \\d+ with \\d+ items$", text); // a plain message stays unquoted
+    }
+
+    [Fact]
+    public async Task Csv_Utf16le()
+    {
+        var bytes = Generate(new LogGenOptions { SizeBytes = 500_000, Format = LogFormat.Csv, Encoding = LogEncoding.Utf16LE, LineEnding = LogLineEnding.Crlf });
+        Assert.Equal(new byte[] { 0xFF, 0xFE }, bytes[..2]);
+        string text = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        int events = Regex.Count(text, @"^\d{4}-\d\d-\d\d \d\d:", RegexOptions.Multiline);
+        var (records, _) = await IndexCsvAsync(bytes, new CsvDialect(',', '"', true));
+        Assert.Equal(events + 2, records);
+    }
+
+    [Fact]
+    public void Csv_TabDelimiter_Header()
+    {
+        var text = Encoding.UTF8.GetString(Generate(new LogGenOptions { SizeBytes = 10_000, Format = LogFormat.Csv, Delimiter = '\t' }));
+        Assert.StartsWith("time\tlevel\tthread\tlogger\tmessage\n", text);
     }
 
     [Theory]

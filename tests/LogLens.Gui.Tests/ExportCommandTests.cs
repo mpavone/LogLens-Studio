@@ -415,7 +415,7 @@ public sealed class ExportCommandTests : IDisposable
 
             await s.Main.OfferExportSelectionAsync(s.Tab);
 
-            Assert.Equal([("Copy", MainWindowViewModel.CopyTooLargeQuestion)], s.Prompt.Confirms);
+            Assert.Equal([("Copy", "Selection too large to copy — export it to a file instead?")], s.Prompt.Confirms);
             Assert.Equal("ne\ntwo\nthree\n", File.ReadAllText(Target));
             Assert.Null(s.Tab.Notification);
         }

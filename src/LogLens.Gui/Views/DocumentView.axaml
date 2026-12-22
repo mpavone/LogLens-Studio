@@ -3,6 +3,7 @@
              xmlns:tv="using:LogLens.Gui.TextView"
              xmlns:vm="using:LogLens.Gui.ViewModels"
              xmlns:views="using:LogLens.Gui.Views"
+             xmlns:grid="using:LogLens.Gui.Grid"
              x:Class="LogLens.Gui.Views.DocumentView"
              x:DataType="vm:DocumentViewModel">
   <DockPanel>
@@ -16,6 +17,8 @@
     </Border>
     <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
     <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
+    <views:FormatLinePanel x:Name="FormatLinePanel" DockPanel.Dock="Bottom" Height="220" />
+    <Panel>
     <tv:LogTextView x:Name="TextView">
       <!-- Read-only until editing exists (Phase 6): no Cut, Paste or Delete. -->
       <tv:LogTextView.ContextMenu>
@@ -27,10 +30,29 @@
           <MenuItem Header="{Binding FindAllSelectionLabel}" Command="{Binding FindAllSelectionCommand}" />
           <Separator />
           <MenuItem x:Name="ExportSelectionItem" Header="_Export Selection…" />
+          <MenuItem x:Name="FormatLineItem" Header="_Format Line" InputGesture="Ctrl+Shift+J" IsVisible="False" />
           <Separator />
           <MenuItem Header="Toggle _Bookmark" InputGesture="Ctrl+F2" Command="{Binding ToggleBookmarkCommand}" />
         </ContextMenu>
       </tv:LogTextView.ContextMenu>
     </tv:LogTextView>
+    <!-- Grid mode (CSV/TSV): the same document as a grid, in place of the text. -->
+    <DockPanel x:Name="GridPanel" IsVisible="False">
+      <views:CsvDialectBar x:Name="DialectBar" DockPanel.Dock="Top" />
+      <views:CsvCellDetailsBar x:Name="CellDetails" DockPanel.Dock="Bottom" />
+      <grid:CsvGridView x:Name="CsvGrid">
+        <!-- Read-only, as the text view: no Cut, Paste or Delete. -->
+        <grid:CsvGridView.ContextMenu>
+          <ContextMenu>
+            <MenuItem Header="_Copy" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
+            <MenuItem x:Name="GridCopyWithHeaderItem" Header="Copy with _Header" InputGesture="Ctrl+Shift+C" />
+            <MenuItem Header="Select _All" InputGesture="Ctrl+A" Command="{Binding SelectAllCommand}" />
+            <Separator />
+            <MenuItem x:Name="GridExportSelectionItem" Header="_Export Selection…" />
+          </ContextMenu>
+        </grid:CsvGridView.ContextMenu>
+      </grid:CsvGridView>
+    </DockPanel>
+    </Panel>
   </DockPanel>
 </UserControl>

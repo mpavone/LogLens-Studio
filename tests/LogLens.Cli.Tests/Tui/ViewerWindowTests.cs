@@ -556,7 +556,8 @@ public class ViewerWindowTests
         v.Ui.WaitUntil(() => v.Model.IsFiltered && !v.Model.IsSearching, "the filter");
         v.Ui.Key(new Key('L'));
         v.Ui.WaitUntil(() => v.Ui.Row(7).Contains("5 lines", StringComparison.Ordinal), "5 rows in the list");
-        Assert.StartsWith("2: err 2", v.Ui.Row(0));
+        // A row's text is read in the background: the row shows its line number first.
+        v.Ui.WaitUntil(() => v.Ui.Row(0).StartsWith("2: err 2", StringComparison.Ordinal), "the first row's text");
 
         v.File.Append(Lines(11, 20));
         _ = v.Doc.CheckForChangesAsync();

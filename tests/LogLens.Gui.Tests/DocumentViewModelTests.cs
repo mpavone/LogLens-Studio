@@ -42,64 +42,6 @@ public sealed class DocumentViewModelTests
     }
 
     [Fact]
-    [Trait("Category", "Timing")]
-    public void LargeFile_OpensAndRendersFirstFrameQuickly_StatusShowsIndexing() => HeadlessApp.RunAsync(async () =>
-    {
-        bool large = Environment.GetEnvironmentVariable("LOGLENS_LARGE_TESTS") == "1";
-        long size = large ? 2L << 30 : 200L << 20;
-        string path = Path.Combine(Path.GetTempPath(), "loglens-studio-large-" + Guid.NewGuid().ToString("N") + ".log");
-        try
-        {
-            await Task.Run(() => LogGenerator.GenerateFile(new LogGenOptions { SizeBytes = size, Seed = 7 }, path));
-            // Warm up: JIT, fonts and window creation outside the measurement; the file is in the page cache.
-            await using (var warm = await OpenAsync(path))
-            {
-                var w = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = warm } };
-                w.Show();
-                var v = w.GetVisualDescendants().OfType<LogTextView>().Single();
-                await RenderUntilAsync(w, () => v.LastFrame.TextRows > 0, "warm-up frame");
-                w.Close();
-            }
-
-            var clock = Stopwatch.StartNew();
-            var vm = await OpenAsync(path);
-            long openMs = clock.ElapsedMilliseconds;
-            string statusAtOpen = vm.Status.Lines;
-            var window = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = vm } };
-            window.Show();
-            var view = window.GetVisualDescendants().OfType<LogTextView>().Single();
-            await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "first frame with text");
-            long firstFrameMs = clock.ElapsedMilliseconds;
-
-            Assert.Contains("indexing", statusAtOpen);
-            Assert.True(openMs <= 200, $"OpenAsync took {openMs} ms");
-            Assert.True(firstFrameMs <= 200, $"first frame after {firstFrameMs} ms");
-
-            // Status updates while indexing are throttled to at most 10 per second.
-            int updates = 0;
-            vm.Status.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(StatusBarViewModel.Lines)) updates++; };
-            var indexing = Stopwatch.StartNew();
-            await WaitIndexedAsync(vm);
-            double seconds = indexing.Elapsed.TotalSeconds;
-            Assert.True(updates <= seconds * 10 + 3, $"{updates} status updates in {seconds:F2} s");
-            Assert.DoesNotContain("indexing", vm.Status.Lines);
-
-            // Copying everything is refused (> 64 MB) with a notification.
-            view.Focus();
-            window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
-            await view.CopyAsync();
-            Assert.Equal(DocumentViewModel.CopyTooLargeNotice, vm.Notification);
-
-            window.Close();
-            await vm.DisposeAsync();
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    });
-
-    [Fact]
     public void Status_DescribesEncodingLineEndingSizeLinesReadModeAndFollow() => HeadlessApp.RunAsync(async () =>
     {
         using var log = new TempLog("a\r\nb\r\nc\r\n");
@@ -451,4 +393,67 @@ public sealed class DocumentViewModelTests
         // The document's handle is closed: an exclusive open succeeds (Windows: sharing; Unix: flock).
         using (new FileStream(log.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
     });
+
+    /// <summary>Timing: one at a time, apart from the parallel tests (<see cref="SerialCollection"/>).</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Timing
+    {
+        [Fact]
+        [Trait("Category", "Timing")]
+        public void LargeFile_OpensAndRendersFirstFrameQuickly_StatusShowsIndexing() => HeadlessApp.RunAsync(async () =>
+        {
+            bool large = Environment.GetEnvironmentVariable("LOGLENS_LARGE_TESTS") == "1";
+            long size = large ? 2L << 30 : 200L << 20;
+            string path = Path.Combine(Path.GetTempPath(), "loglens-studio-large-" + Guid.NewGuid().ToString("N") + ".log");
+            try
+            {
+                await Task.Run(() => LogGenerator.GenerateFile(new LogGenOptions { SizeBytes = size, Seed = 7 }, path));
+                // Warm up: JIT, fonts and window creation outside the measurement; the file is in the page cache.
+                await using (var warm = await OpenAsync(path))
+                {
+                    var w = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = warm } };
+                    w.Show();
+                    var v = w.GetVisualDescendants().OfType<LogTextView>().Single();
+                    await RenderUntilAsync(w, () => v.LastFrame.TextRows > 0, "warm-up frame");
+                    w.Close();
+                }
+
+                var clock = Stopwatch.StartNew();
+                var vm = await OpenAsync(path);
+                long openMs = clock.ElapsedMilliseconds;
+                string statusAtOpen = vm.Status.Lines;
+                var window = new Window { Width = 800, Height = 600, Content = new DocumentView { DataContext = vm } };
+                window.Show();
+                var view = window.GetVisualDescendants().OfType<LogTextView>().Single();
+                await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "first frame with text");
+                long firstFrameMs = clock.ElapsedMilliseconds;
+
+                Assert.Contains("indexing", statusAtOpen);
+                Assert.True(openMs <= 200, $"OpenAsync took {openMs} ms");
+                Assert.True(firstFrameMs <= 200, $"first frame after {firstFrameMs} ms");
+
+                // Status updates while indexing are throttled to at most 10 per second.
+                int updates = 0;
+                vm.Status.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(StatusBarViewModel.Lines)) updates++; };
+                var indexing = Stopwatch.StartNew();
+                await WaitIndexedAsync(vm);
+                double seconds = indexing.Elapsed.TotalSeconds;
+                Assert.True(updates <= seconds * 10 + 3, $"{updates} status updates in {seconds:F2} s");
+                Assert.DoesNotContain("indexing", vm.Status.Lines);
+
+                // Copying everything is refused (> 64 MB) with a notification.
+                view.Focus();
+                window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
+                await view.CopyAsync();
+                Assert.Equal(DocumentViewModel.CopyTooLargeNotice, vm.Notification);
+
+                window.Close();
+                await vm.DisposeAsync();
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
 }

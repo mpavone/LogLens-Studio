@@ -12,6 +12,9 @@ public sealed class TextMatcher
 
     private TextMatcher(LineMatcher matcher) => _matcher = matcher;
 
+    /// <summary>Text every match contains verbatim (ordinal), for a byte-level pre-filter; null when none is known.</summary>
+    internal string? RequiredLiteral => _matcher.RequiredLiteral;
+
     /// <exception cref="InvalidSearchPatternException">The pattern is not usable.</exception>
     public static TextMatcher Create(SearchQuery query) => new(LineMatcher.Create(query));
 

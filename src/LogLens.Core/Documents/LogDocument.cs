@@ -351,7 +351,7 @@ public sealed class LogDocument : ITextDocument, IDisposable
     }
 
     private GenerationState Current => Volatile.Read(ref _gen);
-    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     private static DetectedEncoding DetectEncoding(IByteSource source, long length, LogDocumentOptions options)
     {

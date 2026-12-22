@@ -176,6 +176,19 @@ public sealed class SearchEngine
     private static ConfiguredTaskAwaitable LeaveCallerThread() =>
         Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
+    /// <summary>
+    /// The bytes of <paramref name="literal"/> when decoding them gives back exactly the literal
+    /// and the encoding maps each character independently enough that a decoded match implies a
+    /// byte match (UTF-8, UTF-16, true single-byte code pages); otherwise null.
+    /// </summary>
+    internal static byte[]? EncodeLossless(DetectedEncoding encoding, string? literal)
+    {
+        if (literal is null || literal.Contains('�')) return null;
+        if (encoding.Kind == TextEncodingKind.SingleByte && !encoding.Encoding.IsSingleByte) return null;
+        byte[] bytes = encoding.Encoding.GetBytes(literal);
+        return encoding.Encoding.GetString(bytes) == literal ? bytes : null;
+    }
+
     internal int PeakChunkHits => Volatile.Read(ref _peakChunkHits);
 
     private static void InterlockedMax(ref int target, int value)
@@ -525,18 +538,5 @@ public sealed class SearchEngine
         /// <summary>End of the content of the line [<paramref name="lineStart"/>, <paramref name="lf"/>]: before a CR+LF or LF.</summary>
         private int ContentEnd(ReadOnlySpan<byte> span, int lineStart, int lf) =>
             lf > lineStart && _units.IsUnit(span, lf - _unit, '\r') ? lf - _unit : lf;
-
-        /// <summary>
-        /// The bytes of <paramref name="literal"/> when decoding them gives back exactly the literal
-        /// and the encoding maps each character independently enough that a decoded match implies a
-        /// byte match (UTF-8, UTF-16, true single-byte code pages); otherwise null.
-        /// </summary>
-        private static byte[]? EncodeLossless(DetectedEncoding encoding, string? literal)
-        {
-            if (literal is null || literal.Contains('�')) return null;
-            if (encoding.Kind == TextEncodingKind.SingleByte && !encoding.Encoding.IsSingleByte) return null;
-            byte[] bytes = encoding.Encoding.GetBytes(literal);
-            return encoding.Encoding.GetString(bytes) == literal ? bytes : null;
-        }
     }
 }

@@ -1,9 +1,14 @@
+using LogLens.Core.Formatting.Syntax;
+
 namespace LogLens.Core.Viewing;
 
 /// <summary>One row as the text view shows it. <see cref="Text"/> is the display text (see
 /// <see cref="DisplayText.ForDisplay"/>), cut to the display cap when <see cref="Truncated"/>;
-/// <see cref="FullByteLength"/> is the byte length of the whole line content (terminator excluded).</summary>
-public readonly record struct DisplayLine(long Row, long DocumentLine, string Text, bool Truncated, long FullByteLength);
+/// <see cref="FullByteLength"/> is the byte length of the whole line content (terminator excluded).
+/// <see cref="Colors"/> are its syntax colours (char indices into <see cref="Text"/>) when the line was fetched with a
+/// colorizer, null otherwise; compared by reference, so a line fetched again with other colours is another line.</summary>
+public readonly record struct DisplayLine(long Row, long DocumentLine, string Text, bool Truncated, long FullByteLength,
+    IReadOnlyList<ColorSpan>? Colors = null);
 
 /// <summary>Display mapping of decoded line text (spec §7.10).</summary>
 public static class DisplayText

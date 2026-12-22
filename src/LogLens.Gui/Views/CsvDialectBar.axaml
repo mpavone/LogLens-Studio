@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LogLens.Gui.ViewModels"
+             x:Class="LogLens.Gui.Views.CsvDialectBar"
+             x:DataType="vm:CsvGridViewModel">
+  <!-- How the CSV grid splits the file: delimiter, quote, header row; the encoding reopens the file. -->
+  <Border Padding="8,2" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <TextBlock Text="Delimiter" VerticalAlignment="Center" />
+      <ComboBox x:Name="DelimiterBox" ItemsSource="{x:Static vm:CsvGridViewModel.DelimiterChoices}"
+                SelectedItem="{Binding DelimiterChoice}" MinWidth="80" />
+      <TextBox x:Name="CustomBox" Text="{Binding CustomDelimiter}" MaxLength="1" Width="36"
+               IsVisible="{Binding IsCustomDelimiter}" ToolTip.Tip="One character" />
+      <TextBlock Text="Quote" VerticalAlignment="Center" Margin="10,0,0,0" />
+      <ComboBox x:Name="QuoteBox" ItemsSource="{x:Static vm:CsvGridViewModel.QuoteChoices}"
+                SelectedItem="{Binding QuoteChoice}" MinWidth="70" />
+      <CheckBox x:Name="HeaderBox" Content="Header row" IsChecked="{Binding HasHeader}" Margin="10,0,0,0" />
+      <TextBlock Text="Encoding" VerticalAlignment="Center" Margin="10,0,0,0" />
+      <ComboBox x:Name="EncodingBox" ItemsSource="{x:Static vm:CsvGridViewModel.EncodingChoices}"
+                SelectedItem="{Binding EncodingChoice, Mode=OneWay}" MinWidth="120" />
+      <TextBlock Text="{Binding Message}" Foreground="OrangeRed" VerticalAlignment="Center" Margin="10,0,0,0"
+                 IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+  </Border>
+</UserControl>

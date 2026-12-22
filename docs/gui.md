@@ -3,7 +3,7 @@
 LogLens Studio (`loglens-studio`) is LogLens's desktop window for reading log files of any size (tens of GB included). It
 shows the first lines of a file at once, indexes the rest in the background, and lets you jump, search,
 filter, bookmark, copy and export without loading the file into memory. It is **read-only**: it never
-writes to the files it shows (editing comes in a later phase), and it never locks them.
+writes to the files it shows, and it never locks them.
 
 Who it is for: developers reading logs on their own machine, and support staff who receive log files
 from customers and need to find the interesting part quickly. For servers and scripts, use the
@@ -208,7 +208,7 @@ selection first moves the caret there; inside the selection, the selection is ke
 
 The two find items work on a selection within one line, of at most 256 characters; the label shows its first
 30. The **Edit** menu has Copy, Select All and the two find items too. There is no Cut, Paste or Delete:
-LogLens Studio does not change files (editing comes in a later phase).
+LogLens Studio does not change files.
 
 - Selection and caret move by whole characters as you see them (an emoji or an accented letter made of
   several code points counts as one).
@@ -232,6 +232,149 @@ each ended with `\n`. It runs in the background with progress in the status bar;
 written to a temporary file that replaces the target only when complete, so a cancelled or failed
 export leaves the target untouched. Exporting onto the open file itself is refused. If the file is
 reloaded or rotated during the export, nothing is written and you are told why.
+
+## Formatted view
+
+JSON, JSON Lines and XML files are often written compact, on one huge line. LogLens Studio can show them
+**formatted**: indented, one value or element per line, coloured. It is a view only: the file on disk is never
+changed. CSV and TSV files are shown as a table (see [CSV grid](#csv-grid)); YAML is not formatted yet.
+
+### Turning the feature on and off
+
+**View › Enable Formatted View** switches the whole feature on or off (setting `formattedView.enabled`, on by
+default). When it is off, LogLens Studio behaves as without the feature: it does not look at the format of the files
+you open, and the other formatted-view items, labels and panels are hidden. Turning it off also shows the source
+again in every tab that was formatted. The choice is saved in the settings.
+
+### Formatted toggle and View As
+
+- **View › Formatted View** (Ctrl+Shift+B) switches the selected tab between the source and its formatted text.
+  The tab title gets the suffix ` · formatted` and the status bar shows the format (`JSON`, `JSON Lines`, `XML`;
+  `JSON (with comments)` when the file has comments, which are accepted, like trailing commas). The formatted
+  text appears at once, from the lines written so far; the status bar shows *"Formatting N%"* until it is complete.
+  You can scroll, search and copy meanwhile. Switching keeps the place you were reading.
+- The format is detected from the first 64 KiB of the file and its extension. **View › View As ▸** (Text, JSON,
+  JSON Lines, XML, …) overrides the detection; the choice is remembered for the file as long as it is among the
+  recent files.
+- Formatted text is UTF-8 with LF line endings, indented by 2 spaces (setting `formattedView.indent`: 2 or 4).
+  Strings and numbers are copied exactly; the order of members and duplicate keys are kept.
+- Input that is not valid is formatted up to the first error. Then a line such as
+  `⚠ JSON error at line 1, byte 5,321,004: unexpected '}'` is written, followed by the rest of the source
+  unchanged. The status bar shows *"Formatted with errors (N)"*; **Go › Next Format Error** (F8) jumps to the
+  error. In JSON Lines each bad line is marked and formatting goes on with the next line.
+- **File › Save Formatted As…** writes the complete formatted text to a new file you choose, once formatting is
+  complete.
+
+### JSON Lines records
+
+In a JSON Lines file a record is one source line, which is several lines once formatted, separated by a blank
+line. In the formatted view everything that numbers or selects lines works on whole records:
+
+- The gutter shows the **source line number** on the first line of each record; its other lines have no number
+  (the gutter is blank there). The status bar shows **"record N / M"** (N is the source line).
+- **Go to Line** (Ctrl+G) takes a source line number and shows that record.
+- **Find All** lists one entry per matching record and counts **"N matching lines in M records"**. In the filtered
+  view every kept record is shown complete.
+- Bookmarks are set on records and survive switching between the views.
+- A JSON Lines file that is still being written is followed: new complete lines are formatted and appended.
+
+A single JSON or XML document has no natural record: its formatted view numbers the formatted lines.
+
+### Syntax colouring
+
+The formatted view is coloured by token: keys and attribute names, strings, numbers, `true` / `false` / `null`,
+punctuation, element names, comments and error marks, in the light and dark theme. The plain text is not coloured.
+
+### Format Line
+
+For a log line that contains a JSON or XML payload, **View › Format Line** (Ctrl+Shift+J, or **Format Line** in the
+context menu of the text) opens a panel below the text with that payload formatted and coloured, without
+switching the document. It works in the plain and in the formatted view, and follows the selected line. **Copy**
+copies the formatted payload (not over 64 MB); ✕ closes the panel. A line without a payload shows
+**"No JSON or XML found on this line"**.
+
+### Temporary copies, space and limits
+
+- The formatted text is written to a **temporary copy** in the cache directory: `%LOCALAPPDATA%\LogLens\formatted`
+  on Windows, `$XDG_CACHE_HOME/loglens/formatted` (or `~/.cache/loglens/formatted`) on Linux,
+  `~/Library/Caches/LogLens/formatted` on macOS. The environment variable `LOGLENS_CACHE_DIR` replaces it: its
+  value is the folder of the copies itself (no `formatted` subfolder is added). The copy and its two small side files (`.depth`, `.offsets`) are
+  deleted when the tab closes, the feature is switched off or the app exits; copies of a crashed session are
+  removed at the next start, after 24 hours.
+- **Space check.** The copy is estimated at 3 times the size of the source. LogLens Studio refuses to format when
+  the free space minus that estimate would be under 1 GiB, or when the estimate is over `formattedView.maxTempGiB`
+  (0, the default, means no limit besides the free space), and tells you the numbers. If the disk fills while
+  writing, the status bar says *"Formatted view incomplete: disk full"* and the part written stays readable.
+- **Staleness.** A JSON or XML file is formatted once. If it changes afterwards, the status bar says
+  *"Source changed — reformat (F5)"*; **View › Reformat** (F5) formats it again. JSON Lines follows the file and is
+  never stale.
+- A finished copy of an unchanged JSON or XML file is kept only while you toggle within the open tab: switching
+  the formatted view off and on again reuses it instead of formatting again.
+- Format Line reads at most 16 Mi characters of a line.
+
+## CSV grid
+
+CSV and TSV files can be shown as a table instead of text. The grid reads the file directly (the file is never
+changed, no copy is made), so a file of several GiB opens at once and the records are indexed in the background.
+
+### Switching
+
+- **View › Formatted View** (Ctrl+Shift+B) or a click on the format label in the status bar (`CSV ,`, `TSV`, ...)
+  switches the selected CSV/TSV tab between the text and the grid. It stays the same tab; the title gets the suffix
+  ` · grid`. The place you were reading is kept in both directions, also when records contain line breaks.
+- While the file is indexed, the status bar shows *"Indexing records N%"*; the grid is usable from the first
+  records. Then it shows `record n / m`.
+- With **View › Enable Formatted View** unchecked there is no grid and nothing of it is shown.
+
+### Reading the table
+
+- The first column is the row number. Rows are **data rows, 1-based**: the header row, when there is one, is not
+  counted. Without a header, the columns are named A, B, ... Z, AA, AB, ...
+- Numbers are right-aligned, text left-aligned (a decimal comma counts as a number when the delimiter is `;`).
+  Line breaks inside a cell are shown as `↵`, text wider than its column is cut with `…`. Column widths follow the
+  header and the first 1,000 records (4 to 60 characters). Cells are cut at 4,096 characters in the grid; the
+  details bar and the tooltip show the whole cell up to 64 KiB.
+- A row with a different number of fields than the header is marked with a warning sign (tooltip *"{n} fields,
+  header has {m}"*); extra fields get unnamed columns. A quoted field that does not close within 1 MiB, or a record
+  longer than 16 MiB, ends at the next line break and is marked *"Malformed record"*; later records are not affected.
+- The grid shows at most 16,384 columns (Excel's limit); with more fields the status bar says *"Showing the first
+  16,384 of {n} columns"*. A search over **All columns** still looks at every field: a match beyond the last column
+  selects the last column.
+- Keys: arrows, Tab / Shift+Tab, Page Up / Page Down, Home / End (row start / end), Ctrl+Home / Ctrl+End, Shift
+  extends the selection, Ctrl+A selects all. **Ctrl+C** copies the selection as TSV, quoted as Excel expects when a
+  cell holds a tab, quote or line break, so it pastes straight into a spreadsheet. A selection over 64 MB is not
+  copied: LogLens asks *"Selection too large to copy — export the selected rows to a file instead?"*.
+  **Ctrl+Shift+C** copies the selection with a first row of the selected columns' names (their letters when the file
+  has no header row).
+- **Right-click** opens the context menu: **Copy**, **Copy with Header**, **Select All** and **Export Selection…**
+  (the selected rows, as File › Export). A right-click on a cell outside the selection selects that cell first, as in
+  a spreadsheet.
+
+### Dialect bar
+
+The bar above the grid sets how the file is read; the choices apply at once and last while the tab is open.
+
+- **Delimiter**: `,`, `;`, Tab, `|` or Custom (one character). **Quote**: `"`, `'` or None.
+- **Header row**: whether the first record names the columns. Detected when the file is opened.
+- **Encoding**: Auto, UTF-8, UTF-16 LE, UTF-16 BE, Windows-1252, ISO-8859-1. Changing it reopens the file (the tab
+  is replaced in place and keeps the place and the dialect).
+
+### Search, filter and go to
+
+- The search bar works in the grid: **F3 / Shift+F3** go from cell to cell (wrapping at the end), and the
+  column chooser next to the text limits the search to one column (**All columns** by default).
+- **Filter** shows only the matching records. **Find all** lists *"Record {n}"* items with a preview (double-click
+  or Enter selects the matching cell) and the summary *"{n} matching records"* (*"1 matching record"*).
+- **Go › Go to Line…** (Ctrl+G) asks for a data row number. When the filter hides that row, the grid goes to the
+  nearest shown one and says so. **Go › Go to Column…** (Ctrl+Shift+G) takes a header name, a column letter or the
+  start of a name; if there is none, the status bar says *"No column named {text}"*.
+
+### Export
+
+**File › Export…** writes the records of the selection (a single selected cell exports its row), or all records of
+the filter when one is shown. The header comes first when the header row is on. The file is UTF-8 without a byte
+order mark, the suggested name is `<name>-export.csv`, and the status bar says *"Exported 1 row to {file}"* or
+*"Exported {n} rows to {file}"*.
 
 ## Settings
 
@@ -265,6 +408,10 @@ left in place.
 | `fontSize` | Font size in points | `13` | 6–72 |
 | `tabWidth` | Tab stop every N columns | `4` | 1–16 |
 | `defaultLockMode` | Read mode for opened files (see [Read modes](#read-modes-no-locking)) | `"none"` | `"none"`, `"detached"` |
+| `formattedView.enabled` | The [formatted view](#formatted-view) is available | `true` | `true`, `false` |
+| `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
+| `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
+| `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
 The file is written by LogLens Studio when you change the font or open a file (recent files). A missing file
@@ -288,6 +435,11 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Go to line | Ctrl+G |
 | Toggle bookmark | Ctrl+F2 |
 | Next / previous bookmark | F2 / Shift+F2 |
+| Formatted view / CSV grid on / off | Ctrl+Shift+B |
+| Go to column (CSV grid) | Ctrl+Shift+G |
+| Format Line | Ctrl+Shift+J |
+| Reformat | F5 |
+| Next format error | F8 |
 | Find (open the search bar) | Ctrl+F |
 | Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
 | Find all | Ctrl+Shift+A, Alt+Enter |
@@ -296,6 +448,7 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Open a find-all result | Enter or double-click (in the panel) |
 | Select all | Ctrl+A |
 | Copy | Ctrl+C, Ctrl+Insert |
+| Copy with the column names (CSV grid) | Ctrl+Shift+C |
 | Move caret | arrows; Ctrl+Left/Right by word (Alt on macOS); Home/End line start/end |
 | First / last line | Ctrl+Home / Ctrl+End |
 | Extend selection | Shift + any caret movement |
@@ -334,11 +487,12 @@ XML files.
 
 ## Known limitations
 
-Features planned for later phases:
+Planned for a later phase:
 
-- **Phase 5 (format profiles):** go to a time, next/previous error, filter by level, highlighting rules.
-- **Phase 6 (editing):** edit mode, saving, IME composition.
 - **Phase 7:** installers, a macOS `.app` bundle, self-contained executables.
+
+Not part of the first release: log format profiles (go to a time, next/previous error, filter by level,
+highlighting rules) and editing.
 
 Current limitations:
 

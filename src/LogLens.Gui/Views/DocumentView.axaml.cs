@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using LogLens.Gui.Grid;
 using LogLens.Gui.Settings;
 using LogLens.Gui.TextView;
 using LogLens.Gui.ViewModels;
@@ -13,7 +14,9 @@ namespace LogLens.Gui.Views;
 
 /// <summary>Content of one document tab: a notification bar and the log text view, bound to a
 /// <see cref="DocumentViewModel"/>. The view is recreated when tabs are switched, so the scroll position and the
-/// selection live in the view model: they are restored when a view model is bound and reported back as they change.</summary>
+/// selection live in the view model: they are restored when a view model is bound and reported back as they change.
+/// In grid mode (a CSV/TSV tab's <see cref="DocumentViewModel.IsGridView"/>) the text gives way to the grid, with the
+/// dialect bar above it and the cell details below; the grid's place lives in its <see cref="CsvGridViewModel"/>.</summary>
 public partial class DocumentView : UserControl
 {
     /// <summary>How long a restored horizontal offset waits for the restored rows to be measured wide enough.</summary>
@@ -28,6 +31,9 @@ public partial class DocumentView : UserControl
     private bool _attached;
     private long _seenRows;                  // row count and end state at the previous viewport change
     private bool _seenAtEnd;
+    private CsvGridViewModel? _grid;         // the grid bound to CsvGrid (grid mode only)
+    private long _seenGridRows;
+    private bool _seenGridAtEnd;
 
     public DocumentView()
     {
@@ -51,6 +57,20 @@ public partial class DocumentView : UserControl
             _vm?.CancelGoToLine();
             _vm?.CancelExport();
         };
+        CellDetails.GridView = CsvGrid;
+        CsvGrid.ViewportChanged += OnGridViewportChanged;
+        CsvGrid.SelectionChanged += (_, _) => _grid?.ReportSelection(CsvGrid.Selection.Anchor, CsvGrid.Selection.Caret);
+        CsvGrid.CopyTooLarge += OnCopyTooLarge;   // the export of the selected rows is offered
+        GridCopyWithHeaderItem.Click += (_, _) => CsvGrid.CopyInBackground(withHeader: true);
+        foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
+            CsvGrid.AddHandler(routed, OnGridUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Esc in the grid (not cancelling a copy) cancels a running search and a go to row waiting for the index.
+        CsvGrid.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
+            _vm?.Search.Cancel();
+            _vm?.CancelGoToLine();
+        };
     }
 
     /// <summary>Font (null or blank = the default monospace list), size and tab width.</summary>
@@ -59,6 +79,9 @@ public partial class DocumentView : UserControl
         TextView.FontFamily = string.IsNullOrWhiteSpace(settings.FontFamily) ? null : new FontFamily(settings.FontFamily);
         TextView.FontSize = settings.FontSize;
         TextView.TabWidth = settings.TabWidth;
+        CsvGrid.FontFamily = TextView.FontFamily;
+        CsvGrid.FontSize = settings.FontSize;
+        FormatLinePanel.ApplyFont(TextView.FontFamily ?? LogTextView.DefaultFontFamily, settings.FontSize);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -91,6 +114,9 @@ public partial class DocumentView : UserControl
         if (_main is not null) _main.PropertyChanged -= OnMainPropertyChanged;
         _main = main;
         ExportSelectionItem.Command = main?.ExportCommand;   // File › Export: the selection when there is one
+        GridExportSelectionItem.Command = main?.ExportCommand;
+        FormatLineItem.Command = main?.FormatLineCommand;
+        FormatLineItem.IsVisible = main?.IsFormattedViewEnabled ?? false;
         if (main is null) return;
         main.PropertyChanged += OnMainPropertyChanged;
         ApplySettings(main.Settings);
@@ -102,6 +128,7 @@ public partial class DocumentView : UserControl
         if (_main is not { } main) return;
         if (e.PropertyName == nameof(MainWindowViewModel.Settings)) ApplySettings(main.Settings);
         else if (e.PropertyName == nameof(MainWindowViewModel.ShowLineNumbers)) TextView.ShowLineNumbers = main.ShowLineNumbers;
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsFormattedViewEnabled)) FormatLineItem.IsVisible = main.IsFormattedViewEnabled;
     }
 
     private void Bind(DocumentViewModel? vm)
@@ -120,7 +147,10 @@ public partial class DocumentView : UserControl
         }
         _vm = null;   // the swap below changes the viewport: nothing is reported to either view model
         _pendingHorizontal = null;
+        BindGrid(null);
         TextView.Document = vm?.Document;
+        TextView.LineLabels = vm?.LineLabels;
+        TextView.Colorizer = vm?.Colorizer;
         TextView.Rows = vm?.Rows;
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;
@@ -136,7 +166,95 @@ public partial class DocumentView : UserControl
         _seenRows = TextView.Viewport.RowCount;
         _seenAtEnd = TextView.Viewport.IsAtEnd;
         _vm = vm;
+        ShowMode();
         ReportMissingSearchText();   // a selection restored while unbound
+    }
+
+    /// <summary>Shows the text or (grid mode) the grid of the bound tab; the keyboard focus goes along.</summary>
+    private void ShowMode()
+    {
+        var grid = _vm is { IsGridView: true, Grid: { } g } ? g : null;
+        bool focused = IsKeyboardFocusWithin && (TextView.IsKeyboardFocusWithin || CsvGrid.IsKeyboardFocusWithin);
+        BindGrid(grid);
+        TextView.IsVisible = grid is null;
+        GridPanel.IsVisible = grid is not null;
+        if (grid is null && _vm is { Follow: true }) TextView.ScrollToEnd();   // it grew while hidden
+        if (focused) Dispatcher.UIThread.Post(() => (grid is null ? (Control)TextView : CsvGrid).Focus());
+    }
+
+    /// <summary>Binds <see cref="CsvGrid"/> and the dialect bar to <paramref name="grid"/> and restores its place (null:
+    /// unbinds, which releases the grid's record cache).</summary>
+    private void BindGrid(CsvGridViewModel? grid)
+    {
+        if (ReferenceEquals(grid, _grid)) return;
+        if (_grid is { } old)
+        {
+            old.PropertyChanged -= OnGridPropertyChanged;
+            old.ScrollToRowRequested -= OnGridScrollToRowRequested;
+            old.SelectionRequested -= OnGridSelectionRequested;
+        }
+        _grid = null;   // the swap below changes the viewport and the selection: nothing is reported
+        DialectBar.DataContext = grid;
+        CsvGrid.Document = grid?.Document;
+        CsvGrid.Index = grid?.Index;
+        CsvGrid.Rows = grid?.Rows;
+        CsvGrid.HeaderNames = grid?.HeaderNames;
+        CsvGrid.HasHeader = grid?.Dialect.HasHeader ?? false;
+        CsvGrid.Highlighter = grid is null ? null : _vm?.Search.Highlighter;
+        CsvGrid.ColumnFilter = grid is null ? null : _vm?.Search.HighlightColumn;
+        if (grid is null) return;
+        if (_vm is { Follow: true }) CsvGrid.ScrollToEnd();
+        else CsvGrid.ScrollToRow(grid.TopRow, ScrollAlign.Top);
+        CsvGrid.Select(grid.Caret, grid.Caret, reveal: false);
+        grid.PropertyChanged += OnGridPropertyChanged;
+        grid.ScrollToRowRequested += OnGridScrollToRowRequested;
+        grid.SelectionRequested += OnGridSelectionRequested;
+        _seenGridRows = CsvGrid.Viewport.RowCount;
+        _seenGridAtEnd = CsvGrid.Viewport.IsAtEnd;
+        _grid = grid;
+    }
+
+    private void OnGridPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not CsvGridViewModel grid || !ReferenceEquals(grid, _grid)) return;
+        switch (e.PropertyName)
+        {
+            case nameof(CsvGridViewModel.Index): CsvGrid.Index = grid.Index; break;
+            case nameof(CsvGridViewModel.Rows): CsvGrid.Rows = grid.Rows; break;
+            case nameof(CsvGridViewModel.HeaderNames): CsvGrid.HeaderNames = grid.HeaderNames; break;
+            case nameof(CsvGridViewModel.Dialect): CsvGrid.HasHeader = grid.Dialect.HasHeader; break;
+        }
+    }
+
+    // As for the text: after the rows the same event brought are taken.
+    private void OnGridScrollToRowRequested(object? sender, long row) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(sender, _grid)) return;
+            if (_vm is { Follow: true }) CsvGrid.ScrollToEnd();
+            else CsvGrid.ScrollToRow(row, ScrollAlign.Top);
+        }, DispatcherPriority.Background);
+
+    /// <summary>A search match, a find-all result, a go-to or the filter: the row is scrolled to first (taking the rows
+    /// that arrived meanwhile, so a just-learnt row is not clamped away), then the cell selected and revealed.</summary>
+    private void OnGridSelectionRequested(object? sender, GridSelection selection)
+    {
+        if (!ReferenceEquals(sender, _grid)) return;
+        CsvGrid.ScrollToRow(selection.Caret.Row, selection.Align);
+        CsvGrid.Select(selection.Anchor, selection.Caret, reveal: true);
+    }
+
+    /// <summary>Light, like <see cref="OnViewportChanged"/>: reports the top row; follow keeps the last record in view
+    /// as records arrive.</summary>
+    private void OnGridViewportChanged(object? sender, EventArgs e)
+    {
+        if (_grid is not { } grid) return;
+        var viewport = CsvGrid.Viewport;
+        bool grew = viewport.RowCount > _seenGridRows;
+        if (_vm is { Follow: true } && grew && _seenGridAtEnd && !viewport.IsAtEnd) PostScrollToEnd(_vm);
+        _seenGridRows = viewport.RowCount;
+        _seenGridAtEnd = viewport.IsAtEnd;
+        grid.ReportViewport(viewport.TopRow);
     }
 
     /// <summary>A selection made while its row was not loaded (a far search match, a find-all result, a restored
@@ -205,18 +323,24 @@ public partial class DocumentView : UserControl
 
     private void OnUserInput(object? sender, RoutedEventArgs e) => _vm?.OnUserScrolled();
 
+    private void OnGridUserInput(object? sender, RoutedEventArgs e) => _vm?.OnGridUserInput();
+
     private void OnSelectionChanged(object? sender, EventArgs e) =>
         _vm?.ReportSelection(TextView.Selection.Anchor, TextView.Selection.Caret,
             TextView.SelectionSearchText(DocumentViewModel.MaxSelectionSearchChars));
 
     private void OnCopyRequested(object? sender, EventArgs e)
     {
-        if (ReferenceEquals(sender, _vm)) TextView.CopyInBackground();
+        if (!ReferenceEquals(sender, _vm)) return;
+        if (_grid is not null) CsvGrid.CopyInBackground();
+        else TextView.CopyInBackground();
     }
 
     private void OnSelectAllRequested(object? sender, EventArgs e)
     {
-        if (ReferenceEquals(sender, _vm)) TextView.Selection.SelectAll(TextView.Viewport.RowCount);
+        if (!ReferenceEquals(sender, _vm)) return;
+        if (_grid is not null) CsvGrid.SelectAll();
+        else TextView.Selection.SelectAll(TextView.Viewport.RowCount);
     }
 
     /// <summary>A copy refused by the clipboard limit: in the main window, the export of the selection is offered.</summary>
@@ -240,7 +364,12 @@ public partial class DocumentView : UserControl
     }
 
     private void PostScrollToEnd(DocumentViewModel vm) =>
-        Dispatcher.UIThread.Post(() => { if (ReferenceEquals(vm, _vm)) TextView.ScrollToEnd(); }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(vm, _vm)) return;
+            if (_grid is not null) CsvGrid.ScrollToEnd();
+            else TextView.ScrollToEnd();
+        }, DispatcherPriority.Background);
 
     private void OnScrollToRowRequested(object? sender, long row) =>
         Dispatcher.UIThread.Post(() => { if (ReferenceEquals(sender, _vm)) TextView.ScrollToRow(row, ScrollAlign.Top); },
@@ -261,11 +390,18 @@ public partial class DocumentView : UserControl
         if (e.PropertyName == nameof(SearchViewModel.Highlighter))
         {
             TextView.Highlighter = vm.Search.Highlighter;
+            if (_grid is not null) CsvGrid.Highlighter = vm.Search.Highlighter;
+        }
+        else if (e.PropertyName == nameof(SearchViewModel.HighlightColumn))
+        {
+            if (_grid is not null) CsvGrid.ColumnFilter = vm.Search.HighlightColumn;
         }
         else if (e.PropertyName == nameof(SearchViewModel.IsOpen) && !vm.Search.IsOpen
                  && (SearchBar.IsKeyboardFocusWithin || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null))
         {
-            TextView.Focus();   // closing the bar hands the keyboard back to the text
+            // Closing the bar hands the keyboard back to the text, or the grid.
+            if (_grid is not null) CsvGrid.Focus();
+            else TextView.Focus();
         }
     }
 
@@ -274,5 +410,6 @@ public partial class DocumentView : UserControl
         if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
         if (e.PropertyName == nameof(DocumentViewModel.Rows)) TextView.Rows = vm.Rows;
         else if (e.PropertyName == nameof(DocumentViewModel.Bookmarks)) TextView.Bookmarks = vm.Bookmarks;
+        else if (e.PropertyName is nameof(DocumentViewModel.IsGridView) or nameof(DocumentViewModel.Grid)) ShowMode();
     }
 }

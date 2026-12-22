@@ -166,39 +166,6 @@ public sealed class NavigationTests
     });
 
     [Fact]
-    [Trait("Category", "Timing")]
-    public void GoToLine_InALargeFileStillIndexing_CompletesOnceTheLineIsIndexed() => HeadlessApp.RunAsync(async () =>
-    {
-        // ~5.9 M lines (~60 MB): the index is still running when the go-to is asked right after the open.
-        const int lines = 5_900_000;
-        using var log = new TempLog("");
-        await Task.Run(() =>
-        {
-            var one = Encoding.ASCII.GetBytes("l 0123456\n");
-            using var fs = new FileStream(log.Path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
-            var block = new byte[one.Length * 10_000];
-            for (int i = 0; i < 10_000; i++) one.CopyTo(block, i * one.Length);
-            for (int i = 0; i < lines / 10_000; i++) fs.Write(block);
-        }, Ct);
-        var vm = await DocumentViewModel.OpenAsync(log.Path, LockMode.None, new AppSettings(), CancellationToken.None);
-        await using var _ = vm;
-        bool sawWaiting = false;
-        vm.Status.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(StatusBarViewModel.Navigation) && vm.Status.Navigation == DocumentViewModel.WaitingForIndexNotice)
-                sawWaiting = true;
-        };
-        bool indexedAtCall = vm.Document.LineCount >= lines;
-
-        // Bounded: a regression that never completes the go-to fails instead of hanging the run.
-        Assert.True(await vm.GoToLine(lines).WaitAsync(TimeSpan.FromSeconds(30), Ct));
-
-        Assert.Equal(new TextPosition(lines - 1, 0), vm.SelectionCaret);
-        Assert.True(indexedAtCall || sawWaiting, "the go-to waited for the index");
-        Assert.Null(vm.Status.Navigation);
-    });
-
-    [Fact]
     public void GoToLine_InTheFilteredView_GoesToTheNearestShownLine() => HeadlessApp.RunAsync(async () =>
     {
         using var log = Log(10_000, 10);
@@ -638,4 +605,42 @@ public sealed class NavigationTests
             Directory.Delete(dir, recursive: true);
         }
     });
+
+    /// <summary>Timing: one at a time, apart from the parallel tests (<see cref="SerialCollection"/>).</summary>
+    [Collection(SerialCollection.Name)]
+    public sealed class Timing
+    {
+        [Fact]
+        [Trait("Category", "Timing")]
+        public void GoToLine_InALargeFileStillIndexing_CompletesOnceTheLineIsIndexed() => HeadlessApp.RunAsync(async () =>
+        {
+            // ~5.9 M lines (~60 MB): the index is still running when the go-to is asked right after the open.
+            const int lines = 5_900_000;
+            using var log = new TempLog("");
+            await Task.Run(() =>
+            {
+                var one = Encoding.ASCII.GetBytes("l 0123456\n");
+                using var fs = new FileStream(log.Path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+                var block = new byte[one.Length * 10_000];
+                for (int i = 0; i < 10_000; i++) one.CopyTo(block, i * one.Length);
+                for (int i = 0; i < lines / 10_000; i++) fs.Write(block);
+            }, Ct);
+            var vm = await DocumentViewModel.OpenAsync(log.Path, LockMode.None, new AppSettings(), CancellationToken.None);
+            await using var _ = vm;
+            bool sawWaiting = false;
+            vm.Status.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(StatusBarViewModel.Navigation) && vm.Status.Navigation == DocumentViewModel.WaitingForIndexNotice)
+                    sawWaiting = true;
+            };
+            bool indexedAtCall = vm.Document.LineCount >= lines;
+
+            // Bounded: a regression that never completes the go-to fails instead of hanging the run.
+            Assert.True(await vm.GoToLine(lines).WaitAsync(TimeSpan.FromSeconds(30), Ct));
+
+            Assert.Equal(new TextPosition(lines - 1, 0), vm.SelectionCaret);
+            Assert.True(indexedAtCall || sawWaiting, "the go-to waited for the index");
+            Assert.Null(vm.Status.Navigation);
+        });
+    }
 }

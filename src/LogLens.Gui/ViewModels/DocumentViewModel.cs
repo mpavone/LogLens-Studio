@@ -3,6 +3,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 using LogLens.Core.IO;
 using LogLens.Gui.Settings;
 using LogLens.Gui.TextView;
@@ -54,15 +55,27 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
 
     /// <param name="time">Clock of the <see cref="ModifiedNotice"/> timeout (test seam; the system clock by default).</param>
     internal DocumentViewModel(LogDocument doc, bool looksBinary, TimeProvider? time = null)
+        : this(doc, looksBinary, time, formattedFrom: null, session: null)
+    {
+    }
+
+    /// <summary>With <paramref name="formattedFrom"/>: the formatted view of that tab over <paramref name="session"/>'s
+    /// copy (<paramref name="doc"/>), which the session owns and disposes.</summary>
+    private DocumentViewModel(LogDocument doc, bool looksBinary, TimeProvider? time, DocumentViewModel? formattedFrom,
+        FormattingSession? session)
     {
         _dispatcher = Dispatcher.UIThread;
         _time = time ?? TimeProvider.System;
         _modifiedTimer = _time.CreateTimer(_ => _dispatcher.Post(ClearModifiedIfExpired), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Document = doc;
-        Path = doc.Path;
-        Title = System.IO.Path.GetFileName(doc.Path);
+        FormattedFrom = formattedFrom;
+        Session = session;
+        Path = formattedFrom?.Path ?? doc.Path;   // the source's: overrides, recent files, the Save As name
+        _baseTitle = formattedFrom is null ? System.IO.Path.GetFileName(doc.Path) : formattedFrom.Title + FormattedTitleSuffix;
+        _title = _baseTitle;
         _documentRows = new DocumentRowSource(doc);
+        FormatLine = new FormatLineViewModel(doc, CurrentFormatLine);   // before Rows: a rows change refreshes it
         Rows = _documentRows;
         Notification = looksBinary ? BinaryWarning : null;
         Search = new SearchViewModel(doc, () => Rows, () => (SelectionAnchor, SelectionCaret), SelectMatch, Status);
@@ -72,6 +85,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         doc.Changed += OnDocumentChanged;
         UpdateStatus();   // after subscribing: what happened before is read here, what happens after arrives as events
         _lastRowCount = Rows.RowCount;
+        if (session is not null) AttachSession(session);
     }
 
     /// <summary>Opens <paramref name="path"/> on the thread pool (encoding detection, binary check) and returns the
@@ -79,14 +93,20 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, CancellationToken ct) =>
         OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary), ct);
 
+    /// <summary>Like <see cref="OpenAsync(string, LockMode, AppSettings, CancellationToken)"/>, decoding with
+    /// <paramref name="encoding"/> (null = detected).</summary>
+    internal static Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s, System.Text.Encoding? encoding,
+        CancellationToken ct) =>
+        OpenAsync(path, mode, s, (doc, binary) => new DocumentViewModel(doc, binary), ct, encoding);
+
     /// <summary>Test seam: <paramref name="create"/> builds the tab from the opened document.</summary>
     internal static async Task<DocumentViewModel> OpenAsync(string path, LockMode mode, AppSettings s,
-        Func<LogDocument, bool, DocumentViewModel> create, CancellationToken ct)
+        Func<LogDocument, bool, DocumentViewModel> create, CancellationToken ct, System.Text.Encoding? encoding = null)
     {
         ArgumentNullException.ThrowIfNull(s);
         var (doc, binary) = await Task.Run(() =>
         {
-            var d = LogDocument.Open(path, new LogDocumentOptions { LockMode = mode });
+            var d = LogDocument.Open(path, new LogDocumentOptions { LockMode = mode, EncodingOverride = encoding });
             try
             {
                 ct.ThrowIfCancellationRequested();
@@ -120,13 +140,27 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     internal bool IsRestoringTopRow => _restoreRow is not null;
 
     /// <summary>The user scrolled the view (wheel, keys, scroll bar): stop restoring the pre-reload top row.</summary>
-    public void OnUserScrolled() => _restoreRow = null;
+    public void OnUserScrolled()
+    {
+        _restoreRow = null;
+        if (!_gridPositionToGrid) CancelGridPosition();   // the text's place to come: the reader moved on
+        ClearPendingTop();   // the formatted view's position to come: the reader moved on
+        CancelRecordGoTo();
+    }
 
     /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
     [ObservableProperty]
     private IRowSource _rows = null!;
 
-    public string Title { get; }
+    /// <summary>The file name; " · formatted" for a formatted view, " · grid" in grid mode.</summary>
+    public string Title
+    {
+        get => _title;
+        private set => SetProperty(ref _title, value);
+    }
+
+    private readonly string _baseTitle;
+    private string _title;
 
     public string Path { get; }
 
@@ -178,6 +212,9 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Raised (UI thread) when the view should scroll to the last row (follow).</summary>
     public event EventHandler? ScrollToEndRequested;
 
+    /// <summary>Raised (UI thread) after a reload or rotation replaced the content (after the format detection started).</summary>
+    internal event EventHandler? ContentReplaced;
+
     /// <summary>Raised (UI thread) when the view should show this row at the top (position kept across a reload).</summary>
     public event EventHandler<long>? ScrollToRowRequested;
 
@@ -190,6 +227,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         TopRow = topRow;
         _visibleRows = visibleRows;
         HorizontalOffset = horizontalOffset;
+        UpdateRecordStatus();
     }
 
     /// <summary>The view's selection (cheap); ignored for rows of an older version.</summary>
@@ -200,10 +238,12 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     public void ReportSelection(TextPosition anchor, TextPosition caret, string? searchText = null)
     {
         if (Rows.Version != _rowsVersion) return;
+        bool moved = anchor != SelectionAnchor || caret != SelectionCaret;
         SelectionAnchor = anchor;
         SelectionCaret = caret;
         UpdateCanExport();
         UpdateTextCommands(searchText);
+        if (moved) FormatLine.CaretMoved();   // not a view restoring the selection it was given
     }
 
     /// <summary>How the view reveals the caret of the last <see cref="SelectionRequested"/>: the least scroll
@@ -224,6 +264,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = caret;
         UpdateCanExport();
         UpdateTextCommands(null);   // until the view reports the new selection's text
+        FormatLine.CaretMoved();
         SelectionRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -238,13 +279,18 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Search.Cancel();
         FindAll.Cancel();
+        FormatLine.Cancel();
         CancelExport();
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
+        DetachSession();
+        await DisposeGridAsync();   // before the document: the index reads it
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
+        Release(Rows);
         await StopExportAsync();   // the export may be inside a read: the document stays open until it stopped
-        await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
+        // A formatted copy belongs to its session, which disposes it.
+        if (FormattedFrom is null) await Task.Run(Document.Dispose).ConfigureAwait(false);   // may wait for the indexer to stop
         GC.SuppressFinalize(this);
     }
 
@@ -253,6 +299,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         _rowsVersion = value.Version;
         _lastRowCount = value.RowCount;
         ResetViewState(0);
+        UpdateRecordStatus();
     }
 
     private static bool LooksBinary(LogDocument doc) => BinaryCheck.LooksBinary(doc);
@@ -273,10 +320,11 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 ScheduleStatusUpdate();
                 break;
             case DocumentChangeKind.Appended:
-                ShowModified();
+                if (FormattedFrom is null) ShowModified();   // a formatted copy grows as it is written
                 UpdateStatus();
                 break;
             case DocumentChangeKind.Reloaded:
+                RedetectFormat();
                 ShowModified();
                 DropFindAllResults();
                 _rowsVersion = Rows.Version;
@@ -286,8 +334,10 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = ReloadedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
+                RedetectFormat();
                 DropFindAllResults();
                 _rowsVersion = Rows.Version;
                 _restoreRow = null;
@@ -295,6 +345,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = RotatedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             default:
                 UpdateStatus();
@@ -302,6 +353,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         }
         RestoreTopRow(final: e.Kind == DocumentChangeKind.IndexCompleted);
         ContinueGoToLine();
+        ContinuePendingTop();   // only checks a line already known (no .offsets read)
+        FormatLine.Retry(resolve: false);   // likewise for a Format Line panel waiting for its line
 
         long count = Rows.RowCount;
         bool grew = count > _lastRowCount;
@@ -343,6 +396,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         SelectionCaret = default;
         UpdateCanExport();
         UpdateTextCommands(null);
+        FormatLine.Refresh();   // other rows or new content
     }
 
     private void RequestScrollToEnd()

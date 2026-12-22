@@ -1,3 +1,4 @@
+using LogLens.Core.Csv;
 using LogLens.Core.Viewing;
 using System.Diagnostics;
 using System.Text;
@@ -139,6 +140,156 @@ public static class ExportService
             written++;
         }
         return written;
+    }
+
+    /// <summary>
+    /// Exports the raw record text of the grid rows <paramref name="firstRow"/>..<paramref name="lastRow"/> of
+    /// <paramref name="rows"/> (numbered by <paramref name="version"/>; <see cref="IRowSource.DocumentLine"/> is a record
+    /// index of <paramref name="index"/>), the header record first when <paramref name="includeHeader"/> (the
+    /// caller passes whether the grid's dialect has a header: the index may be shared with a dialect that differs
+    /// only in that). Each record's bytes (its own line ending included) are decoded with the index's
+    /// encoding and written as UTF-8 without BOM, streamed through a bounded buffer; a last record without a line
+    /// ending gets one (the file's own: the last break seen, <c>\n</c> by default) only when another record follows. Written to a temporary file, moved over the target when
+    /// complete, as <see cref="ExportAsync(ITextDocument, IRowSource, long, TextPosition, TextPosition, string, IProgress{double}?, CancellationToken, TimeSpan?, Func{Stream, Stream}?)"/>.
+    /// </summary>
+    /// <returns>The number of data rows written (the header record not counted).</returns>
+    /// <exception cref="ExportException">The target is the document; the rows or the index changed.</exception>
+    public static Task<long> ExportRecordsAsync(ITextDocument doc, CsvRecordIndex index, IRowSource rows, long version,
+        long firstRow, long lastRow, bool includeHeader, string target, IProgress<double>? progress,
+        CancellationToken ct, Func<Stream, Stream>? wrapStream = null)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        if (firstRow > lastRow) (firstRow, lastRow) = (lastRow, firstRow);
+        string full = RecentFileList.FullPath(target);
+        if (doc is LogDocument ld && RecentFileList.PathComparer.Equals(full, RecentFileList.FullPath(ld.Path)))
+            return Task.FromException<long>(new ExportException(SameFileMessage));
+        return Task.Run(() => ExportRecords(doc, index, rows, version, firstRow, lastRow, includeHeader, full,
+            progress, wrapStream, ct), ct);
+    }
+
+    private static long ExportRecords(ITextDocument doc, CsvRecordIndex index, IRowSource rows, long version,
+        long firstRow, long lastRow, bool includeHeader, string target, IProgress<double>? progress,
+        Func<Stream, Stream>? wrapStream, CancellationToken ct)
+    {
+        Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
+        long gen = generation();
+        if (rows.Version != version) throw new ExportException(ChangedMessage);
+        var (temp, stream) = CreateTemp(target);
+        try
+        {
+            long written;
+            using (stream)
+            {
+                var writer = new StreamWriter(wrapStream?.Invoke(stream) ?? stream, Utf8NoBom, 1 << 16);
+                try
+                {
+                    written = WriteRecords(doc, index, rows, version, firstRow, lastRow,
+                        includeHeader, writer, progress, ct);
+                }
+                catch (Exception e) when (e is ObjectDisposedException or ArgumentOutOfRangeException)
+                {
+                    throw new ExportException(ChangedMessage);   // the index was replaced and disposed meanwhile
+                }
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+            if (rows.Version != version || generation() != gen) throw new ExportException(ChangedMessage);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, target, overwrite: true);
+            return written;
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
+    }
+
+    private static long WriteRecords(ITextDocument doc, CsvRecordIndex index, IRowSource rows, long version,
+        long firstRow, long lastRow, bool header, StreamWriter writer, IProgress<double>? progress, CancellationToken ct)
+    {
+        var decoder = index.Encoding.Encoding.GetDecoder();
+        var bytes = new byte[1 << 16];
+        var chars = new char[index.Encoding.Encoding.GetMaxCharCount(bytes.Length)];
+        var clock = Stopwatch.StartNew();
+        var nextReport = TimeSpan.FromMilliseconds(100);
+        double total = lastRow - firstRow + 1;
+        long written = 0;
+        bool endsInBreak = true;   // nothing written yet: nothing to terminate
+        string lineBreak = "\n";    // the file's own, as last seen
+        char previous = '\0';
+
+        void WriteRecord(long record)
+        {
+            if (!endsInBreak) writer.Write(lineBreak);
+            long start = index.RecordStart(record), end = index.RecordEnd(record);
+            if (start < 0 || end < start) throw new ExportException(ChangedMessage);
+            decoder.Reset();
+            for (long offset = start; offset < end;)
+            {
+                ct.ThrowIfCancellationRequested();
+                int want = (int)Math.Min(bytes.Length, end - offset);
+                if (doc.ReadBytes(offset, bytes.AsSpan(0, want)) != want) throw new ExportException(ChangedMessage);
+                offset += want;
+                int n = decoder.GetChars(bytes, 0, want, chars, 0, flush: offset >= end);
+                if (n == 0) continue;
+                writer.Write(chars, 0, n);
+                char last = chars[n - 1];
+                char before = n > 1 ? chars[n - 2] : previous;
+                endsInBreak = last is '\n' or '\r';
+                if (last == '\n') lineBreak = before == '\r' ? "\r\n" : "\n";
+                else if (last == '\r') lineBreak = "\r";
+                previous = last;
+            }
+        }
+
+        if (header)
+        {
+            if (rows.Version != version || index.RecordCount == 0) throw new ExportException(ChangedMessage);
+            WriteRecord(0);
+        }
+        for (long row = firstRow; row <= lastRow; row++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (rows.Version != version || row >= rows.RowCount) throw new ExportException(ChangedMessage);
+            if (progress is not null && ((row - firstRow) & 63) == 0 && row > firstRow && clock.Elapsed >= nextReport)
+            {
+                progress.Report(written / total);
+                nextReport = clock.Elapsed + TimeSpan.FromMilliseconds(100);
+            }
+            long record = rows.DocumentLine(row);
+            if (record < 0) throw new ExportException(ChangedMessage);
+            WriteRecord(record);
+            written++;
+        }
+        return written;
+    }
+
+    /// <summary>Copies <paramref name="from"/> (which another handle may still write) to <paramref name="target"/> the
+    /// way exports are written: into a temporary file next to the target, moved over it once complete. A failure
+    /// leaves an existing target as it was, and a target that is a link to another file replaces the link, never
+    /// writing through it.</summary>
+    internal static void CopyFile(string from, string target, Func<Stream, Stream>? wrapStream = null)
+    {
+        var (temp, stream) = CreateTemp(target);
+        try
+        {
+            using (stream)
+            {
+                using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+                input.CopyTo(wrapStream?.Invoke(stream) ?? stream, 1 << 16);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, target, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
     }
 
     /// <summary><c>&lt;target&gt;.tmp</c>, or a unique name next to it when that file exists (never overwritten).</summary>
