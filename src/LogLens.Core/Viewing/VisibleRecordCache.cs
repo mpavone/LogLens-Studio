@@ -11,8 +11,8 @@ namespace LogLens.Core.Viewing;
 /// runs and only the latest requested window waits behind it. Entries are keyed by row-source version, index
 /// version and row, so records of a previous numbering or content are never served; the versions are captured
 /// before reading and re-checked after, and a batch that straddled a change is dropped and re-requested. Least
-/// recently used entries are evicted while the row capacity or the char budget (chars of all cell texts) is
-/// exceeded; one record larger than the budget is still kept alone. The last record of a growing file is
+/// recently used entries are evicted while the row capacity or the char budget (chars of all cell texts plus
+/// <see cref="CellOverheadChars"/> per cell) is exceeded; one record larger than the budget is still kept alone. The last record of a growing file is
 /// remembered with the record end it was read at: when the index changes and that end moved, the entry is dropped
 /// and, when it lies in the last requested window, fetched again (then <see cref="RecordsArrived"/> is raised).
 /// </summary>
@@ -20,6 +20,10 @@ public sealed class VisibleRecordCache : IDisposable
 {
     /// <summary>Default char budget: 8,388,608 UTF-16 chars.</summary>
     public const int DefaultMaxChars = 8_388_608;
+
+    /// <summary>Chars charged per cell on top of its text: a cell costs about 64 bytes of heap however short its
+    /// text (the cell object, its list slot, the string header), so wide rows of empty cells stay bounded.</summary>
+    public const int CellOverheadChars = 32;
 
     private const int MergeGap = 64;
 
@@ -272,7 +276,7 @@ public sealed class VisibleRecordCache : IDisposable
     private static int CharsOf(CsvRecord rec)
     {
         long n = 0;
-        foreach (var c in rec.Cells) n += c.Text.Length;
+        foreach (var c in rec.Cells) n += c.Text.Length + CellOverheadChars;
         return (int)Math.Min(n, int.MaxValue);
     }
 

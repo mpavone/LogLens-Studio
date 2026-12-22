@@ -142,14 +142,14 @@ public sealed class VisibleRecordCacheTests
     [Fact]
     public async Task Budget_EvictsByChars()
     {
-        // Rows of 101-102 chars; a 500-char budget holds four.
+        // Rows of 101-102 text chars plus two cells' overhead; a 700-char budget holds four.
         var sb = new StringBuilder("a,b\n");
         for (int i = 0; i < 20; i++) sb.Append(i).Append(',').Append(new string('x', 100)).Append('\n');
         using var f = TempFile.WithText(sb.ToString());
         using var doc = LogDocument.Open(f.Path, Manual);
         using var index = await IndexAsync(doc);
         using var rows = new CsvRecordRowSource(index, skipHeader: true);
-        using var cache = new VisibleRecordCache(doc, index, rows, capacity: 100, maxChars: 500);
+        using var cache = new VisibleRecordCache(doc, index, rows, capacity: 100, maxChars: 700);
 
         cache.Prefetch(0, 4);
         await Poll.UntilAsync(() => cache.Usage.Rows == 4, "rows 0-3");
@@ -159,7 +159,39 @@ public sealed class VisibleRecordCacheTests
         cache.Prefetch(10, 4);
         await Poll.UntilAsync(() => cache.TryGet(13, out _), "row 13");
         var (n, chars) = cache.Usage;
-        Assert.True(chars <= 500, $"{n} rows, {chars} chars");
+        Assert.True(chars <= 700, $"{n} rows, {chars} chars");
         Assert.False(cache.TryGet(0, out _));   // the least recently used rows were evicted
+    }
+
+    [Fact]
+    public async Task Budget_WideEmptyRows_ChargesPerCellOverhead()
+    {
+        // 2,000 empty columns: the cells' text is 0 chars, but each cell object costs memory. The budget must
+        // count it, so the rows kept stay near the intended heap (default budget = 16 MB of chars).
+        const int Columns = 2000, Rows = 3000;
+        var line = new string(',', Columns - 1) + "\n";
+        var sb = new StringBuilder(line.Length * (Rows + 1));
+        for (int i = 0; i <= Rows; i++) sb.Append(line);
+        using var f = TempFile.WithText(sb.ToString());
+        using var doc = LogDocument.Open(f.Path, Manual);
+        using var index = await IndexAsync(doc);
+        using var rows = new CsvRecordRowSource(index, skipHeader: true);
+        using var cache = new VisibleRecordCache(doc, index, rows);
+
+        int arrivals = 0;
+        cache.RecordsArrived += (_, _) => Interlocked.Increment(ref arrivals);
+        for (int first = 0, batch = 1; first < Rows; first += 1000, batch++)
+        {
+            cache.Prefetch(first, 1000);
+            int expected = batch;
+            await Poll.UntilAsync(() => Volatile.Read(ref arrivals) >= expected, $"batch at row {first}");
+        }
+        var (n, chars) = cache.Usage;
+        Assert.True(chars <= VisibleRecordCache.DefaultMaxChars + (long)Columns * VisibleRecordCache.CellOverheadChars,
+            $"{n} rows, {chars} chars");
+        // Estimated heap at ~64 bytes per cell (cell object, list slot, string header) stays within the budget's bytes.
+        long estimatedBytes = (long)n * Columns * 64;
+        Assert.True(estimatedBytes <= 2L * VisibleRecordCache.DefaultMaxChars + Columns * 64L,
+            $"{n} rows x {Columns} cells ~ {estimatedBytes / (1 << 20)} MiB");
     }
 }
