@@ -92,15 +92,25 @@ public partial class DocumentViewModel
         return GridPositionReady = MapToTextAsync(grid, topRecord);
     }
 
-    /// <summary>Leaves grid mode and drops the grid (its index is disposed on the thread pool).</summary>
+    /// <summary>Leaves grid mode and drops the grid. The text gets the grid's top record (the mapping reads the grid's
+    /// index), so the grid is disposed on the thread pool once that mapping has ended; a place still being mapped to
+    /// the grid is dropped.</summary>
     internal void CloseGrid()
     {
         if (IsGridView) _ = ShowTextAsync();
-        CancelGridPosition();
+        else if (_gridPositionToGrid) CancelGridPosition();
         if (Grid is not { } grid) return;
         Grid = null;
         Unsubscribe(grid);
-        _ = Task.Run(grid.Dispose);
+        _ = DisposeGridAfterAsync(grid, GridPositionReady);
+    }
+
+    /// <summary>Disposes <paramref name="grid"/> on the thread pool after <paramref name="mapping"/> (which never
+    /// throws: it ends quietly when cancelled, e.g. by closing the tab).</summary>
+    private static async Task DisposeGridAfterAsync(CsvGridViewModel grid, Task mapping)
+    {
+        await mapping.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await Task.Run(grid.Dispose).ConfigureAwait(false);
     }
 
     /// <summary>The user moved the grid (wheel, keys, scroll bars, clicks): a place still awaited is dropped.</summary>

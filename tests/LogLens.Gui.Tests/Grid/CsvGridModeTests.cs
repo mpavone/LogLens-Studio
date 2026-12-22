@@ -341,6 +341,28 @@ public sealed class CsvGridModeTests : IDisposable
     });
 
     [Fact]
+    public void FeatureOff_InGrid_KeepsThePlace() => HeadlessApp.RunAsync(async () =>
+    {
+        // Record r ≥ 1 spans lines 3r - 2 .. 3r: the text's place is record 700's first line.
+        var text = new StringBuilder("id,text\n");
+        for (int r = 1; r <= 1_000; r++) text.Append(r).Append(",\"first ").Append(r).Append("\nsecond\nthird\"\n");
+        var (main, tab) = await OpenAsync(NewFile("multi.csv", text.ToString()));
+        var grid = await GridOnAsync(main, tab);
+        await tab.GridPositionReady;
+        var index = grid.Index;
+        grid.ReportViewport(699);   // record 700 on top
+
+        await main.ToggleFormattedViewEnabledCommand.ExecuteAsync(null);
+        await tab.GridPositionReady;
+
+        Assert.False(tab.IsGridView);
+        Assert.Null(tab.Grid);
+        Assert.Equal(3 * 700 - 2, tab.TopRow);
+        await Poll.UntilAsync(() => grid.IsDisposed && index.IsDisposed, "the grid and its index disposed");
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Grid_Follow_ShowsAppendedRecords() => HeadlessApp.RunAsync(async () =>
     {
         string path = NewFile("grow.csv", Csv(200));
