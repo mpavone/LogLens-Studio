@@ -62,7 +62,7 @@ for rid in "${rids[@]}"; do
   archive "$rid" "loggen-$version-$rid"
 done
 
-leftovers=$(find "$stage" -mindepth 2 -maxdepth 2 -type f ! -name 'loglens*' ! -name 'loggen*' ! -name install.sh)
+leftovers=$(find "$stage" -mindepth 2 -maxdepth 2 -type f ! -iname 'loglens*' ! -iname 'loggen*' ! -name install.sh)
 if [ -n "$leftovers" ]; then
   echo "package.sh: unexpected files next to the programs:" >&2
   echo "$leftovers" >&2
