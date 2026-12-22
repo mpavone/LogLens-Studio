@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace LogGen;
 
-public enum LogFormat { Plain, Log4Net, Json, JsonDoc, Jsonl, XmlDoc, Csv }
+public enum LogFormat { Plain, Log4Net, Json, JsonDoc, Jsonl, XmlDoc, Csv, Yaml }
 
 public enum LogLineEnding { Lf, Crlf }
 

@@ -5,7 +5,7 @@ namespace LogGen;
 /// <summary>
 /// Writes a deterministic synthetic log (ASCII content): timestamped records at DEBUG/INFO/WARN/ERROR,
 /// about 5 % ERROR records followed by a 3–10 line .NET stack trace (one escaped field in JSON),
-/// optional 1 MiB lines (CSV: one record per event, the stack trace inside the quoted message), and a final marker line (<see cref="EndMarker"/>) ending with a line break.
+/// YAML: a stream of `---` documents (the end marker is a comment), optional 1 MiB lines (CSV: one record per event, the stack trace inside the quoted message), and a final marker line (<see cref="EndMarker"/>) ending with a line break.
 /// </summary>
 public sealed class LogGenerator
 {
@@ -136,6 +136,10 @@ public sealed class LogGenerator
                 Append("</log>");
                 Append(_newLine);
                 break;
+            case LogFormat.Yaml:
+                Append("# " + EndMarker(_options.Seed));
+                Append(_newLine);
+                break;
             case LogFormat.Jsonl:
                 Append("{\"end\":\"" + EndMarker(_options.Seed) + "\"}");
                 Append(_newLine);
@@ -213,6 +217,12 @@ public sealed class LogGenerator
             return;
         }
 
+        if (_options.Format == LogFormat.Yaml)
+        {
+            WriteYamlDocument(level, thread, logger);
+            return;
+        }
+
         if (_options.Format == LogFormat.Csv)
         {
             char d = _options.Delimiter;
@@ -259,6 +269,61 @@ public sealed class LogGenerator
         if (level == "ERROR")
         {
             AppendStackTrace(timeout, _newLine);
+            Append(_newLine);
+        }
+    }
+
+    /// <summary>One YAML document: a mapping with a nested context, a flow sequence of tags, every 10th a stack block scalar, every 7th a leading comment.</summary>
+    private void WriteYamlDocument(string level, int thread, string logger)
+    {
+        _records++;
+        Append("---");
+        Append(_newLine);
+        if (_records % 7 == 0)
+        {
+            Append("# batch checkpoint ");
+            AppendNumber(Next(1_000_000), 1);
+            Append(_newLine);
+        }
+        Append("time: ");
+        AppendTimestamp('T', '.');
+        Append("Z");
+        Append(_newLine);
+        Append("level: ");
+        Append(level);
+        Append(_newLine);
+        Append("service: ");
+        Append(logger);
+        Append(_newLine);
+        Append("message: \"");
+        bool timeout = AppendMessage(level);
+        Append("\"");
+        Append(_newLine);
+        Append("context:");
+        Append(_newLine);
+        Append("  thread: ");
+        AppendNumber(thread, 1);
+        Append(_newLine);
+        Append("  request: req-");
+        AppendNumber(Next(1_000_000), 6);
+        Append(_newLine);
+        Append("  retry: ");
+        Append(Next(2) == 0 ? "false" : "true");
+        Append(_newLine);
+        Append("tags: [");
+        Append(Loggers[Next(Loggers.Length)].Split('.')[1].ToLowerInvariant());
+        Append(", ");
+        Append(level.ToLowerInvariant());
+        Append(", ");
+        Append(Methods[Next(Methods.Length)].ToLowerInvariant());
+        Append("]");
+        Append(_newLine);
+        if (_records % 10 == 0)
+        {
+            Append("stack: |");
+            Append(_newLine);
+            Append("  ");
+            AppendStackTrace(timeout, _newLine + "  ", 4);
             Append(_newLine);
         }
     }
@@ -366,10 +431,10 @@ public sealed class LogGenerator
     }
 
     /// <summary>3–10 lines: the exception line and 2–9 frames, joined by <paramref name="separator"/> (no trailing one).</summary>
-    private void AppendStackTrace(bool timeout, string separator)
+    private void AppendStackTrace(bool timeout, string separator, int frameRange = 8)
     {
         Append(timeout ? TimeoutException : Exceptions[Next(Exceptions.Length)]);
-        int frames = 2 + Next(8);
+        int frames = 2 + Next(frameRange);
         for (int i = 0; i < frames; i++)
         {
             Append(separator);
