@@ -342,7 +342,8 @@ changed, no copy is made), so a file of several GiB opens at once and the record
   selects the last column.
 - Keys: arrows, Tab / Shift+Tab, Page Up / Page Down, Home / End (row start / end), Ctrl+Home / Ctrl+End, Shift
   extends the selection, Ctrl+A selects all. **Ctrl+C** copies the selection as TSV, quoted as Excel expects when a
-  cell holds a tab, quote or line break, so it pastes straight into a spreadsheet.
+  cell holds a tab, quote or line break, so it pastes straight into a spreadsheet. A selection over 64 MB is not
+  copied: LogLens asks *"Selection too large to copy — export the selected rows to a file instead?"*.
 
 ### Dialect bar
 

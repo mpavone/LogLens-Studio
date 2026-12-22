@@ -170,7 +170,7 @@ public sealed class CsvGridExportTests : IDisposable
 
             await s.Main.OfferExportSelectionAsync(s.Tab);
 
-            Assert.Equal([("Copy", MainWindowViewModel.CopyTooLargeQuestion)], s.Prompt.Confirms);
+            Assert.Equal([("Copy", "Selection too large to copy — export the selected rows to a file instead?")], s.Prompt.Confirms);
             Assert.Equal("id,name\n1,a\n2,b\n", File.ReadAllText(Target));
             Assert.Null(s.Tab.Notification);
 

@@ -5,7 +5,7 @@ using LogLens.Gui.Grid;
 namespace LogLens.Gui.Views;
 
 /// <summary>
-/// Details of the CSV grid's caret cell, below the grid: <c>"Row {r}, {column name}: {text}"</c> with the cell's full
+/// Details of the CSV grid's caret cell, below the grid: <c>"Row {r:N0}, {column name}: {text}"</c> with the cell's full
 /// text up to 64 KiB (the grid draws at most 4,096 chars, cut to the column). The text is read on the thread pool
 /// with <see cref="LogLens.Core.Csv.CsvRecordReader.ReadCell"/>; when the selection moves on before a read finishes,
 /// only the latest request is shown.

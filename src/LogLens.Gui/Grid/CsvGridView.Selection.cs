@@ -333,5 +333,5 @@ public sealed partial class CsvGridView
 
     /// <summary>Formats the details text of a cell.</summary>
     internal static string DetailsText(GridCellSource source, string text) =>
-        string.Create(CultureInfo.InvariantCulture, $"Row {source.RowNumber}, {source.ColumnName}: {text}");
+        string.Create(CultureInfo.InvariantCulture, $"Row {source.RowNumber:N0}, {source.ColumnName}: {text}");
 }

@@ -15,6 +15,10 @@ public partial class MainWindowViewModel
         "Select some text, or show the filtered view, to choose what to export.";
     public const string ExportRunningMessage = "An export is already running in this tab.";
     public const string CopyTooLargeQuestion = "Selection too large to copy — export it to a file instead?";
+
+    /// <summary>The question of <see cref="CopyTooLargeQuestion"/> in the CSV grid, which exports whole rows.</summary>
+    public const string GridCopyTooLargeQuestion =
+        "Selection too large to copy — export the selected rows to a file instead?";
     public const string ExportCancelledMessage = "Export cancelled";
 
     /// <summary>File › Export…: the selected tab's selection, else its filtered lines (a message when neither, as a
@@ -57,7 +61,7 @@ public partial class MainWindowViewModel
             _exportOfferOpen = true;
             try
             {
-                accepted = await TabPrompt.ConfirmAsync("Copy", CopyTooLargeQuestion);
+                accepted = await TabPrompt.ConfirmAsync("Copy", tab.IsGridView ? GridCopyTooLargeQuestion : CopyTooLargeQuestion);
             }
             finally
             {

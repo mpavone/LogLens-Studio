@@ -394,4 +394,12 @@ public sealed class CsvGridSelectionTests
             3_000_000, CancellationToken.None).Text);   // with room for it, copied
         window.Close();
     });
+
+    [Fact]
+    public void DetailsText_RowNumberWithGroupSeparators()
+    {
+        // As the status bar and find all: "Row 1,234,567".
+        var source = new GridCellSource(null!, null!, 1_234_567, 0, 1_234_567, "name");
+        Assert.Equal("Row 1,234,567, name: x", CsvGridView.DetailsText(source, "x"));
+    }
 }
