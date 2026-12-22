@@ -308,6 +308,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsFiltered));
         long row = record < 0 ? 0 : rows.RowOfLine(record);
         if (row < 0) row = Math.Max(0, rows.RowCount - 1);
+        TopRow = row;   // a row of the new rows until the view reports its own (it centres the caret)
         Select(new GridPosition(row, Caret.Column), ScrollAlign.Center);
     }
 
@@ -360,8 +361,9 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <summary>Selects column A of 1-based data row <paramref name="dataRow"/> (M4: the header is not a row),
     /// centered; a row the index has not reached yet is gone to once it has (cancel with <paramref name="ct"/>). Beyond
     /// the last row: the last row; under a filter: the nearest shown record at or after it (else the last shown).
-    /// Completes with true once the caret moved, false when cancelled, rebuilt meanwhile or without rows.</summary>
-    internal async Task<bool> GoToRowAsync(long dataRow, CancellationToken ct)
+    /// Completes with the record asked (clamped to the records) and the record gone to — they differ under a filter —
+    /// once the caret moved; null when cancelled, rebuilt meanwhile or without rows.</summary>
+    internal async Task<(long Target, long Shown)?> GoToRowAsync(long dataRow, CancellationToken ct)
     {
         var index = Index;
         long record = CsvGridView.RecordOfDataRow(Math.Max(1, dataRow), Dialect.HasHeader);
@@ -373,17 +375,18 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
             }
             catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
             {
-                return false;
+                return null;
             }
         }
-        if (ct.IsCancellationRequested || IsDisposed || !ReferenceEquals(index, Index)) return false;
+        if (ct.IsCancellationRequested || IsDisposed || !ReferenceEquals(index, Index)) return null;
         var rows = Rows;
         long count = rows.RowCount;
-        if (count == 0) return false;
-        long row = rows.RowOfLine(Math.Min(record, index.RecordCount - 1));
+        if (count == 0) return null;
+        long target = Math.Min(record, index.RecordCount - 1);
+        long row = rows.RowOfLine(target);
         if (row < 0) row = count - 1;
         Select(new GridPosition(row, 0), ScrollAlign.Center);
-        return true;
+        return (target, rows.DocumentLine(row));
     }
 
     /// <summary>Selects <paramref name="column"/> in the caret's row and scrolls to it.</summary>

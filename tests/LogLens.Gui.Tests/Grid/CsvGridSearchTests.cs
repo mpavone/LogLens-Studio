@@ -372,6 +372,140 @@ public sealed class CsvGridSearchTests : IDisposable
         await main.GoToLineCommand.ExecuteAsync(null);
         Assert.Equal(700, grid.Rows.DocumentLine(grid.Caret.Row));
         Assert.Equal(0, grid.Caret.Column);
+        Assert.Equal("Row 100 is not in the filtered view — went to row 701", tab.Status.Navigation);
+        dialogs.LineAnswer = 701;   // shown: no notice
+        await main.GoToLineCommand.ExecuteAsync(null);
+        Assert.Equal(700, grid.Rows.DocumentLine(grid.Caret.Row));
+        Assert.Null(tab.Status.Navigation);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FindNext_FreshGrid_IncludesCaretCell() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab, grid) = await OpenGridAsync(NewFile("a.csv", "name,id\nalpha,1\nalpha two,2\nbeta,3\n"));
+        Assert.True(grid.Dialect.HasHeader);
+        tab.Search.Pattern = "alpha";
+
+        await tab.Search.FindNextAsync();   // the caret cell (0, 0) was not selected by a search: it counts
+        Assert.Equal(new GridPosition(0, 0), grid.Caret);
+        Assert.Null(tab.Search.Message);
+        await tab.Search.FindNextAsync();   // now it was: left
+        Assert.Equal(new GridPosition(1, 0), grid.Caret);
+
+        // The user moves onto a matching cell: it counts again.
+        grid.ReportCaret(new GridPosition(0, 0));
+        await tab.Search.FindNextAsync();
+        Assert.Equal(new GridPosition(0, 0), grid.Caret);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void FindNext_UnderFilter_SkipsHiddenRecords() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab, grid) = await OpenGridAsync(NewFile("c.csv", Cities));
+        tab.Search.SelectedColumnIndex = 3;   // city: records 2 and 4
+        await FindAllAsync(tab, "alpha");
+        tab.FilterEnabled = true;
+        Assert.Equal([2L, 4], Records(grid.Rows));
+        tab.Search.SelectedColumnIndex = 0;
+        Assert.Equal(new GridPosition(0, 0), grid.Caret);
+
+        // Record 1 (name "alpha") is hidden: never selected, forward or backward.
+        var forward = new GridPosition[] { new(0, 2), new(1, 1), new(1, 2), new(0, 2) };
+        foreach (var cell in forward)
+        {
+            await tab.Search.FindNextAsync();
+            Assert.Equal(cell, grid.Caret);
+        }
+        Assert.Equal(SearchViewModel.WrappedMessage, tab.Search.Message);
+        await tab.Search.FindPreviousAsync();
+        Assert.Equal(new GridPosition(1, 2), grid.Caret);
+        Assert.Equal(SearchViewModel.WrappedMessage, tab.Search.Message);
+        await tab.Search.FindPreviousAsync();
+        Assert.Equal(new GridPosition(1, 1), grid.Caret);
+        await tab.Search.FindPreviousAsync();
+        Assert.Equal(new GridPosition(0, 2), grid.Caret);
+        Assert.Null(tab.Search.Message);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void ColumnChooser_DelimiterChange_ResetsToAllColumns_HeaderKeeps() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab, grid) = await OpenGridAsync(NewFile("c.csv", Cities));
+        tab.Search.SelectedColumnIndex = 3;   // city
+        await FindAllAsync(tab, "alpha");
+        await tab.Search.FindNextAsync();
+        tab.FilterEnabled = true;
+        Assert.Equal([2L, 4], Records(grid.Rows));
+        Assert.Equal(2, tab.Search.HighlightColumn);
+
+        // A delimiter change splits the records anew: every column, the filter run again unscoped.
+        grid.DelimiterChoice = ";";
+        await grid.DialectChanged;
+        await ReadyAsync(grid);
+        await Poll.UntilAsync(() => !tab.FindAll.IsSearching, "the find all run again");
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, tab.Search.SelectedColumnIndex);
+        Assert.Null(tab.Search.Column);
+        Assert.Null(tab.Search.HighlightColumn);
+        Assert.Null(tab.FindAll.Column);
+        Assert.True(tab.FilterEnabled);
+        Assert.Equal([1L, 2, 4], Records(grid.Rows));
+
+        // Back to ",": choose city again; a header change keeps the column (same split).
+        grid.DelimiterChoice = ",";
+        await grid.DialectChanged;
+        await ReadyAsync(grid);
+        await Poll.UntilAsync(() => !tab.FindAll.IsSearching, "the find all run again");
+        Dispatcher.UIThread.RunJobs();
+        tab.Search.SelectedColumnIndex = 3;
+        await tab.RunFindAllCommand.ExecuteAsync(null);
+        Assert.Equal([2L, 4], Records(grid.Rows));
+        grid.HasHeader = false;
+        await grid.DialectChanged;
+        await ReadyAsync(grid);
+        await Poll.UntilAsync(() => !tab.FindAll.IsSearching, "the find all run again");
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(3, tab.Search.SelectedColumnIndex);
+        Assert.Equal(2, tab.FindAll.Column);
+        Assert.Equal([2L, 4], Records(grid.Rows));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void LeaveGrid_WhileFiltered_KeepsTopRecord() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab, grid) = await OpenGridAsync(NewFile("n.csv", Csv(100)));
+        await FindAllAsync(tab, "n5");
+        tab.FilterEnabled = true;   // records 6, 51 … 60
+        grid.ReportViewport(5);      // record 55 on top
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+
+        Assert.False(tab.IsGridView);
+        Assert.False(tab.FilterEnabled);
+        Assert.Equal(55, tab.TopRow);   // record 55 starts on line 55
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void DialectChange_InTextView_KeepsTextSearch() => HeadlessApp.RunAsync(async () =>
+    {
+        var text = new StringBuilder("id,name\n");
+        for (int i = 0; i < 600_000; i++) text.Append(i).Append(",name ").Append(i).Append('\n');
+        var (main, tab, grid) = await OpenGridAsync(NewFile("big.csv", text.ToString()));
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);   // back to text; the grid is kept
+        Assert.False(tab.IsGridView);
+        tab.Search.Pattern = "not there";
+
+        var search = tab.Search.FindNextAsync();   // running on the thread pool
+        grid.DelimiterChoice = ";";                 // e.g. View As CSV re-detecting: not the text's business
+        await search;
+
+        Assert.Equal(SearchViewModel.NotFoundMessage, tab.Search.Message);   // finished, not cancelled
+        await grid.DialectChanged;
         await main.CloseAllAsync();
     });
 

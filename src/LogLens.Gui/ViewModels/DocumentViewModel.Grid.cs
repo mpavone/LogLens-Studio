@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 using LogLens.Core.Formatting;
+using LogLens.Gui.Grid;
 
 namespace LogLens.Gui.ViewModels;
 
@@ -24,6 +26,7 @@ public partial class DocumentViewModel
     private CancellationTokenSource? _gridPosition;   // the place being mapped between the views, if any
     private bool _gridPositionToGrid;                 // ... and its direction
     private CancellationTokenSource? _gridGoTo;       // a go to row waiting for the index, if any
+    private CsvRecordIndex? _indexBeforeDialect;      // the grid's index when a dialect change started
 
     /// <summary>The grid of this tab once shown (kept while the tab is open); null before, and after the feature was
     /// switched off or the format stopped being CSV/TSV.</summary>
@@ -83,9 +86,10 @@ public partial class DocumentViewModel
         bool placed = !(_gridPosition is not null && _gridPositionToGrid);   // the grid never got the text's place
         CancelGridPosition();
         var grid = Grid!;
+        long topRecord = grid.TopRecord();   // before leaving drops the filter: TopRow is a row of the rows shown now
         IsGridView = false;
         if (Follow || !placed) return GridPositionReady = Task.CompletedTask;
-        return GridPositionReady = MapToTextAsync(grid, grid.TopRecord());
+        return GridPositionReady = MapToTextAsync(grid, topRecord);
     }
 
     /// <summary>Leaves grid mode and drops the grid (its index is disposed on the thread pool).</summary>
@@ -182,7 +186,11 @@ public partial class DocumentViewModel
         if (!going.IsCompleted) Status.Navigation = WaitingForIndexNotice;
         try
         {
-            return await going;
+            if (await going is not { } went) return false;
+            bool header = grid.Dialect.HasHeader;
+            Status.Navigation = went.Shown == went.Target ? null : string.Create(CultureInfo.InvariantCulture,
+                $"Row {CsvGridView.DataRowOfRecord(went.Target, header):N0} is not in the filtered view — went to row {CsvGridView.DataRowOfRecord(went.Shown, header):N0}");
+            return true;
         }
         finally
         {
@@ -230,19 +238,28 @@ public partial class DocumentViewModel
     /// being mapped to the grid (it would wait forever on the old index), a go to row, a search, a find all.</summary>
     private void OnGridDialectChanging(object? sender, EventArgs e)
     {
-        if (!ReferenceEquals(sender, Grid)) return;
+        if (sender is not CsvGridViewModel grid || !ReferenceEquals(grid, Grid)) return;
+        _indexBeforeDialect = grid.Index;
         if (_gridPositionToGrid) CancelGridPosition();
         CancelGridGoTo();
+        if (!IsGridView) return;   // View As CSV in the text view: the text's search is not the grid's
         Search.Cancel();
         if (FindAll.Grid is not null) FindAll.Cancel();
     }
 
-    /// <summary>A new dialect was applied (the grid dropped its filter): find all runs again with the same query and
-    /// column, so its results and the filter — if on — are the new records'; results nobody looks at are dropped.</summary>
+    /// <summary>A new dialect was applied (the grid dropped its filter). A rebuilt index (delimiter or quote) splits
+    /// the records into other columns: the column chooser goes back to "All columns" and the highlights cover every
+    /// column; a header-only change keeps the chosen column (same split). Find all then runs again with the same
+    /// query in the chooser's column, so its results and the filter — if on — are the new records'; results nobody
+    /// looks at are dropped.</summary>
     private void OnGridDialectApplied(object? sender, EventArgs e)
     {
-        if (!ReferenceEquals(sender, Grid) || !IsGridView || FindAll.Query is not { } query) return;
-        if (FindAll.IsOpen || _filterEnabled) _ = FindAll.RunAsync(query, FindAll.Column);
+        if (sender is not CsvGridViewModel grid || !ReferenceEquals(grid, Grid)) return;
+        bool rebuilt = !ReferenceEquals(_indexBeforeDialect, grid.Index);
+        _indexBeforeDialect = null;
+        if (rebuilt) Search.ResetColumn();
+        if (!IsGridView || FindAll.Query is not { } query) return;
+        if (FindAll.IsOpen || _filterEnabled) _ = FindAll.RunAsync(query, Search.Column);
         else FindAll.Clear("");
     }
 

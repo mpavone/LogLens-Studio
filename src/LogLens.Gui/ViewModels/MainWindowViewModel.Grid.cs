@@ -63,11 +63,12 @@ public partial class MainWindowViewModel
 
     /// <summary>Go to Line in grid mode: asks a 1-based data row (the data-record count as the range: the header is
     /// not a row, M4) and selects column A of it.</summary>
-    private static async Task GoToGridRowAsync(DocumentViewModel tab, IAppDialogs dialogs)
+    private async Task GoToGridRowAsync(DocumentViewModel tab, IAppDialogs dialogs)
     {
         var grid = tab.Grid!;
         long? row = await dialogs.AskLineNumberAsync(grid.DataRowCount, !grid.Index.IsComplete);
-        if (row is { } n && tab is { IsDisposed: false, IsGridView: true } && ReferenceEquals(grid, tab.Grid))
+        if (row is { } n && ReferenceEquals(tab, SelectedTab) && tab is { IsDisposed: false, IsGridView: true }
+            && ReferenceEquals(grid, tab.Grid))
             await tab.GoToGridRowAsync(n);
     }
 

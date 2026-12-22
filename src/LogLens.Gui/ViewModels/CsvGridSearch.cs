@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 using LogLens.Core.Search;
@@ -97,26 +98,43 @@ internal static class CsvGridSearch
     }
 
     /// <summary>A find-all preview: the record's cells (as the grid shows them) joined with
-    /// <see cref="PreviewSeparator"/>, cut to <see cref="FindAllViewModel.MaxPreviewChars"/> around the first hit.</summary>
+    /// <see cref="PreviewSeparator"/>, cut to <see cref="FindAllViewModel.MaxPreviewChars"/> around the first hit. The
+    /// joining stops once <see cref="FindAllViewModel.MaxPreviewChars"/> chars follow the first hit (or, without one,
+    /// <see cref="MaxPreviewJoinChars"/> were joined): a wide record is not joined whole.</summary>
     public static string Preview(GridScope scope, long record, TextMatcher? matcher)
     {
         var cells = CsvRecordReader.Read(scope.Document, scope.Index, record, PreviewCellChars).Cells;
-        string text = string.Join(PreviewSeparator, cells.Select(c => CsvColumns.Display(c.Text)));
-        var (start, length) = (0, 0);
-        if (matcher is not null)
+        var text = new StringBuilder();
+        var hits = new List<SearchHit>();
+        int start = -1, length = 0;
+        for (int c = 0; c < cells.Count; c++)
         {
-            try
-            {
-                var hits = new List<SearchHit>();
-                matcher.Matches(text, hits, record);
-                if (hits.Count > 0) (start, length) = (hits[0].MatchStart, hits[0].MatchLength);
-            }
-            catch (InvalidSearchPatternException)
-            {
-                // Regex too slow on this record: the preview starts at its start.
-            }
+            if (c > 0) text.Append(PreviewSeparator);
+            string cell = CsvColumns.Display(cells[c].Text);
+            if (start < 0 && matcher is not null && FirstMatch(matcher, cell, record, hits) is { } hit)
+                (start, length) = (text.Length + hit.MatchStart, hit.MatchLength);
+            text.Append(cell);
+            int enough = start >= 0 ? start + length + FindAllViewModel.MaxPreviewChars : MaxPreviewJoinChars;
+            if (text.Length >= enough) break;
         }
-        return FindAllViewModel.MakePreview(text, start, length);
+        return FindAllViewModel.MakePreview(text.ToString(), Math.Max(0, start), length);
+    }
+
+    /// <summary>Chars of a record joined for a preview when no cell has a hit.</summary>
+    private const int MaxPreviewJoinChars = 4 * FindAllViewModel.MaxPreviewChars;
+
+    private static SearchHit? FirstMatch(TextMatcher matcher, string cell, long record, List<SearchHit> hits)
+    {
+        hits.Clear();
+        try
+        {
+            matcher.Matches(cell, hits, record);
+        }
+        catch (InvalidSearchPatternException)
+        {
+            return null;   // regex too slow on this cell: no hit to centre on
+        }
+        return hits.Count > 0 ? hits[0] : null;
     }
 
     /// <summary>A find-all item's label: "Record {n}", n the data row number (M4/M10).</summary>

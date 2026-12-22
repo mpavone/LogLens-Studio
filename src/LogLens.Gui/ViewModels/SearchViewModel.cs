@@ -54,6 +54,7 @@ public partial class SearchViewModel : ObservableObject
     private CsvGridViewModel? _grid;          // grid mode: the grid searched
     private int _selectedColumnIndex;
     private (IReadOnlyList<string>? Names, int Count) _columnsOf = (null, -1);   // what ColumnChoices was made from
+    private (CsvGridViewModel Grid, long Version, GridPosition Cell)? _lastGridCell;   // the cell the last grid search selected
 
     /// <summary>The match the last search selected, and the selection it produced.</summary>
     private sealed record LastMatch(long Version, SearchHit Hit, TextPosition Anchor, TextPosition Caret);
@@ -147,6 +148,7 @@ public partial class SearchViewModel : ObservableObject
             if (ReferenceEquals(_grid, value)) return;
             Cancel();
             _grid = value;
+            _lastGridCell = null;
             IsGridMode = value is not null;
             HighlightColumn = null;   // a column of the other view's (or grid's) last search
             RefreshColumns();
@@ -169,6 +171,14 @@ public partial class SearchViewModel : ObservableObject
         // The list control may have dropped its selection with the old items: set it again.
         _selectedColumnIndex = selected <= count ? selected : 0;
         OnPropertyChanged(nameof(SelectedColumnIndex));
+    }
+
+    /// <summary>The grid's records were split anew (a delimiter or quote change): its columns are others now, so the
+    /// chooser goes back to every column and the highlights cover every column.</summary>
+    internal void ResetColumn()
+    {
+        SelectedColumnIndex = 0;
+        HighlightColumn = null;
     }
 
     /// <summary>Raised when the bar should take the keyboard focus (Ctrl+F).</summary>
@@ -307,7 +317,9 @@ public partial class SearchViewModel : ObservableObject
         var caret = grid.Caret;
         long count = scope.Rows.RowCount;
         long record = count == 0 ? -1 : scope.Rows.DocumentLine(Math.Clamp(caret.Row, 0, count - 1));
-        int fromColumn = backward ? caret.Column : caret.Column + 1;   // the caret cell is left either way
+        // Forward: the caret cell is searched unless this search selected it (then it is left); backward: the cells before.
+        bool selectedBySearch = _lastGridCell is { } last && last.Grid == grid && last.Version == version && last.Cell == caret;
+        int fromColumn = backward || !selectedBySearch ? caret.Column : caret.Column + 1;
         var reuse = _highlighterQuery == query ? Highlighter : null;
         // Not Task.Run(…, ct): the token source is disposed only after the work stopped using it.
         var outcome = await Task.Run(() => CsvGridSearch.FindAsync(scope, query, reuse, column, record, fromColumn, backward, ct),
@@ -323,7 +335,9 @@ public partial class SearchViewModel : ObservableObject
             Message = NotFoundMessage;
             return;
         }
-        grid.Select(new GridPosition(outcome.Row, hit.Column), ScrollAlign.MinimalReveal);
+        var cell = new GridPosition(outcome.Row, hit.Column);
+        grid.Select(cell, ScrollAlign.MinimalReveal);
+        _lastGridCell = (grid, version, cell);
         Message = outcome.Wrapped ? WrappedMessage : null;
     }
 
