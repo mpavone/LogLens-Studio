@@ -86,6 +86,7 @@ public sealed class YamlViewTests : IDisposable
         await main.ToggleFormattedViewCommand.ExecuteAsync(null);
 
         Assert.False(tab.IsYamlView);
+        Assert.False(tab.IsFormatted);
         Assert.Null(tab.Colorizer);
         Assert.Equal("x.yaml", tab.Title);
         Assert.Null(tab.ErrorMarks);
@@ -245,6 +246,60 @@ public sealed class YamlViewTests : IDisposable
         Assert.True(tab.ErrorMarks!.ContainsKey(2));
         await main.NextFormatErrorCommand.ExecuteAsync(null);
         Assert.StartsWith("YAML error at line 3", tab.Status.Navigation);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void Append_SameErrorCount_MovesTheMark() => HeadlessApp.RunAsync(async () =>
+    {
+        // An unterminated quote at the end; the append closes it and adds an error further down: still one error.
+        string path = NewFile("x.yaml", "a: \"abc\n");
+        var (main, tab) = await OpenAsync(path);
+        tab.Follow = true;
+        await YamlOnAsync(main, tab);
+        await CheckedAsync(tab);
+        Assert.Equal([0L], tab.ErrorMarks!.Keys);
+
+        File.AppendAllText(path, "  def\"\nb: [1, 2}\n");
+
+        await Poll.UntilAsync(() => tab.ErrorMarks!.ContainsKey(2), "the mark moved to the appended error");
+        Assert.Equal([2L], tab.ErrorMarks!.Keys);
+        await CheckedAsync(tab);
+        Assert.Equal("YAML errors (1)", tab.Status.Formatting);
+        await main.NextFormatErrorCommand.ExecuteAsync(null);
+        Assert.StartsWith("YAML error at line 3, column ", tab.Status.Navigation);
+        Assert.Equal(2, tab.SelectionCaret.Row);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void ErrorAtEndOfStream_MarksTheLastLine() => HeadlessApp.RunAsync(async () =>
+    {
+        // The parser reports the unclosed sequence after the final LF, past the document's last line.
+        var (main, tab) = await OpenAsync(NewFile("x.yaml", "a: 1\nb: [1, 2\n"));
+        await YamlOnAsync(main, tab);
+        await CheckedAsync(tab);
+        Assert.Equal(2, tab.Document.LineCount);
+
+        Assert.Equal("YAML errors (1)", tab.Status.Formatting);
+        Assert.Equal([1L], tab.ErrorMarks!.Keys);
+        await main.NextFormatErrorCommand.ExecuteAsync(null);
+        Assert.StartsWith("YAML error at line 2, column ", tab.Status.Navigation);
+        Assert.Equal(1, tab.SelectionCaret.Row);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void Follow_PartialLastLine_IsNotAnError() => HeadlessApp.RunAsync(async () =>
+    {
+        // A followed file whose last line is still being written: no false error before it is complete.
+        string path = NewFile("x.yaml", "a: 1\nb: [1, 2");
+        var (main, tab) = await OpenAsync(path);
+        tab.Follow = true;
+        await YamlOnAsync(main, tab);
+        await CheckedAsync(tab);
+        Assert.Empty(tab.ErrorMarks!);
+        Assert.Null(tab.Status.Formatting);
         await main.CloseAllAsync();
     });
 
@@ -442,6 +497,60 @@ public sealed class YamlViewTests : IDisposable
             Assert.True(p95 <= TimeBudget.Ms(50),
                 $"PageDown p95 {p95:F1} ms (mean {ms.Average():F1}, max {sorted[^1]:F1}); budget {TimeBudget.Ms(50)} ms");
             window.Close();
+            await main.CloseAllAsync();
+        });
+
+        [Fact]
+        public void GrowingFile_CheckCompletesWhileAppendsGoOn() => HeadlessApp.RunAsync(async () =>
+        {
+            // A check that lasts longer than a second (100 MB) while a line is appended every 200 ms: the running check
+            // is not restarted by the appends, so it ends and its result is shown.
+            string path = Path.Combine(_dir, "growing.yaml");
+            await Task.Run(() =>
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 1000).Select(i =>
+                    $"- id: {i}\n  name: \"item {i}\"\n  tags: [a, b, c]\n  ok: true\n")));
+                using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+                while (stream.Length < 100L * 1024 * 1024) stream.Write(bytes);
+            }, Ct);
+            var (main, tab) = await OpenAsync(path);
+            tab.Follow = true;
+            bool settled = false;
+            tab.Status.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(StatusBarViewModel.Formatting) &&
+                    (tab.Status.Formatting is not { } s || !s.StartsWith("Checking", StringComparison.Ordinal)))
+                    settled = true;
+            };
+            await YamlOnAsync(main, tab);
+            Assert.StartsWith("Checking YAML", tab.Status.Formatting);
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var appends = Task.Run(async () =>
+            {
+                for (int i = 0; !stop.IsCancellationRequested; i++)
+                {
+                    File.AppendAllText(path, $"- id: appended {i}\n  ok: true\n");
+                    try { await Task.Delay(200, stop.Token); } catch (OperationCanceledException) { }
+                }
+            }, Ct);
+            try
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(TimeBudget.Ms(20000));
+                while (!(settled && tab.YamlChecksCompleted > 0))
+                {
+                    Assert.True(DateTime.UtcNow < deadline,
+                        $"no check completed while appending (status {tab.Status.Formatting}, starts {tab.YamlValidationStarts})");
+                    await Task.Delay(20, Ct);
+                }
+                Assert.True(tab.Document.ByteLength > 100L * 1024 * 1024, "the file grew");
+            }
+            finally
+            {
+                await stop.CancelAsync();
+                await appends;
+            }
+            Assert.Empty(tab.ErrorMarks!);
             await main.CloseAllAsync();
         });
 

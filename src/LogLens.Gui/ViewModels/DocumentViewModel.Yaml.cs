@@ -8,8 +8,9 @@ namespace LogLens.Gui.ViewModels;
 /// <summary>
 /// The YAML view of a tab: the same tab and the same document, with YAML colouring and the syntax errors of a
 /// background check (<see cref="YamlValidation"/>) marked in the gutter. No copy is made. The check restarts at once
-/// after a reload or rotation (the old marks go first) and, debounced to one restart per second, after an append. It
-/// stops with the view, the tab or a format that is no longer YAML.
+/// after a reload or rotation (the old marks go first). An append never cancels a running check (it reads the appended
+/// bytes too): the check starts again when the running one has ended, at most once a second, keeping the previous
+/// marks until the new check has ended. It stops with the view, the tab or a format that is no longer YAML.
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -17,11 +18,12 @@ public partial class DocumentViewModel
     public const string YamlErrorsFormat = "YAML errors ({0:N0})";
     public const string YamlIncompletePrefix = "YAML check incomplete: ";
 
-    /// <summary>The shortest time between two restarts caused by appends.</summary>
+    /// <summary>The shortest time between two starts caused by appends.</summary>
     private static readonly TimeSpan YamlRestartInterval = TimeSpan.FromSeconds(1);
 
-    /// <summary>The wait that gathers a burst of appends into one restart.</summary>
-    private static readonly TimeSpan YamlQuietPeriod = TimeSpan.FromMilliseconds(250);
+    /// <summary>The wait after the first append of a burst before the restart, so the appends that follow within it
+    /// cost no other restart.</summary>
+    private static readonly TimeSpan YamlBurstWait = TimeSpan.FromMilliseconds(250);
 
     private static readonly YamlColorizer YamlColors = new();
 
@@ -30,7 +32,11 @@ public partial class DocumentViewModel
     private DateTimeOffset _yamlStarted;
     private bool _yamlRestartWaiting;
     private int _yamlUpdateQueued;
+    private int _yamlTimerGeneration;          // a posted timer callback of an earlier generation does nothing
+    private bool _yamlDirty;                   // appended while the check was running: restart when it has ended
     private IReadOnlyList<YamlError> _yamlShown = [];   // the errors ErrorMarks was built from (F8 walks them)
+    private YamlValidation? _yamlShownFrom;    // the check they came from
+    private YamlValidation? _yamlEnded;        // the last check whose end was handled
     private bool _yamlKeepMarks;               // an append restart: the previous marks stay until the new check ends
 
     private bool _isYamlView;
@@ -52,6 +58,9 @@ public partial class DocumentViewModel
 
     /// <summary>Starts of the check (test hook).</summary>
     internal int YamlValidationStarts { get; private set; }
+
+    /// <summary>Checks that read the whole document and whose result was shown (test hook).</summary>
+    internal int YamlChecksCompleted { get; private set; }
 
     /// <summary>Completes when the running check ended (tests); completed without one.</summary>
     internal Task YamlCheckCompletion => _yaml?.Completion ?? Task.CompletedTask;
@@ -79,6 +88,7 @@ public partial class DocumentViewModel
         Colorizer = null;
         ErrorMarks = null;
         _yamlShown = [];
+        _yamlShownFrom = null;
         _yamlKeepMarks = false;
         Status.Formatting = null;
         Title = _baseTitle;
@@ -95,14 +105,18 @@ public partial class DocumentViewModel
     {
         _yamlTimer?.Dispose();
         _yamlTimer = null;
+        _yamlTimerGeneration++;
         _yamlRestartWaiting = false;
+        _yamlDirty = false;
         var old = _yaml;
         _yaml = null;
         old?.Dispose();
     }
 
-    /// <summary>(Re)starts the check of the whole document, the previous one disposed; the marks and status are the new
-    /// check's from now on.</summary>
+    /// <summary>(Re)starts the check of the whole document, the previous one disposed; the status is the new check's
+    /// from now on, and so are the marks, unless <paramref name="keepMarks"/> (an append: the document grows) keeps the
+    /// previous ones until the new check has ended. A followed or growing document is checked up to its last complete
+    /// line.</summary>
     private void StartYamlCheck(bool keepMarks = false)
     {
         StopYamlCheck();
@@ -110,9 +124,10 @@ public partial class DocumentViewModel
         if (!keepMarks)
         {
             _yamlShown = [];
+            _yamlShownFrom = null;
             ErrorMarks = new Dictionary<long, string>();
         }
-        var check = YamlValidation.Start(Document);
+        var check = YamlValidation.Start(Document, completeLinesOnly: Follow || keepMarks);
         _yaml = check;
         _yamlStarted = _time.GetUtcNow();
         YamlValidationStarts++;
@@ -141,21 +156,33 @@ public partial class DocumentViewModel
     private void UpdateYamlState(YamlValidation check)
     {
         if (!IsYamlView || IsDisposed || !ReferenceEquals(check, _yaml)) return;
+        bool ended = check.Completion.IsCompleted;
         // After an append restart the previous marks stay (the new check has not reached them yet) until it ends.
-        if (_yamlKeepMarks && !check.Completion.IsCompleted) _yamlKeepMarks = true;
-        else
+        if (!_yamlKeepMarks || ended)
         {
             _yamlKeepMarks = false;
             var errors = check.Errors;
-            if (errors.Count != _yamlShown.Count)
+            // Another check may find as many errors on other lines: rebuild unless these are the shown ones.
+            if (!ReferenceEquals(check, _yamlShownFrom) || errors.Count != _yamlShown.Count)
             {
                 var marks = new Dictionary<long, string>();
                 foreach (var error in errors) marks.TryAdd(error.Line, error.Message);   // the first of a line
                 _yamlShown = errors;
+                _yamlShownFrom = check;
                 ErrorMarks = marks;
             }
         }
         Status.Formatting = YamlStatus(check);
+        if (ended && !ReferenceEquals(_yamlEnded, check))
+        {
+            _yamlEnded = check;
+            if (check.IsComplete) YamlChecksCompleted++;
+            if (_yamlDirty)
+            {
+                _yamlDirty = false;
+                ScheduleYamlRestart();   // appended while it ran
+            }
+        }
     }
 
     /// <summary>The status bar text of a check; null when it completed without errors.</summary>
@@ -175,22 +202,29 @@ public partial class DocumentViewModel
         if (IsYamlView) StartYamlCheck();
     }
 
-    /// <summary>Append: the check starts again, at most once a second and after a quiet moment, so a burst of appends
-    /// costs one restart.</summary>
+    /// <summary>Append: a running check is left to end (it reads the appended bytes too) and restarted then; otherwise
+    /// the check starts again <see cref="YamlBurstWait"/> after this first append of a burst, or a
+    /// <see cref="YamlRestartInterval"/> after the last start if that is later, so a burst costs one restart.</summary>
     private void ScheduleYamlRestart()
     {
         if (!IsYamlView || _yamlRestartWaiting) return;
-        var now = _time.GetUtcNow();
-        var due = _yamlStarted + YamlRestartInterval;
-        var delay = due - now > YamlQuietPeriod ? due - now : YamlQuietPeriod;
+        if (_yaml is { Completion.IsCompleted: false } || (_yaml is { } check && !ReferenceEquals(_yamlEnded, check)))
+        {
+            _yamlDirty = true;   // its end is handled on the UI thread, which restarts it
+            return;
+        }
+        var due = _yamlStarted + YamlRestartInterval - _time.GetUtcNow();
+        var delay = due > YamlBurstWait ? due : YamlBurstWait;
         _yamlRestartWaiting = true;
         _yamlTimer?.Dispose();
-        _yamlTimer = _time.CreateTimer(_ => _dispatcher.Post(RestartYamlWhenDue), null, delay, Timeout.InfiniteTimeSpan);
+        int generation = ++_yamlTimerGeneration;
+        _yamlTimer = _time.CreateTimer(_ => _dispatcher.Post(() => RestartYamlWhenDue(generation)), null, delay,
+            Timeout.InfiniteTimeSpan);
     }
 
-    private void RestartYamlWhenDue()
+    private void RestartYamlWhenDue(int generation)
     {
-        if (IsDisposed || !IsYamlView || !_yamlRestartWaiting) return;
+        if (IsDisposed || !IsYamlView || !_yamlRestartWaiting || generation != _yamlTimerGeneration) return;
         StartYamlCheck(keepMarks: true);
     }
 
