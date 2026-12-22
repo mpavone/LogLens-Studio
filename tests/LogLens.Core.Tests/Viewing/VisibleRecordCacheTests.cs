@@ -194,4 +194,59 @@ public sealed class VisibleRecordCacheTests
         Assert.True(estimatedBytes <= 2L * VisibleRecordCache.DefaultMaxChars + Columns * 64L,
             $"{n} rows x {Columns} cells ~ {estimatedBytes / (1 << 20)} MiB");
     }
+
+    [Fact]
+    public async Task Pin_WideRows_ScreenStaysCached_FetchingStops()
+    {
+        // 5,000 empty columns: ~160 K chars a row, so the 8 Mi-char budget holds ~52 rows, less than a 70-row screen.
+        // Pinned, the screen stays cached and the fetching stops; memory is bounded by the budget plus the screen.
+        const int Columns = 5000, Rows = 1500, Top = 1000, Screen = 70;
+        var line = new string(',', Columns - 1) + "\n";
+        var sb = new StringBuilder(line.Length * (Rows + 1));
+        for (int i = 0; i <= Rows; i++) sb.Append(line);
+        using var f = TempFile.WithText(sb.ToString());
+        using var doc = LogDocument.Open(f.Path, Manual);
+        using var index = await IndexAsync(doc);
+        using var rows = new CsvRecordRowSource(index, skipHeader: true);
+        using var cache = new VisibleRecordCache(doc, index, rows);
+        int arrivals = 0;
+        cache.RecordsArrived += (_, _) => Interlocked.Increment(ref arrivals);
+
+        // As the grid does: pin the screen, prefetch a page around it, then "render" (TryGet the screen) on arrivals.
+        cache.Pin(Top, Screen);
+        cache.Prefetch(Top - Screen, 3 * Screen);
+        bool Render()
+        {
+            bool all = true;
+            for (int r = Top; r < Top + Screen; r++) all &= cache.TryGet(r, out _);
+            return all;
+        }
+        await Poll.UntilAsync(Render, "the whole screen cached");
+
+        int before = Volatile.Read(ref arrivals);
+        for (int i = 0; i < 20; i++)
+        {
+            await Task.Delay(10, Ct);
+            Assert.True(Render(), "a screen row was evicted");
+        }
+        Assert.Equal(before, Volatile.Read(ref arrivals));   // quiet: nothing fetched again
+
+        long perRow = (long)Columns * VisibleRecordCache.CellOverheadChars;
+        var (n, chars) = cache.Usage;
+        Assert.True(chars <= Math.Max(VisibleRecordCache.DefaultMaxChars, Screen * perRow) + perRow, $"{n} rows, {chars} chars");
+    }
+
+    [Fact]
+    public async Task MaxCells_DecodesTheFirstFieldsOnly()
+    {
+        using var f = TempFile.WithText("a,b,c,d\n1,2,3,4\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        using var index = await IndexAsync(doc);
+        using var rows = new CsvRecordRowSource(index, skipHeader: true);
+        using var cache = new VisibleRecordCache(doc, index, rows, maxCells: 2);
+        cache.Prefetch(0, 1);
+        await Poll.UntilAsync(() => cache.TryPeek(0, out _), "row 0");
+        Assert.True(cache.TryPeek(0, out var rec));
+        Assert.Equal(["1", "2"], rec.Cells.Select(c => c.Text));
+    }
 }

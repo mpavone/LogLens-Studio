@@ -92,6 +92,7 @@ public sealed partial class CsvGridView
         long top = Viewport.TopRow, count = Viewport.RowCount, last = -1;
         int textRows = 0, drawnCells = 0;
         var cache = _records;
+        PinScreen();   // the rows drawn below, in the numbering drawn (cheap: no read)
         var highlighter = Highlighter;
         int? highlightColumn = ColumnFilter;
         if (rows is not null && index is not null && cache is not null)
@@ -178,7 +179,7 @@ public sealed partial class CsvGridView
     private string? WarningFor(CsvRecordIndex index, long record, CsvRecord? rec)
     {
         if (index.IsMalformed(record)) return MalformedTip;
-        int expected = HeaderNames?.Count ?? index.FieldCount(0);
+        int expected = index.FieldCount(0);   // the header record's fields (its names are cut at MaxColumns)
         int fields = index.FieldCount(record);
         if (fields == expected) return null;
         if (fields == 1 && (rec is null || rec.Cells is [{ Text.Length: 0 }])) return null;

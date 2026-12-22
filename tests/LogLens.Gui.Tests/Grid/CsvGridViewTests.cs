@@ -258,6 +258,44 @@ public sealed class CsvGridViewTests
         view.ScrollToCell(0, columns - 1);
         await RenderUntilAsync(window, () => Text(view, 0, CsvGridView.MaxColumns - 1) == "16383", "the last column");
         Assert.True(view.LastFrame.LastColumn < CsvGridView.MaxColumns);
+        // Display reads decode the shown columns only (R3), and the width sample completes.
+        Assert.True(view.RecordCache!.TryPeek(0, out var rec));
+        Assert.Equal(CsvGridView.MaxColumns, rec.Cells.Count);
+        await RenderUntilAsync(window, () => view.SampleComplete, "the width sample");
+        window.Close();
+    });
+
+    [Fact]
+    public void Grid_VeryWideEmptyRows_ScreenStaysCached_SampleCompletes() => HeadlessApp.RunAsync(async () =>
+    {
+        // 12,000 empty columns: ~384 K chars a row in the record cache, so a screen of rows is over its 8 Mi budget.
+        // The rendered rows are pinned: the screen stays cached, nothing is fetched again, the sample reaches Done.
+        const int columns = 12_000, records = 600;
+        var line = new string(',', columns - 1) + "\n";
+        var sb = new StringBuilder(line.Length * records);
+        for (int r = 0; r < records; r++) sb.Append(line);
+        using var f = await CsvFixture.OpenAsync(sb.ToString(), header: false);
+        var view = Grid(f);
+        var window = new Window { Width = 800, Height = 1400, Content = view };
+        window.Show();
+        await RenderUntilAsync(window, () => view.RecordCache is not null, "the cache");
+        int arrivals = 0;
+        view.RecordCache!.RecordsArrived += (_, _) => Interlocked.Increment(ref arrivals);
+        view.ScrollToRow(300, LogLens.Gui.TextView.ScrollAlign.Top);
+
+        await RenderUntilAsync(window, () => view.LastFrame.FirstRow == 300 && view.LastFrame.TextRows == view.Viewport.RenderedRows,
+            "the whole screen drawn");
+        Assert.True(view.Viewport.RenderedRows * (long)columns * LogLens.Core.Viewing.VisibleRecordCache.CellOverheadChars
+            > LogLens.Core.Viewing.VisibleRecordCache.DefaultMaxChars, $"premise: {view.Viewport.RenderedRows} rows fit the budget");
+        await RenderUntilAsync(window, () => view.SampleComplete, "the width sample");
+        int before = Volatile.Read(ref arrivals);
+        for (int i = 0; i < 20; i++)
+        {
+            HeadlessApp.Capture(window);
+            await Task.Delay(10);
+            Assert.Equal(view.Viewport.RenderedRows, view.LastFrame.TextRows);
+        }
+        Assert.Equal(before, Volatile.Read(ref arrivals));   // quiet: no row fetched again
         window.Close();
     });
 

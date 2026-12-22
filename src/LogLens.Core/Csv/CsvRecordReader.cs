@@ -11,14 +11,15 @@ public static class CsvRecordReader
 {
     /// <summary>The cells of <paramref name="record"/> (0 ≤ record &lt; <see cref="CsvRecordIndex.RecordCount"/>), each
     /// cut at <paramref name="maxCellChars"/> chars (never inside a surrogate pair), decoded from at most
-    /// <paramref name="maxRecordBytes"/> bytes of the record. Non-positive limits are treated as 0.</summary>
+    /// <paramref name="maxRecordBytes"/> bytes of the record; only the first <paramref name="maxCells"/> fields are
+    /// decoded (a display that shows no more). Non-positive limits are treated as 0.</summary>
     public static CsvRecord Read(ITextDocument doc, CsvRecordIndex index, long record, int maxCellChars = 4096,
-        int maxRecordBytes = 1 << 20)
+        int maxRecordBytes = 1 << 20, int maxCells = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(index);
         var (text, truncated) = Decode(doc, index, record, maxRecordBytes);
-        var cells = Parse(text, index.Dialect, maxCellChars, int.MaxValue);
+        var cells = Parse(text, index.Dialect, maxCellChars, Math.Max(0, maxCells));
         return new CsvRecord(record, cells, index.IsMalformed(record), truncated);
     }
 

@@ -15,6 +15,9 @@ namespace LogLens.Core.Viewing;
 /// <see cref="CellOverheadChars"/> per cell) is exceeded; one record larger than the budget is still kept alone. The last record of a growing file is
 /// remembered with the record end it was read at: when the index changes and that end moved, the entry is dropped
 /// and, when it lies in the last requested window, fetched again (then <see cref="RecordsArrived"/> is raised).
+/// The rows on screen are pinned (<see cref="Pin"/>): they are fetched first, read even past the char budget, and
+/// never evicted, so a screen of very wide rows stays cached instead of being fetched again and again (the overshoot
+/// is bounded by what is on screen).
 /// </summary>
 public sealed class VisibleRecordCache : IDisposable
 {
@@ -43,6 +46,7 @@ public sealed class VisibleRecordCache : IDisposable
     private readonly IRowSource _rows;
     private readonly int _capacity;
     private readonly long _maxChars;
+    private readonly int _maxCells;   // fields decoded per record (a display shows no more)
     private readonly Lock _gate = new();
     private readonly Dictionary<Key, LinkedListNode<Entry>> _map = [];
     private readonly LinkedList<Entry> _lru = new();
@@ -50,25 +54,29 @@ public sealed class VisibleRecordCache : IDisposable
     private long _rowsVersion, _indexVersion;
     private long _chars;
     private long _changeStamp, _epoch, _requestStamp;
-    private Window? _pending, _inFlight, _lastWindow;
+    private Window? _pending, _inFlight, _lastWindow, _pinned;
     private bool _running;
     private volatile bool _disposed;
 
-    public VisibleRecordCache(ITextDocument doc, CsvRecordIndex index, IRowSource rows, int capacity = 4096)
-        : this(doc, index, rows, capacity, DefaultMaxChars) { }
+    public VisibleRecordCache(ITextDocument doc, CsvRecordIndex index, IRowSource rows, int capacity = 4096,
+        int maxCells = int.MaxValue)
+        : this(doc, index, rows, capacity, DefaultMaxChars, maxCells) { }
 
-    internal VisibleRecordCache(ITextDocument doc, CsvRecordIndex index, IRowSource rows, int capacity, int maxChars)
+    internal VisibleRecordCache(ITextDocument doc, CsvRecordIndex index, IRowSource rows, int capacity, int maxChars,
+        int maxCells = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxChars, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCells, 1);
         _doc = doc;
         _index = index;
         _rows = rows;
         _capacity = capacity;
         _maxChars = maxChars;
+        _maxCells = maxCells;
         _rowsVersion = rows.Version;
         _indexVersion = index.Version;
         _rows.Changed += OnRowsChanged;
@@ -127,6 +135,21 @@ public sealed class VisibleRecordCache : IDisposable
     /// <summary>Fetches rows [<paramref name="firstRow"/>, +<paramref name="count"/>) in the background; replaces any
     /// window still waiting. At most <c>capacity</c> rows are fetched.</summary>
     public void Prefetch(long firstRow, int count) => Request(firstRow, count, merge: false, remember: true);
+
+    /// <summary>Pins rows [<paramref name="firstRow"/>, +<paramref name="count"/>) of the current numbering (the rows
+    /// on screen; replaces the previous pin): they are fetched before other rows, read past the char budget and never
+    /// evicted. Schedules nothing.</summary>
+    public void Pin(long firstRow, int count)
+    {
+        long rv = _rows.Version, iv = _index.Version;
+        long start = Math.Max(0, firstRow);
+        int n = (int)Math.Clamp(firstRow + (long)count - start, 0, _capacity);
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _pinned = n > 0 ? new Window(start, n, rv, iv) : null;
+        }
+    }
 
     /// <summary>Drops every entry; later misses refetch.</summary>
     public void Invalidate()
@@ -207,12 +230,22 @@ public sealed class VisibleRecordCache : IDisposable
                 SyncKeySpace(rv, iv);
                 for (long r = w.First; r < w.End; r++)
                     if (!_map.ContainsKey(new Key(rv, iv, r))) missing.Add(r);
+                // The pinned rows first: a batch that stops at the budget has them.
+                if (_pinned is { } pin)
+                {
+                    var pinned = missing.FindAll(r => IsPinned(pin, rv, iv, r));
+                    if (pinned.Count > 0 && pinned.Count < missing.Count)
+                    {
+                        missing.RemoveAll(r => IsPinned(pin, rv, iv, r));
+                        missing.InsertRange(0, pinned);
+                    }
+                }
             }
 
             var fetched = new List<Entry>(missing.Count);
             try
             {
-                Read(missing, rv, iv, fetched, epoch, request);
+                Read(missing, rv, iv, fetched, epoch, request, PinnedWindow());
             }
             catch (Exception ex)
             {
@@ -246,13 +279,15 @@ public sealed class VisibleRecordCache : IDisposable
         }
     }
 
-    private void Read(List<long> rows, long rv, long iv, List<Entry> into, long epoch, long request)
+    private void Read(List<long> rows, long rv, long iv, List<Entry> into, long epoch, long request, Window? pin)
     {
         long chars = 0;
         foreach (long row in rows)
         {
+            // Past the budget only pinned rows are read (they come first).
             if (into.Count > 0 && (_disposed || Interlocked.Read(ref _epoch) != epoch
-                || Interlocked.Read(ref _requestStamp) != request || chars >= _maxChars))
+                || Interlocked.Read(ref _requestStamp) != request
+                || (chars >= _maxChars && !(pin is { } p && IsPinned(p, rv, iv, row)))))
                 break;
             long record = _rows.DocumentLine(row);
             if (record < 0 || record >= _index.RecordCount) break;
@@ -261,19 +296,30 @@ public sealed class VisibleRecordCache : IDisposable
             CsvRecord rec;
             try
             {
-                rec = CsvRecordReader.Read(_doc, _index, record);
+                rec = CsvRecordReader.Read(_doc, _index, record, maxCells: _maxCells);
             }
             catch (ArgumentOutOfRangeException) when (_index.Version != iv)
             {
                 break;
             }
-            int n = CharsOf(rec);
+            int n = ChargeOf(rec);
             into.Add(new Entry(new Key(rv, iv, row), rec, n, open, end));
             chars += n;
         }
     }
 
-    private static int CharsOf(CsvRecord rec)
+    private Window? PinnedWindow()
+    {
+        lock (_gate) return _pinned;
+    }
+
+    private static bool IsPinned(Window pin, long rv, long iv, long row) => pin.Contains(row, rv, iv);
+
+    private bool IsPinned(Key key) => _pinned is { } pin && pin.Contains(key.Row, key.RowsVersion, key.IndexVersion);
+
+    /// <summary>What <paramref name="rec"/> costs in the char budget: its cells' text plus
+    /// <see cref="CellOverheadChars"/> per cell.</summary>
+    public static int ChargeOf(CsvRecord rec)
     {
         long n = 0;
         foreach (var c in rec.Cells) n += c.Text.Length + CellOverheadChars;
@@ -346,8 +392,14 @@ public sealed class VisibleRecordCache : IDisposable
         _map[e.Key] = _lru.AddFirst(e);
         _chars += e.Chars;
         if (e.Open) _open.Add(e.Key);
-        while (_map.Count > 1 && (_map.Count > _capacity || _chars > _maxChars))
-            RemoveNode(_lru.Last!);
+        // Least recently used first, skipping the pinned rows (the screen stays cached whatever it costs).
+        var node = _lru.Last;
+        while (node is not null && _map.Count > 1 && (_map.Count > _capacity || _chars > _maxChars))
+        {
+            var previous = node.Previous;
+            if (!IsPinned(node.Value.Key)) RemoveNode(node);
+            node = previous;
+        }
     }
 
     private void Clear()
