@@ -470,13 +470,20 @@ and `assets/linux/loglens-studio.desktop` is a Linux desktop entry.
 
 On Linux, GNOME (Wayland in particular) takes the dock / Alt+Tab icon from the desktop entry whose
 `StartupWMClass` matches the window class (`loglens-studio`), not from the window icon: without an installed
-entry it shows a generic gear. Install the entry and the icons for the current user (no root) with:
+entry it shows a generic gear.
+
+The installer in the Linux release archive (`install.sh`, from `assets/linux/install.sh`) installs the
+entry and the icons together with the programs; see the [README](../README.md#from-a-release-archive).
+For a build of your own, install the entry and the icons for the current user (no root) with:
 
 ```
 assets/linux/install-user.sh /path/to/loglens-studio
 ```
 
 Undo: `rm ~/.local/share/applications/loglens-studio.desktop ~/.local/share/icons/hicolor/*/apps/loglens.png`.
+
+The desktop entry also offers LogLens Studio in "Open with" for text, log, CSV, TSV, JSON, JSON Lines and
+XML files.
 
 ## Known limitations
 
