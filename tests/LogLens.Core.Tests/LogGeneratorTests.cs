@@ -203,7 +203,7 @@ public class LogGeneratorTests
         Assert.Contains("\ncontext:\n  ", text);
         Assert.Contains("\ntags: [", text);
         Assert.Contains("\nstack: |\n  ", text);
-        Assert.Contains("\n# ", text);
+        Assert.Contains("\n# batch checkpoint ", text);
 
         string path = Path.Combine(Path.GetTempPath(), "loggen-yaml-" + Guid.NewGuid().ToString("N") + ".yaml");
         try

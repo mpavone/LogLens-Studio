@@ -312,13 +312,19 @@ reformatted: the YAML view is the **same tab and the same text**, with colours a
   mark to read the message. **Go › Next Format Error** (F8) selects the next error after the caret (wrapping around) and
   the status bar shows *"YAML error at line L, column C: message"*; with no error it shows *"No format errors"*. At
   most 1,000 errors are kept (the count of the status bar goes on).
+- A document nested deeper than 1,000 levels (`[[[…`, or mappings inside mappings) is reported as an error at the
+  1,001st level; the check goes on at the next document (`---`).
 - The check stops early, and the status bar then shows *"YAML check incomplete: reason"*, when a single line is longer
-  than 16 MiB.
-- A file that grows (follow, appends) is checked again after a quiet moment, at most once a second; the marks of the
-  previous check stay until the new one is complete. After a reload or rotation the check restarts at once and the
-  old marks are removed, so a mark never points at a line of content that is gone.
+  than 16 Mi characters (about 16.8 million).
+- A file that grows (follow, appends) is checked again: a running check is not interrupted by appends (it reads the
+  appended lines too) and starts again once it has ended, at most once a second; the marks of the previous check stay
+  until the new one is complete. While the tab follows the file, or once it has grown, the last line is checked only
+  when it is complete, so a line still being written is not marked as an error. After a reload or rotation the check
+  restarts at once and the old marks are removed, so a mark never points at a line of content that is gone.
 - The check only reads events from the YAML parser. It never builds objects, resolves tags or expands aliases, so a
-  hostile file cannot run code or blow up memory. The file is never written, locked or copied.
+  hostile file cannot run code. Memory stays bounded (a part of the file at a time, the line limit, at most 1,000
+  errors kept) and so does the time per document (the nesting limit); turning the view off or closing the tab stops
+  the check at once. The file is never written, locked or copied.
 - With **View › Enable Formatted View** off, none of this is available.
 
 ### Temporary copies, space and limits
