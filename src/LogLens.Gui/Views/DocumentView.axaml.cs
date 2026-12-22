@@ -59,8 +59,8 @@ public partial class DocumentView : UserControl
         };
         CellDetails.GridView = CsvGrid;
         CsvGrid.ViewportChanged += OnGridViewportChanged;
-        CsvGrid.SelectionChanged += (_, _) => _grid?.ReportCaret(CsvGrid.Selection.Caret);
-        CsvGrid.CopyTooLarge += (_, _) => _vm?.OnCopyTooLarge();   // exporting the grid comes with Task 10
+        CsvGrid.SelectionChanged += (_, _) => _grid?.ReportSelection(CsvGrid.Selection.Anchor, CsvGrid.Selection.Caret);
+        CsvGrid.CopyTooLarge += OnCopyTooLarge;   // the export of the selected rows is offered
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             CsvGrid.AddHandler(routed, OnGridUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
         // Esc in the grid (not cancelling a copy) cancels a running search and a go to row waiting for the index.

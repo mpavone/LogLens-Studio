@@ -15,8 +15,8 @@ namespace LogLens.Gui.ViewModels;
 /// reached the place yet. The grid, with its record index and the dialect bar's choices, is kept while the tab is
 /// open (toggling back is instant); it goes with the feature switched off, a format that is no longer CSV/TSV, or
 /// the tab. In grid mode the search bar, find all, the filter and go to work on the grid (Task 9; find-all results
-/// and the filter are dropped when switching, lines and records being different results); export and bookmarks are
-/// off (Task 10 routes export).
+/// and the filter are dropped when switching, lines and records being different results); export writes the selected
+/// rows (or the filtered ones); bookmarks are off.
 /// </summary>
 public partial class DocumentViewModel
 {
@@ -47,7 +47,7 @@ public partial class DocumentViewModel
     /// <summary>Completes when the place mapped last between the text and the grid is shown (tests).</summary>
     internal Task GridPositionReady { get; private set; } = Task.CompletedTask;
 
-    /// <summary>The text view is shown: export and bookmarks work (Task 10 routes export to the grid).</summary>
+    /// <summary>The text view is shown: bookmarks work.</summary>
     private bool IsTextView() => !IsGridView;
 
     internal static bool IsCsv(FormatDetection? format) => format?.Format is DocumentFormat.Csv or DocumentFormat.Tsv;
@@ -280,6 +280,7 @@ public partial class DocumentViewModel
     {
         if (!ReferenceEquals(sender, Grid)) return;
         UpdateGridStatus();
+        UpdateCanExport();
         Search.RefreshColumns();   // the index may have found records with more fields
     }
 

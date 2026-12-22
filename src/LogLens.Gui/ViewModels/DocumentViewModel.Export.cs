@@ -1,3 +1,4 @@
+using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 using LogLens.Gui.TextView;
 
@@ -36,7 +37,8 @@ public partial class DocumentViewModel
     public void CancelExport() => _exportCts?.Cancel();
 
     /// <summary>"&lt;name&gt;-export.log" for the document "&lt;name&gt;.ext".</summary>
-    internal string SuggestedExportName => System.IO.Path.GetFileNameWithoutExtension(Title) + "-export.log";
+    internal string SuggestedExportName => System.IO.Path.GetFileNameWithoutExtension(_baseTitle) +
+        (IsGridView ? "-export.csv" : "-export.log");
 
     /// <summary>The ordered selection and the rows' version it belongs to; null when the selection is empty.</summary>
     internal (TextPosition Start, TextPosition End, long Version)? SelectionRange()
@@ -54,10 +56,35 @@ public partial class DocumentViewModel
         return (new TextPosition(0, 0), new TextPosition(Rows.RowCount - 1, TextPosition.LineEnd), Rows.Version);
     }
 
+    /// <summary>Grid mode: the view rows to export — the selected rows (more than one cell selected), else with
+    /// <paramref name="selectionOnly"/> false every row of the filter when it is shown; null when neither. Carries the
+    /// rows' version and the index, as they are now.</summary>
+    internal (long FirstRow, long LastRow, long Version, CsvRecordIndex Index)? GridExportRange(bool selectionOnly)
+    {
+        if (Grid is not { } grid) return null;
+        var rows = grid.Rows;
+        long count = rows.RowCount;
+        if (count == 0) return null;
+        if (grid.Anchor != grid.Caret)
+        {
+            long a = Math.Clamp(grid.Anchor.Row, 0, count - 1), c = Math.Clamp(grid.Caret.Row, 0, count - 1);
+            return (Math.Min(a, c), Math.Max(a, c), rows.Version, grid.Index);
+        }
+        if (selectionOnly || !grid.IsFiltered) return null;
+        return (0, count - 1, rows.Version, grid.Index);
+    }
+
+    /// <summary>Writes the grid rows <paramref name="firstRow"/>..<paramref name="lastRow"/> (see
+    /// <see cref="GridExportRange"/>) to <paramref name="target"/>; throws as <see cref="ExportService"/>.</summary>
+    /// <returns>The number of records written (the header included).</returns>
+    internal Task<long> ExportRecordsAsync(long firstRow, long lastRow, long version, CsvRecordIndex index, string target) =>
+        RunExportAsync((doc, progress, ct) => ExportService.ExportRecordsAsync(doc, index, Grid!.Rows, version, firstRow,
+            lastRow, includeHeader: true, target, progress, ct, ExportStreamWrapper));
+
     /// <summary>Re-evaluates <see cref="CanExport"/> (selection, filter or rows changed).</summary>
     private void UpdateCanExport()
     {
-        bool now = !IsGridView && ExportRange() is not null;   // grid mode: Task 10 exports the grid
+        bool now = IsGridView ? GridExportRange(selectionOnly: false) is not null : ExportRange() is not null;
         if (now == _canExport) return;
         _canExport = now;
         OnPropertyChanged(nameof(CanExport));
@@ -67,7 +94,11 @@ public partial class DocumentViewModel
     /// to <paramref name="target"/>; throws as <see cref="ExportService"/> (an <see cref="ExportException"/> also when
     /// an export already runs).</summary>
     /// <returns>The number of lines written.</returns>
-    internal async Task<long> ExportAsync(TextPosition start, TextPosition end, long version, string target)
+    internal Task<long> ExportAsync(TextPosition start, TextPosition end, long version, string target) =>
+        RunExportAsync((doc, progress, ct) => ExportService.ExportAsync(doc, Rows, version, start, end, target,
+            progress, ct, wrapStream: ExportStreamWrapper));
+
+    private async Task<long> RunExportAsync(Func<ITextDocument, IProgress<double>, CancellationToken, Task<long>> start)
     {
         if (IsExporting) throw new ExportException(MainWindowViewModel.ExportRunningMessage);
         ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -78,8 +109,7 @@ public partial class DocumentViewModel
         Status.SetExportProgress(0);
         try
         {
-            var work = ExportService.ExportAsync(ExportSourceOverride ?? Document, Rows, version, start, end, target,
-                progress, cts.Token, wrapStream: ExportStreamWrapper);
+            var work = start(ExportSourceOverride ?? Document, progress, cts.Token);
             _exportWork = work;
             return await work;
         }

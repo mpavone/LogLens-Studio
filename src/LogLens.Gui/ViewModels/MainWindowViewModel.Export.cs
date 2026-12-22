@@ -20,7 +20,9 @@ public partial class MainWindowViewModel
     /// fallback: the command is disabled then).
     /// Enabled when the selected tab has something to export (<see cref="DocumentViewModel.CanExport"/>).</summary>
     [RelayCommand(CanExecute = nameof(CanExport), AllowConcurrentExecutions = true)]
-    private Task Export() => SelectedTab is { } tab ? ExportFromAsync(tab, tab.ExportRange()) : Task.CompletedTask;
+    private Task Export() => SelectedTab is not { } tab ? Task.CompletedTask
+        : tab.IsGridView ? ExportGridFromAsync(tab, tab.GridExportRange(selectionOnly: false))
+        : ExportFromAsync(tab, tab.ExportRange());
 
     private bool CanExport() => SelectedTab?.CanExport ?? false;
 
@@ -65,7 +67,8 @@ public partial class MainWindowViewModel
                 tab.OnCopyTooLarge();
                 return;
             }
-            await ExportFromAsync(tab, tab.SelectionRange());
+            if (tab.IsGridView) await ExportGridFromAsync(tab, tab.GridExportRange(selectionOnly: true));
+            else await ExportFromAsync(tab, tab.SelectionRange());
         }
         catch (Exception ex)
         {
@@ -73,14 +76,22 @@ public partial class MainWindowViewModel
         }
     }
 
-    private async Task ExportFromAsync(DocumentViewModel tab, (TextPosition Start, TextPosition End, long Version)? range)
+    private Task ExportFromAsync(DocumentViewModel tab, (TextPosition Start, TextPosition End, long Version)? range) =>
+        RunExportAsync(tab, range is not null, target => tab.ExportAsync(range!.Value.Start, range.Value.End, range.Value.Version, target),
+            "line", "lines");
+
+    private Task ExportGridFromAsync(DocumentViewModel tab, (long FirstRow, long LastRow, long Version, LogLens.Core.Csv.CsvRecordIndex Index)? range) =>
+        RunExportAsync(tab, range is not null, target => tab.ExportRecordsAsync(range!.Value.FirstRow, range.Value.LastRow,
+            range.Value.Version, range.Value.Index, target), "record", "records");
+
+    private async Task RunExportAsync(DocumentViewModel tab, bool hasRange, Func<string, Task<long>> export, string one, string many)
     {
         if (tab.IsExporting)
         {
             await TabPrompt.ShowMessageAsync("Export", ExportRunningMessage);
             return;
         }
-        if (range is not { } r)
+        if (!hasRange)
         {
             await TabPrompt.ShowMessageAsync("Export", NothingToExportMessage);
             return;
@@ -100,8 +111,8 @@ public partial class MainWindowViewModel
         string message;
         try
         {
-            long lines = await tab.ExportAsync(r.Start, r.End, r.Version, target);
-            StatusMessage = $"Exported {lines.ToString("N0", CultureInfo.InvariantCulture)} {(lines == 1 ? "line" : "lines")} to {target}";
+            long lines = await export(target);
+            StatusMessage = $"Exported {lines.ToString("N0", CultureInfo.InvariantCulture)} {(lines == 1 ? one : many)} to {target}";
             return;
         }
         catch (Exception) when (tab.IsDisposed)

@@ -110,6 +110,9 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <summary>The caret cell (view rows), as the view reports it.</summary>
     public GridPosition Caret { get; private set; }
 
+    /// <summary>The selection's anchor cell (view rows), as the view reports it; the caret when one cell is selected.</summary>
+    public GridPosition Anchor { get; private set; }
+
     /// <summary>The top row, as the view reports it (may exceed the rows: the view clamps it; long.MaxValue = the end).</summary>
     public long TopRow { get; private set; }
 
@@ -263,7 +266,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         oldRows.Dispose();
         Unsubscribe(oldIndex);
         RequestHeader();
-        Caret = default;
+        Anchor = Caret = default;
         ShowRowAtTop(0);
         DialectApplied?.Invoke(this, EventArgs.Empty);
         await Task.Run(oldIndex.Dispose).ConfigureAwait(true);   // may wait for its run to stop
@@ -333,9 +336,13 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     public void ReportViewport(long topRow) => TopRow = topRow;
 
     /// <summary>The view's caret cell.</summary>
-    public void ReportCaret(GridPosition caret)
+    public void ReportCaret(GridPosition caret) => ReportSelection(caret, caret);
+
+    /// <summary>The view's selection: its anchor and caret cells.</summary>
+    public void ReportSelection(GridPosition anchor, GridPosition caret)
     {
-        if (caret == Caret) return;
+        if (caret == Caret && anchor == Anchor) return;
+        Anchor = anchor;
         Caret = caret;
         RaiseStatusChanged();
     }
@@ -344,7 +351,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <paramref name="align"/> says (a view bound later restores <see cref="Caret"/>).</summary>
     internal void Select(GridPosition caret, ScrollAlign align)
     {
-        Caret = caret;
+        Anchor = Caret = caret;
         RaiseStatusChanged();
         SelectionRequested?.Invoke(this, new GridSelection(caret, caret, align));
     }
