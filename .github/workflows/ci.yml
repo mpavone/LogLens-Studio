@@ -25,9 +25,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # Linux is the reference platform. Windows and macOS are not verified yet: their results are
-    # reported, but a failure there does not fail the run.
-    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -36,14 +33,26 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Install fonts for the Unicode rendering tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji
+
       - name: Build
         run: dotnet build LogLens.slnx -c Release
 
+      # Linux is the reference platform. Windows and macOS are not verified yet: a test failure there
+      # is reported as a warning and does not fail the run.
       - name: Test
+        id: test
+        continue-on-error: ${{ runner.os != 'Linux' }}
         run: dotnet test --solution LogLens.slnx -c Release --no-build --results-directory TestResults -- --report-xunit-trx
 
+      - name: Report tests failing on a platform not verified yet
+        if: steps.test.outcome == 'failure' && runner.os != 'Linux'
+        run: echo "::warning title=Tests fail on ${{ runner.os }}::${{ runner.os }} is not a verified platform yet. See the Test step and the test-results-${{ matrix.os }} artifact."
+
       - name: Upload test results
-        if: failure()
+        if: failure() || steps.test.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: test-results-${{ matrix.os }}
