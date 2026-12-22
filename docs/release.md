@@ -5,9 +5,10 @@
 `.github/workflows/ci.yml` runs on every pull request and on every push to `main`:
 
 - **Build and test** on Linux, Windows and macOS: `dotnet build` and the full test suite, in Release.
-  Linux is the reference platform, and only a Linux failure fails the run. Windows and macOS are not
-  verified yet: their results are shown, but a failure there does not block anything. When tests fail,
-  their TRX reports are attached to the run as `test-results-<os>`.
+  Linux is the reference platform, and only a Linux failure fails the run; it installs the Noto fonts
+  first, so the Unicode rendering tests run too. Windows and macOS are not verified yet: a test failure
+  there shows as a warning on the run and blocks nothing. When tests fail, their TRX reports are
+  attached to the run as `test-results-<os>`.
 - **Linux package and installer**: builds the Linux archive with `build/package.sh`, installs it
   with `install.sh` into a temporary home, runs `loglens`, checks the desktop entry and the icons, and
   uninstalls it. The archive is attached to the run as `loglens-linux-x64` for 14 days.
