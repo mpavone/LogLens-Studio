@@ -368,7 +368,8 @@ The bar above the grid sets how the file is read; the choices apply at once and 
 
 **File › Export…** writes the records of the selection (a single selected cell exports its row), or all records of
 the filter when one is shown. The header comes first when the header row is on. The file is UTF-8 without a byte
-order mark, the suggested name is `<name>-export.csv`, and the status bar says *"Exported N row(s)"*.
+order mark, the suggested name is `<name>-export.csv`, and the status bar says *"Exported 1 row to {file}"* or
+*"Exported {n} rows to {file}"*.
 
 ## Settings
 
