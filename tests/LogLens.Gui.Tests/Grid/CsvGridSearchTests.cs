@@ -491,6 +491,34 @@ public sealed class CsvGridSearchTests : IDisposable
     });
 
     [Fact]
+    public void TailResplit_RunsFindAllAgain_FilterFollows() => HeadlessApp.RunAsync(async () =>
+    {
+        // Record 2 opens a quote that does not close: the index ends it at its first line break for now.
+        string path = NewFile("open.csv", "id,note\n1,alpha\n2,\"x\n3,alpha\n4,alpha\n");
+        var (main, tab, grid) = await OpenGridAsync(path);
+        await FindAllAsync(tab, "alpha");
+        tab.FilterEnabled = true;
+        Assert.Equal([1L, 3, 4], Records(grid.Rows));
+        var index = grid.Index;
+        long version = index.Version;
+
+        // The quote closes in appended data: records 3 and 4 become part of record 2 (a re-split, no reload).
+        using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            stream.Write(Encoding.UTF8.GetBytes("y\"\n5,alpha\n"));
+        await Poll.UntilAsync(() => index.Version != version && index.RecordCount == 4, "the re-split");
+        await Poll.UntilAsync(() =>
+        {
+            Dispatcher.UIThread.RunJobs();
+            return !tab.FindAll.IsSearching && Records(grid.Rows) is [1, 2, 3];
+        }, "find all run again on the re-split records");
+
+        Assert.Same(index, grid.Index);
+        Assert.True(tab.FilterEnabled);
+        Assert.Equal(3, tab.FindAll.MatchingLines);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void DialectChange_InTextView_KeepsTextSearch() => HeadlessApp.RunAsync(async () =>
     {
         var text = new StringBuilder("id,name\n");

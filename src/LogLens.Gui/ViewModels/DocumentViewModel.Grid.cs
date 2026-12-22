@@ -119,6 +119,7 @@ public partial class DocumentViewModel
         grid.PropertyChanged += OnGridPropertyChanged;
         grid.DialectChanging += OnGridDialectChanging;
         grid.DialectApplied += OnGridDialectApplied;
+        grid.IndexRebuilt += OnGridIndexRebuilt;
         return grid;
     }
 
@@ -128,6 +129,7 @@ public partial class DocumentViewModel
         grid.PropertyChanged -= OnGridPropertyChanged;
         grid.DialectChanging -= OnGridDialectChanging;
         grid.DialectApplied -= OnGridDialectApplied;
+        grid.IndexRebuilt -= OnGridIndexRebuilt;
     }
 
     partial void OnIsGridViewChanged(bool value)
@@ -260,6 +262,17 @@ public partial class DocumentViewModel
         if (rebuilt) Search.ResetColumn();
         if (!IsGridView || FindAll.Query is not { } query) return;
         if (FindAll.IsOpen || _filterEnabled) _ = FindAll.RunAsync(query, Search.Column);
+        else FindAll.Clear("");
+    }
+
+    /// <summary>The grid's index was rebuilt in place (appended data closed a quote and re-split the last records; a
+    /// reload drops the results on its own): the find-all results and the filter hold old record numbers, so find all
+    /// runs again with the same query and column — the filter, if on, then shows the new results.</summary>
+    private void OnGridIndexRebuilt(object? sender, EventArgs e)
+    {
+        if (sender is not CsvGridViewModel grid || !ReferenceEquals(grid, Grid)) return;
+        if (!IsGridView || FindAll.Grid is null || FindAll.Query is not { } query) return;
+        if (FindAll.IsOpen || _filterEnabled) _ = FindAll.RunAsync(query, FindAll.Column);
         else FindAll.Clear("");
     }
 

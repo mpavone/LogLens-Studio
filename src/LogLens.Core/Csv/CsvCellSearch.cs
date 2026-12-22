@@ -178,12 +178,13 @@ public sealed class CsvCellSearch
         {
             await foreach (var result in RunAsync(chunks, Mode.Collect, ChunkCap, version, progress, ct).ConfigureAwait(false))
             {
+                // A stale chunk's records may belong to the old split: none is kept (the owner runs again).
+                if (result.Stale) return false;
                 foreach (long record in result.Records)
                 {
                     if (results.RowCount >= maxRecords) return true;
                     results.Append(record);
                 }
-                if (result.Stale) return false;
                 if (Stopwatch.GetElapsedTime(notified) >= UpdateInterval)
                 {
                     notified = Stopwatch.GetTimestamp();

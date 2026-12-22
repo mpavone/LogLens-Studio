@@ -269,6 +269,26 @@ public class CsvCellSearchTests
     }
 
     [Fact]
+    public async Task Rebuild_DuringScan_AppendsNoRecordOfTheStaleChunk()
+    {
+        using var fx = await Open("a\nb\na\nb\na\n");
+        var rebuild = RebuildOnce(fx);
+        // The filter seam runs inside the chunk scan: at record 2, record 0 is already collected.
+        var search = new CsvCellSearch(fx.Doc, fx.Index, Literal("a"))
+        {
+            RecordFilter = r =>
+            {
+                if (r == 2) rebuild().GetAwaiter().GetResult();
+                return true;
+            },
+            MaxParallelism = 1,
+        };
+        var results = new FilteredRowSource();
+        Assert.False(await search.CollectAsync(results, null, Ct));
+        Assert.Equal(0, results.RowCount);   // record 0 of the old split is not kept: the owner runs again
+    }
+
+    [Fact]
     public async Task Cancelled_SearchesThrow()
     {
         using var fx = await Open("a\nb\na\n");

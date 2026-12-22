@@ -160,6 +160,10 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// were replaced and the filter dropped.</summary>
     public event EventHandler? DialectApplied;
 
+    /// <summary>Raised (UI thread) when the index was rebuilt in place (<see cref="CsvRecordIndex.Rebuilt"/>: a reload,
+    /// or appended data re-splitting the last records): record numbers found before may mean other records now.</summary>
+    public event EventHandler? IndexRebuilt;
+
     // ---- Dialect bar ----
 
     /// <summary>One of <see cref="DelimiterChoices"/>; <see cref="CustomDelimiterChoice"/> applies
@@ -527,9 +531,11 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         {
             Volatile.Write(ref _indexEventQueued, 0);
             if (IsDisposed) return;
-            if (Interlocked.Exchange(ref _indexRebuilt, 0) != 0) RequestHeader();   // record 0 may be another now
+            bool rebuilt = Interlocked.Exchange(ref _indexRebuilt, 0) != 0;
+            if (rebuilt) RequestHeader();   // record 0 may be another now
             else TryReadHeader();
             RaiseStatusChanged();
+            if (rebuilt) IndexRebuilt?.Invoke(this, EventArgs.Empty);
         });
     }
 
