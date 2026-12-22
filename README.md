@@ -113,8 +113,28 @@ only (about 1.5 bytes per line for the line index), never with the file size. Me
 
 ## Getting started
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). There are no installers or
-packages yet; run LogLens from a clone of this repository:
+### From a release archive
+
+[Releases](https://github.com/mpavone/LogLens-Studio/releases) has ready-made archives for Linux x64,
+Windows x64 and macOS (Apple Silicon and Intel). They are self-contained: no .NET install is needed.
+
+On Linux, unpack the archive and run its installer. It copies `loglens` and `loglens-studio` to
+`~/.local/bin` and adds LogLens Studio to the application menu, with its icon:
+
+```
+tar xzf loglens-<version>-linux-x64.tar.gz
+cd loglens-<version>-linux-x64
+./install.sh                # for the current user, no root needed
+sudo ./install.sh --system  # or for every user, in /usr/local
+./install.sh --uninstall    # removes it again (add --system if installed with it)
+```
+
+On Windows and macOS, unpack the archive and run the programs from the unpacked folder.
+
+### From the source code
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). Run LogLens from a clone of this
+repository:
 
 ```
 git clone https://github.com/mpavone/LogLens-Studio.git
@@ -137,7 +157,10 @@ src/LogLens.Cli/bin/Release/net10.0/loglens search -n -i timeout app.log
 
 If .NET is installed in a private folder (for example `~/.dotnet`), set
 `export DOTNET_ROOT="$HOME/.dotnet"` first. On Linux, `assets/linux/install-user.sh` installs a desktop
-entry and the icons for the current user (see [docs/gui.md](docs/gui.md#icon)).
+entry and the icons for a build of your own (see [docs/gui.md](docs/gui.md#icon)).
+
+To build the release archives yourself, and for how releases and the automatic checks work, see
+[docs/release.md](docs/release.md).
 
 To make test log files of any size, use the log generator:
 
