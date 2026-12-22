@@ -18,6 +18,8 @@ public sealed class FolderViewModelTests
             File.WriteAllBytes(System.IO.Path.Combine(Path, "b.log"), new byte[2048]);
             File.WriteAllText(System.IO.Path.Combine(Path, "A.log"), "alpha\n");
             File.WriteAllText(System.IO.Path.Combine(Path, ".hidden"), "h\n");
+            // A leading dot hides a file on Unix; on Windows hidden is a file attribute.
+            if (OperatingSystem.IsWindows()) File.SetAttributes(System.IO.Path.Combine(Path, ".hidden"), FileAttributes.Hidden);
         }
 
         public string File_(string name) => System.IO.Path.Combine(Path, name);
