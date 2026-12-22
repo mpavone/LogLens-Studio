@@ -74,10 +74,13 @@ public class RecordMapTests
         var map = new RecordMap();
         const int records = 300_000;
         using var done = new CancellationTokenSource();
-        var reader = Task.Run(() =>
+        // The writer starts only once the reader runs; on a machine with few cores it may start late.
+        using var started = new ManualResetEventSlim();
+        var reader = Task.Factory.StartNew(() =>
         {
             long checks = 0;
-            while (!done.IsCancellationRequested)
+            started.Set();
+            while (!done.IsCancellationRequested || checks == 0)
             {
                 long count = map.Count;
                 if (count == 0) continue;
@@ -88,7 +91,8 @@ public class RecordMapTests
                 checks++;
             }
             return checks;
-        }, TestContext.Current.CancellationToken);
+        }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "reader did not start");
         for (long k = 0; k < records; k++) map.Add(SourceOf(k), FirstOf(k));
         await done.CancelAsync();
         Assert.True(await reader > 0);
