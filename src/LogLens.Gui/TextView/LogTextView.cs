@@ -231,7 +231,8 @@ public sealed partial class LogTextView : Control
             }
             InvalidateVisual();
         }
-        else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty)
+        else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty
+                 || change.Property == ErrorMarksProperty)
         {
             InvalidateVisual();
         }
@@ -305,6 +306,7 @@ public sealed partial class LogTextView : Control
         var shaping = new Stopwatch();
         var highlighter = Highlighter;
         var bookmarks = Bookmarks;
+        var errorMarks = ErrorMarks;
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
         {
             for (int i = 0; i < rendered; i++)
@@ -351,6 +353,8 @@ public sealed partial class LogTextView : Control
                         new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
                 if (bookmarks is not null && bookmarks.Contains(line.DocumentLine))
                     DrawBookmark(context, y, s.LineHeight, s.CharWidth, gutter);
+                if (errorMarks is not null && errorMarks.ContainsKey(line.DocumentLine))
+                    DrawErrorMark(context, y, s.LineHeight, s.CharWidth, gutter);
             }
             using (context.PushClip(_textRect))
                 DrawCaret(context, s.Foreground);

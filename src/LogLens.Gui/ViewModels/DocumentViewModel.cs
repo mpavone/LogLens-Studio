@@ -284,6 +284,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
         DetachSession();
+        CloseYamlView();
         await DisposeGridAsync();   // before the document: the index reads it
         _modifiedTimer.Dispose();
         _documentRows.Dispose();
@@ -322,6 +323,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
             case DocumentChangeKind.Appended:
                 if (FormattedFrom is null) ShowModified();   // a formatted copy grows as it is written
                 UpdateStatus();
+                ScheduleYamlRestart();
                 break;
             case DocumentChangeKind.Reloaded:
                 RedetectFormat();
@@ -334,6 +336,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = ReloadedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                RestartYamlAfterReplace();
                 ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
@@ -345,6 +348,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 Notification = RotatedNotice + (ClearBookmarks() ? BookmarksClearedSuffix : "");
                 UpdateStatus();
                 if (Follow) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
+                RestartYamlAfterReplace();
                 ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             default:

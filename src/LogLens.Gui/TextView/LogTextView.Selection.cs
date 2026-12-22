@@ -201,6 +201,7 @@ public sealed partial class LogTextView
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        UpdateErrorToolTip(e.GetPosition(this));
         if (!_dragging) return;
         var p = e.GetPosition(this);
         if (p.Y < 0) Viewport.ScrollRows(-1);
