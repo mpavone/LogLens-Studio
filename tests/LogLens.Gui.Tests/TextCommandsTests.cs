@@ -276,4 +276,74 @@ public sealed class TextCommandsTests
         }
         finally { await CloseAsync(main, window); }
     });
+
+    [Fact]
+    public void GridContextMenu_HasItems_CopyAndCopyWithHeader() => HeadlessApp.RunAsync(async () =>
+    {
+        var dir = Directory.CreateTempSubdirectory("loglens-grid-menu-");
+        string path = Path.Combine(dir.FullName, "people.csv");
+        File.WriteAllText(path, "name,age\nAnna,34\nLuca,29\n");
+        var main = new MainWindowViewModel();
+        var window = new MainWindow { DataContext = main, Width = 800, Height = 600 };
+        window.Show();
+        try
+        {
+            var tab = await main.OpenFileAsync(path);
+            Assert.NotNull(tab);
+            await tab.FormatReady;
+            await tab.Document.WaitForIndexAsync(TestContext.Current.CancellationToken);
+            await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+            Assert.True(tab.IsGridView);
+            await tab.Grid!.Index.WaitForCompleteAsync(TestContext.Current.CancellationToken);
+            Assert.True(tab.Grid.Dialect.HasHeader);
+            await Poll.UntilAsync(() => tab.Grid.HeaderNames is not null, "the header names");
+            LogLens.Gui.Grid.CsvGridView? grid = null;
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (grid is null || grid.LastFrame.TextRows < 2)
+            {
+                HeadlessApp.Capture(window);
+                grid = window.GetVisualDescendants().OfType<LogLens.Gui.Grid.CsvGridView>().SingleOrDefault(g => g.IsEffectivelyVisible);
+                if (DateTime.UtcNow > deadline) Assert.Fail("Timed out waiting for the grid");
+                await Task.Delay(5);
+            }
+            grid.Select(new(0, 0), new(1, 1), reveal: false);
+            Dispatcher.UIThread.RunJobs();
+
+            var menu = grid.ContextMenu;
+            Assert.NotNull(menu);
+            menu.Open(grid);
+            Dispatcher.UIThread.RunJobs();
+            var items = Items(menu);
+            Assert.Equal(["_Copy", "Copy with _Header", "Select _All", "_Export Selection…"], items.Select(i => i.Header as string));
+            Assert.Same(tab.CopyCommand, items[0].Command);
+            Assert.Same(tab.SelectAllCommand, items[2].Command);
+            Assert.Same(main.ExportCommand, items[3].Command);
+            Assert.True(items[0].Command!.CanExecute(null));
+
+            var clipboard = TopLevel.GetTopLevel(grid)!.Clipboard!;
+            async Task<string?> ClipboardBecomes(string expected)
+            {
+                string? text = null;
+                var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+                while (text != expected && DateTime.UtcNow < until)
+                {
+                    await Task.Delay(10);
+                    text = await clipboard.TryGetTextAsync();
+                }
+                return text;
+            }
+            items[0].Command!.Execute(null);
+            Assert.Equal("Anna\t34\r\nLuca\t29", await ClipboardBecomes("Anna\t34\r\nLuca\t29"));
+            items[1].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal("name\tage\r\nAnna\t34\r\nLuca\t29",
+                await ClipboardBecomes("name\tage\r\nAnna\t34\r\nLuca\t29"));
+            menu.Close();
+        }
+        finally
+        {
+            await CloseAsync(main, window);
+            dir.Delete(recursive: true);
+        }
+    });
 }
+

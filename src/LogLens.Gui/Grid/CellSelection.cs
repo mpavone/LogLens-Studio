@@ -19,6 +19,13 @@ public sealed class CellSelection
         (new GridPosition(Math.Min(Anchor.Row, Caret.Row), Math.Min(Anchor.Column, Caret.Column)),
             new GridPosition(Math.Max(Anchor.Row, Caret.Row), Math.Max(Anchor.Column, Caret.Column)));
 
+    /// <summary>True when <paramref name="p"/> is inside the selected rectangle.</summary>
+    public bool Contains(GridPosition p)
+    {
+        var (topLeft, bottomRight) = Ordered;
+        return p.Row >= topLeft.Row && p.Row <= bottomRight.Row && p.Column >= topLeft.Column && p.Column <= bottomRight.Column;
+    }
+
     /// <summary>Raised when the caret or the anchor changed.</summary>
     public event EventHandler? Changed;
 

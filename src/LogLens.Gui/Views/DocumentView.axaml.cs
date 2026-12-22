@@ -61,6 +61,7 @@ public partial class DocumentView : UserControl
         CsvGrid.ViewportChanged += OnGridViewportChanged;
         CsvGrid.SelectionChanged += (_, _) => _grid?.ReportSelection(CsvGrid.Selection.Anchor, CsvGrid.Selection.Caret);
         CsvGrid.CopyTooLarge += OnCopyTooLarge;   // the export of the selected rows is offered
+        GridCopyWithHeaderItem.Click += (_, _) => CsvGrid.CopyInBackground(withHeader: true);
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             CsvGrid.AddHandler(routed, OnGridUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
         // Esc in the grid (not cancelling a copy) cancels a running search and a go to row waiting for the index.
@@ -113,6 +114,7 @@ public partial class DocumentView : UserControl
         if (_main is not null) _main.PropertyChanged -= OnMainPropertyChanged;
         _main = main;
         ExportSelectionItem.Command = main?.ExportCommand;   // File › Export: the selection when there is one
+        GridExportSelectionItem.Command = main?.ExportCommand;
         FormatLineItem.Command = main?.FormatLineCommand;
         FormatLineItem.IsVisible = main?.IsFormattedViewEnabled ?? false;
         if (main is null) return;

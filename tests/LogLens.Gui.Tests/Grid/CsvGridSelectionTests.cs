@@ -402,4 +402,85 @@ public sealed class CsvGridSelectionTests
         var source = new GridCellSource(null!, null!, 1_234_567, 0, 1_234_567, "name");
         Assert.Equal("Row 1,234,567, name: x", CsvGridView.DetailsText(source, "x"));
     }
+
+    [Fact]
+    public void Contains_IsTheSelectedRectangle()
+    {
+        var selection = new CellSelection();
+        selection.Select(P(4, 3), P(2, 1));                  // any direction
+        Assert.True(selection.Contains(P(2, 1)));
+        Assert.True(selection.Contains(P(3, 2)));
+        Assert.True(selection.Contains(P(4, 3)));
+        Assert.False(selection.Contains(P(1, 2)));
+        Assert.False(selection.Contains(P(3, 4)));
+        Assert.False(selection.Contains(P(5, 1)));
+    }
+
+    [Fact]
+    public void CopyWithHeader_StartsWithTheColumnNames() => HeadlessApp.RunAsync(async () =>
+    {
+        var (f, view, window) = await OpenAsync(rows: 5, columns: 4);
+        using var _ = f;
+        view.Select(P(2, 2), P(1, 1), reveal: false);
+        Assert.Equal("h1\th2\r\nr1c1\tr1c2\r\nr2c1\tr2c2",
+            await view.GetSelectedTextAsync(CancellationToken.None, withHeader: true));
+        Assert.Equal("r1c1\tr1c2\r\nr2c1\tr2c2", await view.GetSelectedTextAsync(CancellationToken.None));
+
+        // A name with a tab is quoted as a cell; a missing name is the column letter.
+        view.HeaderNames = ["h0", "tab\there"];
+        view.Select(P(0, 1), P(0, 3), reveal: false);
+        Assert.Equal("\"tab\there\"\tC\tD\r\nr0c1\tr0c2\tr0c3",
+            await view.GetSelectedTextAsync(CancellationToken.None, withHeader: true));
+
+        // Ctrl+Shift+C copies with the header.
+        view.HeaderNames = ["h0", "h1", "h2", "h3"];
+        view.Select(P(0, 3), P(0, 3), reveal: false);
+        Key(window, Avalonia.Input.Key.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+        string? pasted = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (pasted != "h3\r\nr0c3" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+            pasted = await clipboard.TryGetTextAsync();
+        }
+        Assert.Equal("h3\r\nr0c3", pasted);
+        window.Close();
+    });
+
+    [Fact]
+    public void CopyWithHeader_HeaderBeyondTheLimit_IsTooLarge() => HeadlessApp.RunAsync(async () =>
+    {
+        using var f = await CsvFixture.OpenAsync("a,b\n1,2\n", header: true);
+        var result = CsvGridView.BuildTsv(f.Doc, f.Index, f.Rows, f.Rows.Version, f.Index.Version, P(0, 0), P(0, 1), 3,
+            CancellationToken.None, headerRow: "a\tb\tc");
+        Assert.True(result.TooLarge);
+        Assert.Null(result.Text);
+    });
+
+    [Fact]
+    public void RightClick_OutsideTheSelection_SelectsTheCell_InsideKeepsIt() => HeadlessApp.RunAsync(async () =>
+    {
+        var (f, view, window) = await OpenAsync(rows: 20, columns: 4);
+        using var _ = f;
+        view.Select(P(1, 1), P(3, 2), reveal: false);
+
+        var inside = CellPoint(view, 2, 2);
+        window.MouseDown(inside, MouseButton.Right);
+        window.MouseUp(inside, MouseButton.Right);
+        Assert.Equal(P(1, 1), view.Selection.Anchor);
+        Assert.Equal(P(3, 2), view.Selection.Caret);
+
+        var outside = CellPoint(view, 5, 0);
+        window.MouseDown(outside, MouseButton.Right);
+        window.MouseUp(outside, MouseButton.Right);
+        Assert.True(view.Selection.IsSingleCell);
+        Assert.Equal(P(5, 0), view.Selection.Caret);
+
+        // Moving after a right-click does not drag a selection.
+        window.MouseMove(CellPoint(view, 7, 2));
+        Assert.Equal(P(5, 0), view.Selection.Caret);
+        Assert.True(view.Selection.IsSingleCell);
+        window.Close();
+    });
 }

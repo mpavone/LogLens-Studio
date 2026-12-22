@@ -344,6 +344,11 @@ changed, no copy is made), so a file of several GiB opens at once and the record
   extends the selection, Ctrl+A selects all. **Ctrl+C** copies the selection as TSV, quoted as Excel expects when a
   cell holds a tab, quote or line break, so it pastes straight into a spreadsheet. A selection over 64 MB is not
   copied: LogLens asks *"Selection too large to copy — export the selected rows to a file instead?"*.
+  **Ctrl+Shift+C** copies the selection with a first row of the selected columns' names (their letters when the file
+  has no header row).
+- **Right-click** opens the context menu: **Copy**, **Copy with Header**, **Select All** and **Export Selection…**
+  (the selected rows, as File › Export). A right-click on a cell outside the selection selects that cell first, as in
+  a spreadsheet.
 
 ### Dialect bar
 
@@ -443,6 +448,7 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Open a find-all result | Enter or double-click (in the panel) |
 | Select all | Ctrl+A |
 | Copy | Ctrl+C, Ctrl+Insert |
+| Copy with the column names (CSV grid) | Ctrl+Shift+C |
 | Move caret | arrows; Ctrl+Left/Right by word (Alt on macOS); Home/End line start/end |
 | First / last line | Ctrl+Home / Ctrl+End |
 | Extend selection | Shift + any caret movement |

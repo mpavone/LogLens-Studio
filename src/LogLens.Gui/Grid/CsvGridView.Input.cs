@@ -10,8 +10,9 @@ namespace LogLens.Gui.Grid;
 /// Keyboard and pointer input. Keys move the caret cell as in a spreadsheet: arrows by one cell, PgUp/PgDn by a page,
 /// Home/End to the first/last column of the row, Ctrl+Home/End to the first/last cell, Tab/Shift+Tab to the
 /// next/previous cell wrapping across rows; Shift extends the selection (Tab never does). Ctrl+A selects every row and
-/// column, Ctrl+C copies, Escape cancels a running copy. A click selects a cell, Shift+click or a drag a range; a
-/// press on a header border resizes the column, a double-click fits it. A cut cell (wider than its column, or cut at
+/// column, Ctrl+C copies, Ctrl+Shift+C copies with a row of the column names first, Escape cancels a running copy. A
+/// click selects a cell, Shift+click or a drag a range; a right-click on a cell outside the selection selects that cell
+/// before the context menu opens; a press on a header border resizes the column, a double-click fits it. A cut cell (wider than its column, or cut at
 /// the display limit) gets its full text as tooltip, read on the thread pool; a marked row number gets its warning.
 /// </summary>
 public sealed partial class CsvGridView
@@ -40,6 +41,11 @@ public sealed partial class CsvGridView
             || (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Control))
         {
             CopyInBackground();
+            return true;
+        }
+        if (e.Key == Key.C && e.KeyModifiers == ((hotkeys?.CommandModifiers ?? KeyModifiers.Control) | KeyModifiers.Shift))
+        {
+            CopyInBackground(withHeader: true);
             return true;
         }
         if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && IsCopying)
@@ -112,6 +118,12 @@ public sealed partial class CsvGridView
         Focus();
         var point = e.GetCurrentPoint(this);
         var p = point.Position;
+        if (point.Properties.IsRightButtonPressed)
+        {
+            // As in a spreadsheet: the context menu acts on the selection, or on the clicked cell outside it.
+            if (_cellRect.Contains(p) && CellAt(p) is { } clicked && !Selection.Contains(clicked)) MoveCaret(clicked, extend: false);
+            return;
+        }
         if (!point.Properties.IsLeftButtonPressed) return;
         if (BorderAt(p) is { } column)
         {

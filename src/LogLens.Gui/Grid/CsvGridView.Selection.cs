@@ -30,7 +30,7 @@ internal readonly record struct GridCellSource(ITextDocument Document, CsvRecord
 /// (rows of the row source), drawn as a filled range with the caret cell outlined. Copy writes the range as TSV (cells
 /// joined with tab, rows with CRLF, a cell with a tab, CR, LF or quote quoted with its quotes doubled, as Excel
 /// pastes it), built on the thread pool from full cells; the header record is never part of it (the row source has no
-/// row for it). Over <see cref="MaxCopyChars"/> the copy is refused and <see cref="CopyTooLarge"/> raised.
+/// row for it), but a copy "with header" starts with a row of the selected columns' names (<see cref="ColumnName"/>). Over <see cref="MaxCopyChars"/> the copy is refused and <see cref="CopyTooLarge"/> raised.
 /// </summary>
 public sealed partial class CsvGridView
 {
@@ -84,12 +84,13 @@ public sealed partial class CsvGridView
     /// <summary>The TSV text of the selection, built on the thread pool from full cells; null when the rows changed
     /// meanwhile, the text exceeds <see cref="MaxCopyChars"/> (then <see cref="CopyTooLarge"/> is raised) or the build
     /// was cancelled — by <paramref name="ct"/>, a newer copy, a selection change, Escape, new rows or detaching.</summary>
-    public async Task<string?> GetSelectedTextAsync(CancellationToken ct)
+    /// <remarks>With <paramref name="withHeader"/>, the text starts with a row of the selected columns' names.</remarks>
+    public async Task<string?> GetSelectedTextAsync(CancellationToken ct, bool withHeader = false)
     {
         var cts = BeginCopy(ct);
         try
         {
-            return await BuildSelectedTextAsync(cts.Token);
+            return await BuildSelectedTextAsync(cts.Token, withHeader);
         }
         catch (OperationCanceledException)
         {
@@ -104,12 +105,13 @@ public sealed partial class CsvGridView
     /// <summary>Copies the selection to the clipboard as TSV (nothing for a refused or cancelled copy).</summary>
     /// <remarks>As in <see cref="LogTextView.CopyAsync"/>: cancellation is checked on the UI thread right before the
     /// clipboard write.</remarks>
-    public async Task CopyAsync()
+    /// <remarks>With <paramref name="withHeader"/>, the text starts with a row of the selected columns' names.</remarks>
+    public async Task CopyAsync(bool withHeader = false)
     {
         var cts = BeginCopy(CancellationToken.None);
         try
         {
-            string? text = await BuildSelectedTextAsync(cts.Token);
+            string? text = await BuildSelectedTextAsync(cts.Token, withHeader);
             if (text is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
             cts.Token.ThrowIfCancellationRequested();
             await clipboard.SetTextAsync(text);
@@ -132,12 +134,13 @@ public sealed partial class CsvGridView
         cts?.Cancel();
     }
 
-    /// <summary>Ctrl+C: copies without blocking the caller; failures are traced, not thrown.</summary>
-    internal async void CopyInBackground()
+    /// <summary>Ctrl+C (Ctrl+Shift+C <paramref name="withHeader"/>): copies without blocking the caller; failures are
+    /// traced, not thrown.</summary>
+    internal async void CopyInBackground(bool withHeader = false)
     {
         try
         {
-            await CopyAsync();
+            await CopyAsync(withHeader);
         }
         catch (Exception ex)
         {
@@ -191,14 +194,16 @@ public sealed partial class CsvGridView
 
     /// <summary>Builds the selection's TSV on the thread pool; throws <see cref="OperationCanceledException"/> when
     /// <paramref name="token"/> is cancelled, also after the build but before this continuation ran on the UI thread.</summary>
-    private async Task<string?> BuildSelectedTextAsync(CancellationToken token)
+    private async Task<string?> BuildSelectedTextAsync(CancellationToken token, bool withHeader)
     {
         if (Document is not { } doc || Index is not { } index || Rows is not { } rows || ColumnTotal == 0
             || rows.RowCount == 0)
             return null;
         var (from, to) = Selection.Ordered;
         long version = rows.Version, indexVersion = index.Version, max = MaxCopyChars;
-        var result = await Task.Run(() => BuildTsv(doc, index, rows, version, indexVersion, from, to, max, token), token);
+        string? header = withHeader ? HeaderTsv(from.Column, to.Column) : null;
+        var result = await Task.Run(
+            () => BuildTsv(doc, index, rows, version, indexVersion, from, to, max, token, header), token);
         token.ThrowIfCancellationRequested();
         if (result.TooLarge) CopyTooLarge?.Invoke(this, EventArgs.Empty);
         return result.Text;
@@ -212,16 +217,17 @@ public sealed partial class CsvGridView
     /// or for a record over <see cref="MaxCopyRecordBytes"/>. Any thread; reads the document.
     /// </summary>
     internal static SelectionText.Result BuildTsv(ITextDocument doc, CsvRecordIndex index, IRowSource rows, long version,
-        long indexVersion, GridPosition from, GridPosition to, long maxChars, CancellationToken ct)
+        long indexVersion, GridPosition from, GridPosition to, long maxChars, CancellationToken ct, string? headerRow = null)
     {
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(headerRow);
+        if (sb.Length > maxChars) return new SelectionText.Result(null, true);
         for (long row = from.Row; row <= to.Row; row++)
         {
             ct.ThrowIfCancellationRequested();
             if (rows.Version != version || index.Version != indexVersion || row >= rows.RowCount) return default;
             long record = rows.DocumentLine(row);
             if (record < 0 || record >= index.RecordCount) return default;
-            if (row > from.Row) sb.Append("\r\n");
+            if (row > from.Row || headerRow is not null) sb.Append("\r\n");
             long bytes = index.RecordEnd(record) - index.RecordStart(record);
             long left = maxChars - sb.Length;
             // A UTF-16 char takes at most 4 bytes in any encoding: a record longer than that (plus slack) cannot fit
@@ -241,6 +247,18 @@ public sealed partial class CsvGridView
         }
         if (rows.Version != version || index.Version != indexVersion) return default;
         return new SelectionText.Result(sb.ToString(), false);
+    }
+
+    /// <summary>The names of columns <paramref name="from"/> to <paramref name="to"/> as one TSV row (no line break).</summary>
+    private string HeaderTsv(int from, int to)
+    {
+        var sb = new StringBuilder();
+        for (int c = from; c <= to; c++)
+        {
+            if (c > from) sb.Append('\t');
+            AppendTsvCell(sb, ColumnName(c));
+        }
+        return sb.ToString();
     }
 
     /// <summary>Appends a cell as Excel reads TSV: quoted, with its quotes doubled, when it holds a tab, CR, LF or
