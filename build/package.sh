@@ -42,7 +42,9 @@ archive() { # rid folder-name
 for rid in "${rids[@]}"; do
   echo "== $rid"
   app="$stage/loglens-$version-$rid"
-  publish src/LogLens.Cli "$rid" "$app"
+  # Native libraries (Terminal.Gui's libonigwrap, Avalonia's Skia and HarfBuzz) go inside the single
+  # file, so each program is one file that install.sh can copy on its own.
+  publish src/LogLens.Cli "$rid" "$app" -p:IncludeNativeLibrariesForSelfExtract=true
   publish src/LogLens.Gui "$rid" "$app" -p:IncludeNativeLibrariesForSelfExtract=true
 
   if [[ $rid == linux-* ]]; then
@@ -60,6 +62,12 @@ for rid in "${rids[@]}"; do
   archive "$rid" "loggen-$version-$rid"
 done
 
+leftovers=$(find "$stage" -mindepth 2 -maxdepth 2 -type f ! -name 'loglens*' ! -name 'loggen*' ! -name install.sh)
+if [ -n "$leftovers" ]; then
+  echo "package.sh: unexpected files next to the programs:" >&2
+  echo "$leftovers" >&2
+  exit 1
+fi
 rm -rf "$stage"
 (cd "$out" && shopt -s nullglob && sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt)
 echo "== done: $out"
