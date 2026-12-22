@@ -170,7 +170,8 @@ public sealed class DocumentViewModelTests
 
         Assert.Equal(500, requested[^1]);
         Assert.Equal(500, vm.TopRow);
-        Assert.Equal("800 lines", vm.Status.Lines);
+        // The status bar refreshes at most 10 times a second: wait for the refresh after the reload.
+        await Poll.UntilAsync(() => vm.Status.Lines == "800 lines", "status shows the reloaded line count");
     });
 
     [Fact]

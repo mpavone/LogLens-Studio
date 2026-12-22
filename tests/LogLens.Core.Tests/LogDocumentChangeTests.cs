@@ -378,7 +378,9 @@ public class LogDocumentChangeTests
         using var doc = await OpenIndexed(f.Path, Manual with { ScanBufferSize = 64 * 1024 });
 
         using var stop = new CancellationTokenSource();
-        var readers = Enumerable.Range(0, 4).Select(seed => Task.Run(() =>
+        // Every reader must read at least once; on a machine with few cores some may start late.
+        using var started = new CountdownEvent(4);
+        var readers = Enumerable.Range(0, 4).Select(seed => Task.Factory.StartNew(() =>
         {
             var rng = new Random(seed);
             long reads = 0;
@@ -394,10 +396,11 @@ public class LogDocumentChangeTests
                     try { doc.GetLine(rng.NextInt64(count), 256); }
                     catch (ArgumentOutOfRangeException) { } // count from a superseded index
                 }
-                reads++;
+                if (reads++ == 0) started.Signal();
             }
             return reads;
-        })).ToArray();
+        }, TaskCreationOptions.LongRunning)).ToArray();
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30), Ct), "readers did not start");
 
         long half = new FileInfo(f.Path).Length / 2;
         for (int i = 0; i < 20; i++)

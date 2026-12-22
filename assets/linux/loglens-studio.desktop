@@ -6,5 +6,5 @@ Exec=loglens-studio %F
 Icon=loglens
 Terminal=false
 Categories=Utility;TextTools;
-MimeType=text/plain;text/x-log;
+MimeType=text/plain;text/x-log;text/csv;text/tab-separated-values;application/json;application/x-ndjson;application/xml;text/xml;
 StartupWMClass=loglens-studio

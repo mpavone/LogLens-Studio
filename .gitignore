@@ -4,3 +4,4 @@ obj/
 BenchmarkDotNet.Artifacts/
 .superpowers/
 publish/
+artifacts/
