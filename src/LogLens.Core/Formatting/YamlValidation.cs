@@ -86,6 +86,10 @@ public sealed partial class YamlValidation : IDisposable
         {
             _stopReason = "the source could not be read";
         }
+        catch (Exception)
+        {
+            _stopReason = "the check failed unexpectedly";
+        }
         if (_complete) lock (_gate) _progress = 1;
         RaiseChanged();
     }
@@ -177,5 +181,15 @@ public sealed partial class YamlValidation : IDisposable
         if (notify) RaiseChanged();
     }
 
-    private void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
+    /// <summary>Invokes each handler on its own: a throwing subscriber never stops the check.</summary>
+    private void RaiseChanged()
+    {
+        Delegate[]? handlers = Changed?.GetInvocationList();
+        if (handlers is null) return;
+        foreach (Delegate handler in handlers)
+        {
+            try { ((EventHandler)handler)(this, EventArgs.Empty); }
+            catch (Exception) { }
+        }
+    }
 }

@@ -197,4 +197,33 @@ public sealed class YamlValidationTests
         }
         finally { File.Delete(path); }
     }
+
+    [Fact]
+    public async Task ThrowingChangedHandler_DoesNotFaultOrStopValidation()
+    {
+        using var file = TempFile.WithText("a: [\n---\nb: 1\n---\nc: : :\n");
+        using var doc = LogDocument.Open(file.Path, Manual);
+        using var validation = YamlValidation.Start(doc);
+        validation.Changed += (_, _) => throw new InvalidOperationException("subscriber bug");
+        await validation.Completion.WaitAsync(TimeSpan.FromMilliseconds(TimeBudget.Ms(30000)), Ct);
+        Assert.Equal(TaskStatus.RanToCompletion, validation.Completion.Status);
+        Assert.True(validation.IsComplete);
+        Assert.Equal(2, validation.ErrorCount);
+    }
+
+    [Fact]
+    public async Task UnexpectedException_CompletesWithStopReason()
+    {
+        using var file = TempFile.WithText("a: 1\n");
+        using var inner = LogDocument.Open(file.Path, Manual);
+        var throwing = new RecordingDocument(inner)
+        {
+            ByteLengthOverride = () => throw new InvalidOperationException("boom"),
+        };
+        using var validation = YamlValidation.Start(throwing);
+        await validation.Completion.WaitAsync(TimeSpan.FromMilliseconds(TimeBudget.Ms(30000)), Ct);
+        Assert.Equal(TaskStatus.RanToCompletion, validation.Completion.Status);
+        Assert.False(validation.IsComplete);
+        Assert.Equal("the check failed unexpectedly", validation.StopReason);
+    }
 }
