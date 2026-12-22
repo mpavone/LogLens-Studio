@@ -19,5 +19,5 @@ done
 mkdir -p "$data/applications"
 sed "s|^Exec=.*|Exec=\"$exe\" %F|" "$here/loglens-studio.desktop" > "$data/applications/loglens-studio.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$data/icons/hicolor" || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$data/icons/hicolor" 2>/dev/null || true
 echo "Installed: $data/applications/loglens-studio.desktop"

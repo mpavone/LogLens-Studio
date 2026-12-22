@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Shared runners are slow and noisy: the tests' time budgets are 20x the targets (5x by default).
+  # The CI checks behaviour; speed is measured on real hardware (docs/perf).
+  LOGLENS_TEST_TIME_SCALE: 20
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS jobs wait in the queue for a free runner for a long time, so macOS runs only when the
+        # workflow is started by hand (Actions > CI > Run workflow).
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install fonts for the Unicode rendering tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji
+
+      - name: Build
+        run: dotnet build LogLens.slnx -c Release
+
+      # Linux is the reference platform. Windows and macOS are not verified yet: a test failure there
+      # is reported as a warning and does not fail the run.
+      - name: Test
+        id: test
+        continue-on-error: ${{ runner.os != 'Linux' }}
+        run: dotnet test --solution LogLens.slnx -c Release --no-build --results-directory TestResults -- --report-xunit-trx
+
+      - name: Report tests failing on a platform not verified yet
+        if: steps.test.outcome == 'failure' && runner.os != 'Linux'
+        run: echo "::warning title=Tests fail on ${{ runner.os }}::${{ runner.os }} is not a verified platform yet. See the Test step and the test-results-${{ matrix.os }} artifact."
+
+      - name: Upload test results
+        if: failure() || steps.test.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults/
+          retention-days: 14
+
+  package-linux:
+    name: Linux package and installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build the Linux package
+        run: build/package.sh "0.0.0-ci.${{ github.run_number }}" linux-x64
+
+      - name: Install, run and uninstall
+        run: |
+          set -eu
+          version="0.0.0-ci.${{ github.run_number }}"
+          work="$RUNNER_TEMP/pkg"
+          mkdir -p "$work"
+          tar -C "$work" -xzf "artifacts/release-$version/loglens-$version-linux-x64.tar.gz"
+          export HOME="$RUNNER_TEMP/home" XDG_DATA_HOME=
+          "$work/loglens-$version-linux-x64/install.sh"
+          "$HOME/.local/bin/loglens" --version
+          printf 'line one\nline two\n' > "$RUNNER_TEMP/sample.log"
+          "$HOME/.local/bin/loglens" lines "$RUNNER_TEMP/sample.log"
+          test -f "$HOME/.local/share/applications/loglens-studio.desktop"
+          test -f "$HOME/.local/share/icons/hicolor/256x256/apps/loglens.png"
+          grep -q "^Exec=\"$HOME/.local/bin/loglens-studio\" %F$" "$HOME/.local/share/applications/loglens-studio.desktop"
+          "$work/loglens-$version-linux-x64/install.sh" --uninstall
+          test ! -e "$HOME/.local/bin/loglens"
+          test ! -e "$HOME/.local/share/applications/loglens-studio.desktop"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: loglens-linux-x64
+          path: artifacts/release-*/loglens-*-linux-x64.tar.gz
+          retention-days: 14
