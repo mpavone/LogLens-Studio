@@ -232,6 +232,35 @@ public sealed class CsvGridModeTests : IDisposable
     });
 
     [Fact]
+    public void Encoding_ReopenFails_BoxShowsEncodingInUse() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("x.csv", Csv(10));
+        var (main, tab) = await OpenAsync(path);
+        var window = new MainWindow { DataContext = main };
+        window.Show();
+        var prompt = new FakePrompt();
+        main.Prompt = prompt;
+        var grid = await GridOnAsync(main, tab);
+        Dispatcher.UIThread.RunJobs();
+        var box = window.GetVisualDescendants().OfType<CsvDialectBar>().Single().FindControl<ComboBox>("EncodingBox")!;
+        Assert.Equal("Auto", box.SelectedItem);
+
+        File.Delete(path);   // the reopen cannot open it
+        box.SelectedItem = "UTF-16 LE";   // the user's choice
+        await Poll.UntilAsync(() =>
+        {
+            Dispatcher.UIThread.RunJobs();
+            return prompt.Messages.Count > 0 && Equals(box.SelectedItem, "Auto");
+        }, "the failure reported and the box back to the encoding in use");
+
+        Assert.Equal("Cannot reopen file", prompt.Messages.Single().Title);
+        Assert.Same(tab, main.SelectedTab);
+        Assert.Equal("Auto", grid.EncodingChoice);
+        window.Close();
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Encoding_Utf16_Reopens_KeepsGrid() => HeadlessApp.RunAsync(async () =>
     {
         var (main, tab) = await OpenAsync(NewFile("x.csv", Csv(500), new UnicodeEncoding(false, true)));

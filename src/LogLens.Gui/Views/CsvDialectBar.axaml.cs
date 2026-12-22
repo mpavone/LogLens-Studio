@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using LogLens.Gui.ViewModels;
 
 namespace LogLens.Gui.Views;
@@ -17,13 +19,23 @@ public partial class CsvDialectBar : UserControl
         EncodingBox.SelectionChanged += OnEncodingSelected;
     }
 
-    private void OnEncodingSelected(object? sender, SelectionChangedEventArgs e)
+    private async void OnEncodingSelected(object? sender, SelectionChangedEventArgs e)
     {
         if (DataContext is not CsvGridViewModel grid || EncodingBox.SelectedItem is not string choice
             || choice == grid.EncodingChoice)
             return;
-        if (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main && main.ChangeEncodingCommand.CanExecute(choice))
-            main.ChangeEncodingCommand.Execute(choice);
-        else EncodingBox.SelectedItem = grid.EncodingChoice;   // nothing to reopen: shows the encoding in use
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel main && main.ChangeEncodingCommand.CanExecute(choice))
+                await main.ChangeEncodingCommand.ExecuteAsync(choice);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"CsvDialectBar: encoding change failed: {ex}");
+        }
+        // Nothing reopened (a failed open, the tab closed or switched meanwhile): the grid is still this one, so the
+        // box shows the encoding in use again. A reopened tab brings its own grid.
+        if (ReferenceEquals(DataContext, grid) && !grid.IsDisposed && !Equals(EncodingBox.SelectedItem, grid.EncodingChoice))
+            EncodingBox.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, grid.EncodingChoice);
     }
 }
