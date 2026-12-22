@@ -4,7 +4,8 @@
 
 `.github/workflows/ci.yml` runs on every pull request and on every push to `main`:
 
-- **Build and test** on Linux, Windows and macOS: `dotnet build` and the full test suite, in Release.
+- **Build and test** on Linux and Windows, plus macOS when the workflow is started by hand (Actions ›
+  CI › Run workflow; macOS runners can wait long in the queue): `dotnet build` and the full test suite, in Release.
   Linux is the reference platform, and only a Linux failure fails the run; it installs the Noto fonts
   first, so the Unicode rendering tests run too. Windows and macOS are not verified yet: a test failure
   there shows as a warning on the run and blocks nothing. When tests fail, their TRX reports are
