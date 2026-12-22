@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels: {app: web, tier: "frontend"}
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: web
+          image: "nginx:1.25"
+          ports:
+            - containerPort: 80
+          args: ["--port", "80", '--quiet']
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web   # the service
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-config
+data:
+  enabled: true
+  ratio: 0.75
+  nothing: null
+  nginx.conf: |
+    server {
+      listen 80;   # not a yaml comment
+      location / { return 200 "ok"; }
+    }
+
+    # trailing
+  motd: >-
+    Hello,
+    world
+...
