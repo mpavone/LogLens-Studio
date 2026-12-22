@@ -145,13 +145,14 @@ public static class ExportService
     /// <summary>
     /// Exports the raw record text of the grid rows <paramref name="firstRow"/>..<paramref name="lastRow"/> of
     /// <paramref name="rows"/> (numbered by <paramref name="version"/>; <see cref="IRowSource.DocumentLine"/> is a record
-    /// index of <paramref name="index"/>), the header record first when <paramref name="includeHeader"/> and the
-    /// index's dialect has one. Each record's bytes (its own line ending included) are decoded with the index's
+    /// index of <paramref name="index"/>), the header record first when <paramref name="includeHeader"/> (the
+    /// caller passes whether the grid's dialect has a header: the index may be shared with a dialect that differs
+    /// only in that). Each record's bytes (its own line ending included) are decoded with the index's
     /// encoding and written as UTF-8 without BOM, streamed through a bounded buffer; a last record without a line
-    /// ending gets one only when another record follows. Written to a temporary file, moved over the target when
+    /// ending gets one (the file's own: the last break seen, <c>\n</c> by default) only when another record follows. Written to a temporary file, moved over the target when
     /// complete, as <see cref="ExportAsync(ITextDocument, IRowSource, long, TextPosition, TextPosition, string, IProgress{double}?, CancellationToken, TimeSpan?, Func{Stream, Stream}?)"/>.
     /// </summary>
-    /// <returns>The number of records written (the header included).</returns>
+    /// <returns>The number of data rows written (the header record not counted).</returns>
     /// <exception cref="ExportException">The target is the document; the rows or the index changed.</exception>
     public static Task<long> ExportRecordsAsync(ITextDocument doc, CsvRecordIndex index, IRowSource rows, long version,
         long firstRow, long lastRow, bool includeHeader, string target, IProgress<double>? progress,
@@ -186,7 +187,7 @@ public static class ExportService
                 try
                 {
                     written = WriteRecords(doc, index, rows, version, firstRow, lastRow,
-                        includeHeader && index.Dialect.HasHeader, writer, progress, ct);
+                        includeHeader, writer, progress, ct);
                 }
                 catch (Exception e) when (e is ObjectDisposedException or ArgumentOutOfRangeException)
                 {
@@ -215,13 +216,15 @@ public static class ExportService
         var chars = new char[index.Encoding.Encoding.GetMaxCharCount(bytes.Length)];
         var clock = Stopwatch.StartNew();
         var nextReport = TimeSpan.FromMilliseconds(100);
-        double total = (header ? 1 : 0) + lastRow - firstRow + 1;
+        double total = lastRow - firstRow + 1;
         long written = 0;
         bool endsInBreak = true;   // nothing written yet: nothing to terminate
+        string lineBreak = "\n";    // the file's own, as last seen
+        char previous = '\0';
 
         void WriteRecord(long record)
         {
-            if (!endsInBreak) writer.Write('\n');
+            if (!endsInBreak) writer.Write(lineBreak);
             long start = index.RecordStart(record), end = index.RecordEnd(record);
             if (start < 0 || end < start) throw new ExportException(ChangedMessage);
             decoder.Reset();
@@ -234,9 +237,13 @@ public static class ExportService
                 int n = decoder.GetChars(bytes, 0, want, chars, 0, flush: offset >= end);
                 if (n == 0) continue;
                 writer.Write(chars, 0, n);
-                endsInBreak = chars[n - 1] is '\n' or '\r';
+                char last = chars[n - 1];
+                char before = n > 1 ? chars[n - 2] : previous;
+                endsInBreak = last is '\n' or '\r';
+                if (last == '\n') lineBreak = before == '\r' ? "\r\n" : "\n";
+                else if (last == '\r') lineBreak = "\r";
+                previous = last;
             }
-            written++;
         }
 
         if (header)
@@ -250,12 +257,13 @@ public static class ExportService
             if (rows.Version != version || row >= rows.RowCount) throw new ExportException(ChangedMessage);
             if (progress is not null && ((row - firstRow) & 63) == 0 && row > firstRow && clock.Elapsed >= nextReport)
             {
-                progress.Report((written) / total);
+                progress.Report(written / total);
                 nextReport = clock.Elapsed + TimeSpan.FromMilliseconds(100);
             }
             long record = rows.DocumentLine(row);
             if (record < 0) throw new ExportException(ChangedMessage);
             WriteRecord(record);
+            written++;
         }
         return written;
     }

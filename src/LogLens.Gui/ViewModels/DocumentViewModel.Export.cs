@@ -56,30 +56,26 @@ public partial class DocumentViewModel
         return (new TextPosition(0, 0), new TextPosition(Rows.RowCount - 1, TextPosition.LineEnd), Rows.Version);
     }
 
-    /// <summary>Grid mode: the view rows to export — the selected rows (more than one cell selected), else with
-    /// <paramref name="selectionOnly"/> false every row of the filter when it is shown; null when neither. Carries the
-    /// rows' version and the index, as they are now.</summary>
+    /// <summary>Grid mode: the view rows to export. With the filter shown (and not <paramref name="selectionOnly"/>)
+    /// every filtered row, whatever the selection; otherwise the selected rows (a single cell: its row). Null when
+    /// the grid has no rows. Carries the rows' version and the index, as they are now.</summary>
     internal (long FirstRow, long LastRow, long Version, CsvRecordIndex Index)? GridExportRange(bool selectionOnly)
     {
         if (Grid is not { } grid) return null;
         var rows = grid.Rows;
         long count = rows.RowCount;
         if (count == 0) return null;
-        if (grid.Anchor != grid.Caret)
-        {
-            long a = Math.Clamp(grid.Anchor.Row, 0, count - 1), c = Math.Clamp(grid.Caret.Row, 0, count - 1);
-            return (Math.Min(a, c), Math.Max(a, c), rows.Version, grid.Index);
-        }
-        if (selectionOnly || !grid.IsFiltered) return null;
-        return (0, count - 1, rows.Version, grid.Index);
+        if (!selectionOnly && grid.IsFiltered) return (0, count - 1, rows.Version, grid.Index);
+        long a = Math.Clamp(grid.Anchor.Row, 0, count - 1), c = Math.Clamp(grid.Caret.Row, 0, count - 1);
+        return (Math.Min(a, c), Math.Max(a, c), rows.Version, grid.Index);
     }
 
     /// <summary>Writes the grid rows <paramref name="firstRow"/>..<paramref name="lastRow"/> (see
     /// <see cref="GridExportRange"/>) to <paramref name="target"/>; throws as <see cref="ExportService"/>.</summary>
-    /// <returns>The number of records written (the header included).</returns>
+    /// <returns>The number of data rows written (the header not counted).</returns>
     internal Task<long> ExportRecordsAsync(long firstRow, long lastRow, long version, CsvRecordIndex index, string target) =>
         RunExportAsync((doc, progress, ct) => ExportService.ExportRecordsAsync(doc, index, Grid!.Rows, version, firstRow,
-            lastRow, includeHeader: true, target, progress, ct, ExportStreamWrapper));
+            lastRow, includeHeader: Grid!.Dialect.HasHeader, target, progress, ct, ExportStreamWrapper));
 
     /// <summary>Re-evaluates <see cref="CanExport"/> (selection, filter or rows changed).</summary>
     private void UpdateCanExport()

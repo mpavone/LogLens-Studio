@@ -123,7 +123,7 @@ public sealed class CsvGridModeTests : IDisposable
         Assert.False(tab.NextBookmarkCommand.CanExecute(null));
         Assert.False(tab.PreviousBookmarkCommand.CanExecute(null));
         Assert.False(tab.FindSelectionCommand.CanExecute(null));
-        Assert.False(main.ExportCommand.CanExecute(null));
+        Assert.True(main.ExportCommand.CanExecute(null));   // exports the caret row (M14)
         Assert.True(main.ChangeEncodingCommand.CanExecute("UTF-8"));
         await main.CloseAllAsync();
     });

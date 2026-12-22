@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.Input;
+using LogLens.Core.Csv;
 using LogLens.Gui.TextView;
 
 namespace LogLens.Gui.ViewModels;
@@ -80,9 +81,9 @@ public partial class MainWindowViewModel
         RunExportAsync(tab, range is not null, target => tab.ExportAsync(range!.Value.Start, range.Value.End, range.Value.Version, target),
             "line", "lines");
 
-    private Task ExportGridFromAsync(DocumentViewModel tab, (long FirstRow, long LastRow, long Version, LogLens.Core.Csv.CsvRecordIndex Index)? range) =>
+    private Task ExportGridFromAsync(DocumentViewModel tab, (long FirstRow, long LastRow, long Version, CsvRecordIndex Index)? range) =>
         RunExportAsync(tab, range is not null, target => tab.ExportRecordsAsync(range!.Value.FirstRow, range.Value.LastRow,
-            range.Value.Version, range.Value.Index, target), "record", "records");
+            range.Value.Version, range.Value.Index, target), "row", "rows");
 
     private async Task RunExportAsync(DocumentViewModel tab, bool hasRange, Func<string, Task<long>> export, string one, string many)
     {
