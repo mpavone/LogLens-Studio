@@ -97,8 +97,18 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <summary>Data records indexed so far (the header excluded).</summary>
     public long DataRowCount => Math.Max(0, Index.RecordCount - (Dialect.HasHeader ? 1 : 0));
 
-    /// <summary>Columns of the grid: the header names or the most fields of a record, whichever is more.</summary>
-    public int ColumnCount => Math.Max(HeaderNames?.Count ?? 0, Index.MaxFieldCount);
+    /// <summary>Columns of the grid: the header names or the most fields of a record, whichever is more, at most
+    /// <see cref="CsvGridView.MaxColumns"/>.</summary>
+    public int ColumnCount => Math.Min(CsvGridView.MaxColumns, FieldCount);
+
+    /// <summary>The header names or the most fields of a record, whichever is more (not capped).</summary>
+    private int FieldCount => Math.Max(HeaderNames?.Count ?? 0, Index.MaxFieldCount);
+
+    /// <summary>"Showing the first 16,384 of {n} columns" when the records have more fields than the grid shows;
+    /// null otherwise.</summary>
+    internal string? ColumnsNotice() => FieldCount is var n && n > CsvGridView.MaxColumns
+        ? string.Create(CultureInfo.InvariantCulture, $"Showing the first {CsvGridView.MaxColumns:N0} of {n:N0} columns")
+        : null;
 
     /// <summary>The header record's cells; null without a header (the grid shows letters) or until it is read.</summary>
     public IReadOnlyList<string>? HeaderNames
@@ -351,6 +361,8 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <paramref name="align"/> says (a view bound later restores <see cref="Caret"/>).</summary>
     internal void Select(GridPosition caret, ScrollAlign align)
     {
+        // A match past the grid's columns (M15) selects the last column.
+        if (caret.Column >= CsvGridView.MaxColumns) caret = caret with { Column = CsvGridView.MaxColumns - 1 };
         Anchor = Caret = caret;
         RaiseStatusChanged();
         SelectionRequested?.Invoke(this, new GridSelection(caret, caret, align));
@@ -547,7 +559,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         try
         {
             names = await Task.Run(() =>
-                CsvRecordReader.Read(doc, index, 0, MaxHeaderNameChars).Cells.Select(c => c.Text).ToArray());
+                CsvRecordReader.Read(doc, index, 0, MaxHeaderNameChars).Cells.Take(CsvGridView.MaxColumns).Select(c => c.Text).ToArray());
         }
         catch (Exception e)
         {

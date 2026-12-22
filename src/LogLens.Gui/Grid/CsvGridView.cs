@@ -490,9 +490,13 @@ public sealed partial class CsvGridView : Control
         return renumbered;
     }
 
-    /// <summary>Column count = the header names or the most fields of any record, whichever is more (the layout
-    /// follows it once the font is measured).</summary>
-    private int ColumnTotal => Math.Max(HeaderNames?.Count ?? 0, Index?.MaxFieldCount ?? 0);
+    /// <summary>Most columns the grid shows (Excel's limit, M15): a record with more fields (e.g. minified JSON viewed
+    /// as CSV) shows its first ones; the layout, header and width estimate never grow past it.</summary>
+    public const int MaxColumns = 16_384;
+
+    /// <summary>Column count = the header names or the most fields of any record, whichever is more, at most
+    /// <see cref="MaxColumns"/> (the layout follows it once the font is measured).</summary>
+    private int ColumnTotal => Math.Min(MaxColumns, Math.Max(HeaderNames?.Count ?? 0, Index?.MaxFieldCount ?? 0));
 
     /// <summary>Sets the layout's columns to <see cref="ColumnTotal"/>.</summary>
     private void UpdateColumns()
@@ -588,13 +592,14 @@ public sealed partial class CsvGridView : Control
     private void MergeEstimate(IReadOnlyList<CsvRecord> records)
     {
         var widths = CsvColumns.EstimateWidths(records);
-        if (widths.Length > _estimate.Length)
+        int count = Math.Min(widths.Length, MaxColumns);
+        if (count > _estimate.Length)
         {
             int old = _estimate.Length;
-            Array.Resize(ref _estimate, widths.Length);
-            Array.Fill(_estimate, CsvColumns.MinWidth, old, widths.Length - old);
+            Array.Resize(ref _estimate, count);
+            Array.Fill(_estimate, CsvColumns.MinWidth, old, count - old);
         }
-        for (int c = 0; c < widths.Length; c++) _estimate[c] = Math.Max(_estimate[c], widths[c]);
+        for (int c = 0; c < count; c++) _estimate[c] = Math.Max(_estimate[c], widths[c]);
     }
 
     private void ApplyEstimate()

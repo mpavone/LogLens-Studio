@@ -244,6 +244,24 @@ public sealed class CsvGridViewTests
     });
 
     [Fact]
+    public void Grid_HugeColumnCount_CappedAt16384() => HeadlessApp.RunAsync(async () =>
+    {
+        // Two records of 100,000 fields: the layout holds the first 16,384 columns only (M15); the caret stops there.
+        const int columns = 100_000;
+        string line = string.Join(',', Enumerable.Range(0, columns).Select(c => c.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        using var f = await CsvFixture.OpenAsync(line + "\n" + line + "\n", header: false);
+        var view = Grid(f);
+        var window = Show(view);
+
+        await RenderUntilAsync(window, () => view.LastFrame.TextRows > 0, "first page");
+        Assert.Equal(CsvGridView.MaxColumns, view.ColumnCount);
+        view.ScrollToCell(0, columns - 1);
+        await RenderUntilAsync(window, () => Text(view, 0, CsvGridView.MaxColumns - 1) == "16383", "the last column");
+        Assert.True(view.LastFrame.LastColumn < CsvGridView.MaxColumns);
+        window.Close();
+    });
+
+    [Fact]
     public void Grid_WideFile_WidthSampleKeepsVisibleRowsCached() => HeadlessApp.RunAsync(async () =>
     {
         // 1,200 records of ~16,000 chars: all of them would be ~19 Mi chars, over the record cache's 8 Mi budget.

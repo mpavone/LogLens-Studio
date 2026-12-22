@@ -54,7 +54,9 @@ public partial class SearchViewModel : ObservableObject
     private CsvGridViewModel? _grid;          // grid mode: the grid searched
     private int _selectedColumnIndex;
     private (IReadOnlyList<string>? Names, int Count) _columnsOf = (null, -1);   // what ColumnChoices was made from
-    private (CsvGridViewModel Grid, long Version, GridPosition Cell)? _lastGridCell;   // the cell the last grid search selected
+    // The cell the last grid search selected, and the column of its hit (beyond the grid's last column, M15, the
+    // selected cell is the last column).
+    private (CsvGridViewModel Grid, long Version, GridPosition Cell, int HitColumn)? _lastGridCell;
 
     /// <summary>The match the last search selected, and the selection it produced.</summary>
     private sealed record LastMatch(long Version, SearchHit Hit, TextPosition Anchor, TextPosition Caret);
@@ -319,7 +321,8 @@ public partial class SearchViewModel : ObservableObject
         long record = count == 0 ? -1 : scope.Rows.DocumentLine(Math.Clamp(caret.Row, 0, count - 1));
         // Forward: the caret cell is searched unless this search selected it (then it is left); backward: the cells before.
         bool selectedBySearch = _lastGridCell is { } last && last.Grid == grid && last.Version == version && last.Cell == caret;
-        int fromColumn = backward || !selectedBySearch ? caret.Column : caret.Column + 1;
+        int caretColumn = selectedBySearch ? _lastGridCell!.Value.HitColumn : caret.Column;
+        int fromColumn = backward || !selectedBySearch ? caretColumn : caretColumn + 1;
         var reuse = _highlighterQuery == query ? Highlighter : null;
         // Not Task.Run(…, ct): the token source is disposed only after the work stopped using it.
         var outcome = await Task.Run(() => CsvGridSearch.FindAsync(scope, query, reuse, column, record, fromColumn, backward, ct),
@@ -335,9 +338,9 @@ public partial class SearchViewModel : ObservableObject
             Message = NotFoundMessage;
             return;
         }
-        var cell = new GridPosition(outcome.Row, hit.Column);
-        grid.Select(cell, ScrollAlign.MinimalReveal);
-        _lastGridCell = (grid, version, cell);
+        // "All columns" matches every cell of a record; a hit past the grid's columns selects its last column.
+        grid.Select(new GridPosition(outcome.Row, hit.Column), ScrollAlign.MinimalReveal);
+        _lastGridCell = (grid, version, grid.Caret, hit.Column);
         Message = outcome.Wrapped ? WrappedMessage : null;
     }
 

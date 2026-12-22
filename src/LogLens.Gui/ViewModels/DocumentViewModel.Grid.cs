@@ -287,10 +287,15 @@ public partial class DocumentViewModel
     /// <summary>Status "Indexing records {p}%" / "record {n} / {m}" in grid mode; the text view's otherwise.</summary>
     private void UpdateGridStatus()
     {
-        if (IsGridView && Grid is { } grid) Status.Record = grid.StatusText();
+        if (IsGridView && Grid is { } grid)
+        {
+            Status.Record = grid.StatusText();
+            Status.Columns = grid.ColumnsNotice();
+        }
         else
         {
             Status.Record = null;
+            Status.Columns = null;
             UpdateRecordStatus();
         }
     }

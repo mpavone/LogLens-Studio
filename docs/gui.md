@@ -337,6 +337,9 @@ changed, no copy is made), so a file of several GiB opens at once and the record
 - A row with a different number of fields than the header is marked with a warning sign (tooltip *"{n} fields,
   header has {m}"*); extra fields get unnamed columns. A quoted field that does not close within 1 MiB, or a record
   longer than 16 MiB, ends at the next line break and is marked *"Malformed record"*; later records are not affected.
+- The grid shows at most 16,384 columns (Excel's limit); with more fields the status bar says *"Showing the first
+  16,384 of {n} columns"*. A search over **All columns** still looks at every field: a match beyond the last column
+  selects the last column.
 - Keys: arrows, Tab / Shift+Tab, Page Up / Page Down, Home / End (row start / end), Ctrl+Home / Ctrl+End, Shift
   extends the selection, Ctrl+A selects all. **Ctrl+C** copies the selection as TSV, quoted as Excel expects when a
   cell holds a tab, quote or line break, so it pastes straight into a spreadsheet.

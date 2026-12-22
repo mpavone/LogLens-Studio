@@ -446,4 +446,51 @@ public sealed class CsvGridModeTests : IDisposable
         Assert.True(grid.Index.IsComplete);
         await main.CloseAllAsync();
     });
+
+    [Fact]
+    public void ViewAsCsv_MillionColumns_ShowsTheFirst16384() => HeadlessApp.RunAsync(async () =>
+    {
+        // One line of 1,000,000 fields (e.g. minified JSON viewed as CSV): the grid caps its columns (M15).
+        const int Fields = 1_000_000;
+        var fields = Enumerable.Repeat("1", Fields).ToArray();
+        fields[500_000] = fields[600_000] = "x";
+        var (main, tab) = await OpenAsync(NewFile("wide.txt", string.Join(',', fields) + "\n"));
+        main.ViewAsCommand.Execute(DocumentFormat.Csv);
+        await tab.FormatReady;
+        var grid = await GridOnAsync(main, tab);
+        grid.HasHeader = false;
+        await grid.DialectChanged;
+        await ReadyAsync(grid);
+
+        Assert.Equal(Fields, grid.Index.MaxFieldCount);
+        Assert.Equal(CsvGridView.MaxColumns, grid.ColumnCount);
+        Assert.Equal(CsvGridView.MaxColumns + 1, tab.Search.ColumnChoices.Count);
+        Assert.Equal("Showing the first 16,384 of 1,000,000 columns", tab.Status.Columns);
+
+        // "All columns" still searches every cell: a hit past the last column selects the last column, and the next
+        // find goes on from the hit.
+        tab.Search.Pattern = "x";
+        await tab.Search.FindNextAsync();
+        Assert.Equal(new GridPosition(0, CsvGridView.MaxColumns - 1), grid.Caret);
+        Assert.Null(tab.Search.Message);
+        await tab.Search.FindNextAsync();
+        Assert.Equal(new GridPosition(0, CsvGridView.MaxColumns - 1), grid.Caret);
+        Assert.Null(tab.Search.Message);
+        await tab.Search.FindNextAsync();
+        Assert.Equal(SearchViewModel.WrappedMessage, tab.Search.Message);
+
+        // Back to text: no notice.
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Null(tab.Status.Columns);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void Grid_FewColumns_NoColumnsNotice() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab) = await OpenAsync(NewFile("x.csv", Csv(10)));
+        await GridOnAsync(main, tab);
+        Assert.Null(tab.Status.Columns);
+        await main.CloseAllAsync();
+    });
 }

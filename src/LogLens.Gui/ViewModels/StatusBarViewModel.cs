@@ -28,6 +28,11 @@ public partial class StatusBarViewModel : ObservableObject
     [ObservableProperty]
     private string? _record;
 
+    /// <summary>CSV grid mode: "Showing the first 16,384 of {n} columns" when the records have more fields than the grid
+    /// shows (<see cref="Grid.CsvGridView.MaxColumns"/>); null otherwise.</summary>
+    [ObservableProperty]
+    private string? _columns;
+
     /// <summary>"Detached" for a Detached document, else "" (LogLens never locks files: None, the default, is not shown).</summary>
     [ObservableProperty]
     private string _readMode = "";
