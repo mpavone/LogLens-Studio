@@ -19,6 +19,9 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Shared runners are slow and noisy: the tests' time budgets are 20x the targets (5x by default).
+  # The CI checks behaviour; speed is measured on real hardware (docs/perf).
+  LOGLENS_TEST_TIME_SCALE: 20
 
 jobs:
   release:
