@@ -30,7 +30,8 @@ public partial class DocumentViewModel
     private DateTimeOffset _yamlStarted;
     private bool _yamlRestartWaiting;
     private int _yamlUpdateQueued;
-    private int _yamlMarked = -1;              // the errors ErrorMarks was built from
+    private IReadOnlyList<YamlError> _yamlShown = [];   // the errors ErrorMarks was built from (F8 walks them)
+    private bool _yamlKeepMarks;               // an append restart: the previous marks stay until the new check ends
 
     private bool _isYamlView;
     private IReadOnlyDictionary<long, string>? _errorMarks;
@@ -77,6 +78,8 @@ public partial class DocumentViewModel
         IsYamlView = false;
         Colorizer = null;
         ErrorMarks = null;
+        _yamlShown = [];
+        _yamlKeepMarks = false;
         Status.Formatting = null;
         Title = _baseTitle;
         IsFormatted = false;
@@ -95,17 +98,20 @@ public partial class DocumentViewModel
         _yamlRestartWaiting = false;
         var old = _yaml;
         _yaml = null;
-        _yamlMarked = -1;
         old?.Dispose();
     }
 
     /// <summary>(Re)starts the check of the whole document, the previous one disposed; the marks and status are the new
     /// check's from now on.</summary>
-    private void StartYamlCheck()
+    private void StartYamlCheck(bool keepMarks = false)
     {
         StopYamlCheck();
-        ErrorMarks = new Dictionary<long, string>();
-        _yamlMarked = 0;
+        _yamlKeepMarks = keepMarks;
+        if (!keepMarks)
+        {
+            _yamlShown = [];
+            ErrorMarks = new Dictionary<long, string>();
+        }
         var check = YamlValidation.Start(Document);
         _yaml = check;
         _yamlStarted = _time.GetUtcNow();
@@ -135,13 +141,19 @@ public partial class DocumentViewModel
     private void UpdateYamlState(YamlValidation check)
     {
         if (!IsYamlView || IsDisposed || !ReferenceEquals(check, _yaml)) return;
-        var errors = check.Errors;
-        if (errors.Count != _yamlMarked)
+        // After an append restart the previous marks stay (the new check has not reached them yet) until it ends.
+        if (_yamlKeepMarks && !check.Completion.IsCompleted) _yamlKeepMarks = true;
+        else
         {
-            var marks = new Dictionary<long, string>();
-            foreach (var error in errors) marks.TryAdd(error.Line, error.Message);   // the first of a line
-            _yamlMarked = errors.Count;
-            ErrorMarks = marks;
+            _yamlKeepMarks = false;
+            var errors = check.Errors;
+            if (errors.Count != _yamlShown.Count)
+            {
+                var marks = new Dictionary<long, string>();
+                foreach (var error in errors) marks.TryAdd(error.Line, error.Message);   // the first of a line
+                _yamlShown = errors;
+                ErrorMarks = marks;
+            }
         }
         Status.Formatting = YamlStatus(check);
     }
@@ -179,7 +191,15 @@ public partial class DocumentViewModel
     private void RestartYamlWhenDue()
     {
         if (IsDisposed || !IsYamlView || !_yamlRestartWaiting) return;
-        StartYamlCheck();
+        StartYamlCheck(keepMarks: true);
+    }
+
+    /// <summary>The selection of an error at <paramref name="column"/> on a line of <paramref name="lineLength"/> chars:
+    /// the char there, or the line end (nothing selected) when the column is past it.</summary>
+    internal static (int Start, int Length) YamlSelection(long column, int lineLength)
+    {
+        long start = Math.Clamp(column, 0, lineLength);
+        return ((int)start, start < lineLength ? 1 : 0);
     }
 
     /// <summary>F8 in the YAML view: the next error line after the caret's line, wrapping around; selects the char at the
@@ -187,7 +207,7 @@ public partial class DocumentViewModel
     /// errors can be reached.</summary>
     private async Task NextYamlErrorAsync(YamlValidation check)
     {
-        var errors = check.Errors;
+        var errors = _yamlShown;
         if (errors.Count == 0)
         {
             Status.Navigation = NoFormatErrorsNotice;
@@ -195,8 +215,9 @@ public partial class DocumentViewModel
         }
         long caretLine = Math.Max(0, Rows.DocumentLine(SelectionCaret.Row));
         var error = errors.FirstOrDefault(e => e.Line > caretLine, errors[0]);
-        int column = (int)Math.Clamp(error.Column, 0, int.MaxValue - 1);
-        if (!await GoToMatch(error.Line, column, 1)) return;
+        int length = Document.TryGetLine(error.Line, out var text) ? text.Text.Length : int.MaxValue;
+        var (start, count) = YamlSelection(error.Column, length);
+        if (!await GoToMatch(error.Line, start, count)) return;
         Status.Navigation = string.Create(CultureInfo.InvariantCulture,
             $"YAML error at line {error.Line + 1:N0}, column {error.Column + 1:N0}: {error.Message}");
     }

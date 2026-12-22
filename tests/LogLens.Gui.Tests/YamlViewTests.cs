@@ -123,6 +123,10 @@ public sealed class YamlViewTests : IDisposable
         Assert.Equal(2, tab.SelectionCaret.Row);
         Assert.StartsWith("YAML error at line 3, column ", tab.Status.Navigation);
         Assert.EndsWith(tab.ErrorMarks[2], tab.Status.Navigation);
+        // The selection is the one char at the reported column (the message's column is 1-based).
+        int column = int.Parse(System.Text.RegularExpressions.Regex.Match(tab.Status.Navigation!, @"column (\d+):").Groups[1].Value);
+        Assert.Equal(new TextPosition(2, column - 1), tab.SelectionAnchor);
+        Assert.Equal(new TextPosition(2, column), tab.SelectionCaret);
 
         await main.NextFormatErrorCommand.ExecuteAsync(null);
         Assert.Equal(8, tab.SelectionCaret.Row);
@@ -214,6 +218,60 @@ public sealed class YamlViewTests : IDisposable
 
         await Poll.UntilAsync(() => tab.ErrorMarks!.ContainsKey(lines + 9), "the appended error marked");
         Assert.InRange(tab.YamlValidationStarts - starts, 1, 2);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void Append_KeepsEarlierMarks_WhileRevalidating() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("x.yaml", "a: 1\nb: 2\nc: [1, 2}\nd: 4\n");
+        var (main, tab) = await OpenAsync(path);
+        tab.Follow = true;
+        await YamlOnAsync(main, tab);
+        await CheckedAsync(tab);
+        Assert.Equal([2L], tab.ErrorMarks!.Keys);
+        int starts = tab.YamlValidationStarts;
+
+        File.AppendAllText(path, "---\ne: 5\nx: [1, 2}\n");
+        await Poll.UntilAsync(() => tab.Document.LineCount >= 7, "the appended lines");
+        Assert.True(tab.ErrorMarks!.ContainsKey(2), "the early mark stays right after the append");
+
+        // Throughout the restart and until the new check ended, the early mark (and F8) stay.
+        await Poll.UntilAsync(() =>
+        {
+            Assert.True(tab.ErrorMarks!.ContainsKey(2), "the early mark stays while revalidating");
+            return tab.YamlValidationStarts > starts && tab.ErrorMarks.ContainsKey(6);
+        }, "the appended error marked");
+        Assert.True(tab.ErrorMarks!.ContainsKey(2));
+        await main.NextFormatErrorCommand.ExecuteAsync(null);
+        Assert.StartsWith("YAML error at line 3", tab.Status.Navigation);
+        await main.CloseAllAsync();
+    });
+
+    [Theory]
+    [InlineData(3L, 10, 3, 1)]     // inside the line: that char
+    [InlineData(10L, 10, 10, 0)]   // at the end: the line end
+    [InlineData(250L, 10, 10, 0)]  // past the end: the line end
+    [InlineData(0L, 0, 0, 0)]      // an empty line
+    public void YamlSelection_ClampsToTheLineEnd(long column, int length, int start, int count) =>
+        Assert.Equal((start, count), DocumentViewModel.YamlSelection(column, length));
+
+    [Fact]
+    public void F8_ErrorPastTheLineEnd_SelectsTheLineEnd() => HeadlessApp.RunAsync(async () =>
+    {
+        // An unterminated quote: the parser reports the end of the stream, whatever it holds.
+        var (main, tab) = await OpenAsync(NewFile("x.yaml", "a: 1\nk: \"unterminated\n"));
+        await YamlOnAsync(main, tab);
+        await CheckedAsync(tab);
+        Assert.NotEmpty(tab.ErrorMarks!);
+
+        await main.NextFormatErrorCommand.ExecuteAsync(null);
+
+        long line = tab.ErrorMarks!.Keys.Min();
+        Assert.True(tab.Document.TryGetLine(line, out var text));
+        Assert.Equal(line, tab.Rows.DocumentLine(tab.SelectionCaret.Row));
+        Assert.InRange(tab.SelectionCaret.CharIndex, 0, text.Text.Length);
+        Assert.InRange(tab.SelectionAnchor.CharIndex, 0, text.Text.Length);
         await main.CloseAllAsync();
     });
 
