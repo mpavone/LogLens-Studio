@@ -131,7 +131,7 @@ internal sealed class LogView : View
             bool error = errors is not null && row.Line >= 0 && errors.Contains(row.Line);
             if (gutter > 0)
             {
-                string number = row.Line < 0 ? "" : (row.Line + 1).ToString(CultureInfo.InvariantCulture);
+                string number = row.Line < 0 ? "" : _model.GutterLabel(row.Line);
                 AddStr(0, y, number.PadLeft(gutter - 1)[..(gutter - 1)] + " ");
                 if (error)
                 {
@@ -224,9 +224,7 @@ internal sealed class LogView : View
     private int GutterWidth(IReadOnlyList<ViewerRow> rows)
     {
         if (!_model.ShowLineNumbers) return 0;
-        long max = rows.Count == 0 ? 0 : rows.Max(r => r.Line + 1);
-        int digits = max.ToString(CultureInfo.InvariantCulture).Length;
-        return Math.Max(MinGutterDigits, digits) + 1;
+        return Math.Max(MinGutterDigits, _model.GutterDigits(rows)) + 1;
     }
 
     /// <summary>Marks the chars <c>[first, last)</c> of <paramref name="text"/> covered by a match of the current

@@ -121,7 +121,7 @@ internal sealed partial class ViewerWindow : Runnable
             case ListResult.Go:
                 long line = _list.SelectedLine;
                 _list.Close();
-                if (line >= 0) GoToLine(line + 1);
+                if (line >= 0) GoToDocumentLine(line);
                 break;
         }
         return true;
@@ -169,7 +169,7 @@ internal sealed partial class ViewerWindow : Runnable
                 case '&': OpenPrompt(PromptKind.Filter); break;
                 case 'n': Search(() => _model.NextAsync(reverse: false, CancellationToken.None)); break;
                 case 'N': Search(() => _model.NextAsync(reverse: true, CancellationToken.None)); break;
-                case 'F' when IsFormatted && _formatted!.Format != DocumentFormat.Yaml: break;   // no follow over a copy
+                case 'F' when IsFormatted && _formatted!.Format is not (DocumentFormat.Yaml or DocumentFormat.JsonLines): break;   // no follow over a JSON / XML copy
                 case 'F': _model.Follow = true; break;
                 case 'P': Observe(ToggleFormattedAsync()); break;
                 case 'E': Observe(NextFormatErrorAsync()); break;
@@ -214,6 +214,14 @@ internal sealed partial class ViewerWindow : Runnable
         _goToCts?.Dispose();
         _goToCts = new CancellationTokenSource();
         Observe(_model.GoToLineAsync(oneBased, _goToCts.Token));
+    }
+
+    private void GoToDocumentLine(long line)
+    {
+        _goToCts?.Cancel();
+        _goToCts?.Dispose();
+        _goToCts = new CancellationTokenSource();
+        Observe(_model.GoToDocumentLineAsync(line, _goToCts.Token));
     }
 
     /// <summary>A find-next started: its match is scrolled into view once found, even if it is the same as before.</summary>

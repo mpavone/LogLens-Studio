@@ -184,7 +184,7 @@ internal sealed class FindAllList : View
             for (int y = 0; y < rows && _top + y < count; y++)
             {
                 long row = _top + y;
-                string prefix = (source.DocumentLine(row) + 1).ToString(CultureInfo.InvariantCulture) + ": ";
+                string prefix = _model.ListLabel(source.DocumentLine(row)) + ": ";
                 string text = cache.TryGet(row, out var line) ? Preview(line.Text, Math.Max(3, width - prefix.Length)) : "";
                 SetAttribute(row == _selected ? selected : normal);
                 CellText.Layout(prefix + text, 0, width, _glyphs);

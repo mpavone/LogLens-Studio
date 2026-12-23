@@ -157,6 +157,7 @@ internal sealed partial class ViewerWindow
         var model = new ViewerModel(session.Copy, Math.Max(0, LogView.Viewport.Height), Math.Max(0, LogView.Viewport.Width))
         {
             DisplayName = Path.GetFileName(_source.Document.Path),
+            Records = session.Records,
         };
         var state = FormattedViewState.ForSession(format.Format, session, _source, model, Post);
         _formatted = state;
@@ -319,7 +320,7 @@ internal sealed partial class ViewerWindow
             }
             var error = errors.FirstOrDefault(e => e.Line > after, errors[0]);
             Visited(state, error.Line);
-            await model.GoToLineAsync(error.Line + 1, CancellationToken.None).ConfigureAwait(false);
+            await model.GoToDocumentLineAsync(error.Line, CancellationToken.None).ConfigureAwait(false);
             model.Notice = string.Create(c,
                 $"YAML error at line {error.Line + 1:N0}, column {error.Column + 1:N0}: {error.Message}");
             return;
@@ -348,7 +349,7 @@ internal sealed partial class ViewerWindow
             return;
         }
         Visited(state, found.Line);
-        await model.GoToLineAsync(found.Line + 1, CancellationToken.None).ConfigureAwait(false);
+        await model.GoToDocumentLineAsync(found.Line, CancellationToken.None).ConfigureAwait(false);
         model.Notice = string.Format(c, ViewerModel.FormatErrorAtFormat, found.Line + 1);
     }
 
@@ -379,7 +380,7 @@ internal sealed partial class ViewerWindow
         if (_pendingLine is not { } line) return;
         if (line > 0 && line >= state.Shown.Document.LineCount) return;   // not read by the copy's document yet
         ClearPendingTop();
-        GoToLine(line + 1);
+        GoToDocumentLine(line);
     }
 
     private void ClearPendingTop()

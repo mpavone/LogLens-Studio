@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.IO;
 using LogLens.Core.Viewing;
@@ -103,6 +104,27 @@ internal sealed partial class ViewerModel : IDisposable
 
     /// <summary>Test seam: runs on the end-page worker before each read (a test makes the read fail).</summary>
     internal Action? BeforeEndPageRead { get; init; }
+
+    /// <summary>JSON Lines formatted view: the records of the copy (gutter labels, <c>record N / M</c>, go to source
+    /// line, record filter, find all per record); null in every other view.</summary>
+    internal RecordMap? Records { get; init; }
+
+    /// <summary>The gutter text of document line <paramref name="line"/>: its number, or with <see cref="Records"/> the
+    /// source line number on a record's first line and <c>│</c> on a continuation.</summary>
+    internal string GutterLabel(long line) =>
+        Records is { } records ? records.Label(line) ?? "│" : (line + 1).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Digits of the widest gutter text among <paramref name="rows"/> (the last record's label with records).</summary>
+    internal int GutterDigits(IReadOnlyList<ViewerRow> rows)
+    {
+        if (Records is { } records) return records.LastLabel?.Length ?? 1;
+        long max = rows.Count == 0 ? 0 : rows.Max(r => r.Line + 1);
+        return max.ToString(CultureInfo.InvariantCulture).Length;
+    }
+
+    /// <summary>The label of a find-all entry: the line number, or with <see cref="Records"/> its record's source line.</summary>
+    internal string ListLabel(long line) =>
+        (Records is { } records ? Math.Max(0, records.SourceLineOf(line)) + 1 : line + 1).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The viewed document (the find-all list reads its previews from it).</summary>
     internal LogDocument Document => _doc;
@@ -307,7 +329,16 @@ internal sealed partial class ViewerModel : IDisposable
     /// another command supersedes it (the task completes without moving).</summary>
     public async Task GoToLineAsync(long oneBased, CancellationToken ct)
     {
-        long line = Math.Max(0, oneBased - 1), stamp;
+        long line = Math.Max(0, oneBased - 1);
+        if (Records is { } records && !GoToRecord(records, ref line)) return;
+        await GoToDocumentLineAsync(line, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Like <see cref="GoToLineAsync"/> for 0-based document line <paramref name="line"/> itself (with
+    /// <see cref="Records"/>, a line of the copy, not a source line).</summary>
+    public async Task GoToDocumentLineAsync(long line, CancellationToken ct)
+    {
+        long stamp;
         lock (_gate)
         {
             BeginCommand();
@@ -348,6 +379,29 @@ internal sealed partial class ViewerModel : IDisposable
             }
             if (cleared) RaiseChanged();
         }
+    }
+
+    /// <summary>JSON Lines: turns the source line in <paramref name="line"/> into its record's first formatted line.
+    /// A line past the last record goes to the last record; a blank line, or one between records, says so in the notice
+    /// and moves nothing (false).</summary>
+    private bool GoToRecord(RecordMap records, ref long line)
+    {
+        long first = records.FirstLineOfSourceLine(line);
+        if (first < 0)
+        {
+            long count = records.Count;
+            if (count == 0) return false;
+            long last = records.RangeOf(count - 1).First;
+            if (line > records.SourceLineOf(last)) first = last;
+            else
+            {
+                lock (_gate) _notice = string.Create(CultureInfo.InvariantCulture, $"Line {line + 1:N0} is not a record");
+                RaiseChanged();
+                return false;
+            }
+        }
+        line = first;
+        return true;
     }
 
     /// <summary>File name, position (<c>line N / M (P%)</c>, or <c>line ? / ?  (P%)</c> by bytes in end mode),
@@ -399,8 +453,15 @@ internal sealed partial class ViewerModel : IDisposable
                 long count = _rows.RowCount, top = EffectiveTop();
                 long shown = Math.Clamp(count - top, 0, Math.Max(1, _height));
                 long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
-                segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)"),
-                    PositionPriority, true));
+                int percent = Percent(top + shown, count, 100);
+                if (Records is { } records)
+                {
+                    long source = count == 0 ? -1 : records.SourceLineOf(line - 1);
+                    segments.Add(new(string.Create(c, $"record {(source < 0 ? 0 : source + 1):N0} / {records.Count:N0}  ({percent}%)"),
+                        PositionPriority, true));
+                }
+                else
+                    segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({percent}%)"), PositionPriority, true));
             }
             AddSearchStatus(segments);
             int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
