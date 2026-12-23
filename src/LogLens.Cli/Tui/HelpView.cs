@@ -40,6 +40,8 @@ internal sealed class HelpView : View
         "  J                  format line: JSON / XML of the top (or match) line",
         "  E                  next format error",
         "  r                  reformat (after the source changed)",
+        "  -  +        Collapse / expand the node at the top (formatted view)",
+        "  z 1-9  z 0  Collapse to level / expand all",
     ];
 
     private readonly string[] _lines;

@@ -36,6 +36,7 @@ internal sealed partial class ViewerWindow : Runnable
     private readonly FormatLinePane _formatLine;
     private int _formatLineGeneration;              // a pending J of an older generation does nothing
     private long _count = -1;                       // N typed before a command (N g); -1 when none
+    private bool _levelPending;                     // z was typed: a digit next sets the fold level
     private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
     private int _redrawQueued;
@@ -112,6 +113,19 @@ internal sealed partial class ViewerWindow : Runnable
             return true;
         }
 
+        var rune = key.AsRune;
+        if (_levelPending)
+        {
+            _levelPending = false;   // any other key cancels it, and is then handled as usual
+            if (!key.IsCtrl && !key.IsAlt && rune.Value is >= '0' and <= '9')
+            {
+                _count = -1;
+                ClearPendingTop();   // the user moved
+                _model.CollapseToLevel(rune.Value - '0');
+                return true;
+            }
+        }
+
         long count = _count;
         _count = -1;
         if (key == Key.C.WithCtrl)
@@ -119,7 +133,6 @@ internal sealed partial class ViewerWindow : Runnable
             CancelWork();
             return true;
         }
-        var rune = key.AsRune;
         if (!key.IsCtrl && !key.IsAlt && rune.Value is >= '0' and <= '9')
         {
             _count = Math.Max(0, count) * 10 + (rune.Value - '0');
@@ -260,6 +273,9 @@ internal sealed partial class ViewerWindow : Runnable
                 case 'r': Reformat(); break;
                 case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
                 case 'L': OpenList(); break;
+                case '-' when _model.Depths is not null: Observe(_model.CollapseTopAsync()); break;
+                case '+' when _model.Depths is not null: _model.ExpandTop(); break;
+                case 'z' when _model.Depths is not null: _levelPending = true; break;
                 case 'h': _help.Open(); break;
                 case 'q': RequestStop(); break;
                 default: return false;

@@ -201,6 +201,8 @@ line are read, so a file with a line of many MB and no line break does not slow 
 | `J` | Format line: the JSON or XML payload of the top line (or of the current match line, when it is on the screen) in a full-screen pane |
 | `E` | Formatted view: go to the next format error |
 | `r` | Formatted view: rebuild after the source changed |
+| `-` / `+` | Collapse / expand the node at the top (formatted view) |
+| `z` *1-9* / `z` `0` | Collapse to level / expand all |
 | `Ctrl+C` | Stop a running search (or a go-to waiting for the index or for formatting); it never quits the viewer |
 | Mouse wheel | Scroll 3 lines |
 | `h`, `F1` | Help (any key closes it) |

@@ -1,7 +1,6 @@
 using LogLens.Core.Documents;
-using LogLens.Core.Folding;
 
-namespace LogLens.Gui.ViewModels;
+namespace LogLens.Core.Folding;
 
 /// <summary>
 /// The depths of a formatted copy as its document shows them: the ".depth" companion (<see cref="DepthFileSource"/>,
@@ -9,7 +8,7 @@ namespace LogLens.Gui.ViewModels;
 /// cannot read yet. The owner calls <see cref="Refresh"/> on each change of the copy document or of the session.
 /// All members are thread-safe.
 /// </summary>
-internal sealed class CopyDepthSource : IDepthSource, IDisposable
+public sealed class CopyDepthSource : IDepthSource, IDisposable
 {
     private readonly DepthFileSource _file;
     private readonly ITextDocument _doc;

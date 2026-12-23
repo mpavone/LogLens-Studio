@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting;
 using LogLens.Core.Search;
 using LogLens.Core.Viewing;
@@ -364,6 +365,7 @@ internal sealed partial class ViewerModel
         CancellationTokenSource? cts = null, previous = null;
         SearchQuery? query;
         IRowSource rows;
+        bool folded;
         long version, generation, fromLine = 0, topOffset = -1;
         int fromChar = 0;
         lock (_gate)
@@ -372,6 +374,7 @@ internal sealed partial class ViewerModel
             BeginCommand();
             query = _query;
             rows = _rows;
+            folded = rows is FoldingRowSource;
             version = rows.Version;
             generation = _doc.Generation;
             if (query is null) _notice = NoSearchNotice;
@@ -403,6 +406,26 @@ internal sealed partial class ViewerModel
         catch (Exception ex)
         {
             error = FailureNotice(ex);
+        }
+        if (folded && found.Hit is { } hit && !cancelled && error is null)
+        {
+            // Into collapsed nodes: the match's line is revealed first; the rows shown then are the ones to apply to.
+            try
+            {
+                if (await RevealLineAsync(hit.Line, () => _findCts == cts, cts.Token).ConfigureAwait(false))
+                    lock (_gate)
+                    {
+                        if (_rows is FoldingRowSource || _rows == _docRows)
+                        {
+                            rows = _rows;
+                            version = rows.Version;
+                        }
+                    }
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
         }
         lock (_gate)
         {
@@ -465,7 +488,7 @@ internal sealed partial class ViewerModel
     private Task<SearchHit?> NextShownAsync(SearchQuery query, IRowSource rows, long line, int ch, bool backward,
         CancellationToken ct)
     {
-        if (rows is DocumentRowSource)
+        if (rows is DocumentRowSource or FoldingRowSource)   // folded: matches in collapsed nodes count (revealed)
         {
             Interlocked.Increment(ref _engineSearches);
             return _engine.FindNextAsync(_doc, query, line, ch, backward, ct);
@@ -576,14 +599,21 @@ internal sealed partial class ViewerModel
         _filterRunning = _filterCapped = false;
         var records = _filterRecords;
         _filterRecords = null;
-        var cache = SwapRows(_docRows);
+        if (_folding is { } folding)
+        {
+            // The folding comes back, with the top line (or the collapsed row holding it) on top.
+            var cache = SwapRows(folding);
+            PlaceTop(line, stick);
+            return new Retired(search, cache, records);
+        }
+        var docCache = SwapRows(_docRows);
         if (stick) GoToEndCore();
         else
         {
             long row = line < 0 ? 0 : _docRows.RowOfLine(line);
             SetTop(row < 0 ? long.MaxValue : row);
         }
-        return new Retired(search, cache, records);
+        return new Retired(search, docCache, records);
     }
 
     /// <summary>Under _gate: the visible rows become <paramref name="rows"/> with a new line cache; returns the old
