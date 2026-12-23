@@ -166,7 +166,7 @@ Options of `view` (global options work too, `loglens --lock detached app.log`):
 | Option | Effect |
 |---|---|
 | `-N`, `--line-numbers` | Show line numbers in a left column (the `#` key switches them on and off). |
-| `-P`, `--pretty` | Open directly in the formatted view (see "Formatted view" below). On a file with no detected format the plain view opens with the notice `No format detected`. |
+| `-P`, `--pretty` | Open directly in the formatted view (see "Formatted view" below). On a file with no detected format the plain view opens with the notice `No format detected`. When the output is not a terminal, `view -P` prints the file as `view` does and ignores `-P`. |
 | `--lock <detached\|none>` | Read mode, as for the other commands (see "Read modes" below). |
 | `--encoding <name>` | Force the text encoding (see "Encodings" below). |
 
@@ -233,8 +233,8 @@ copy (a JSON file of many GB shows its first formatted screen at once and the st
 `Formatting N%`), and everything else (scrolling, search, go to line, filter, Find all, follow) works on the
 formatted text. `P` again returns to the source. The line at the top stays at the top: it is mapped between
 the two views (for JSON Lines, the record is kept; for CSV, the record), and search and filter text are kept
-for each view. The temporary copy is kept while the viewer runs (so toggling back and forth does not format again) and deleted when it ends; `formattedView.maxTempGiB` (below) limits
-its size.
+for each view. The temporary copy is kept while the viewer runs (so toggling back and forth
+does not format again) and deleted when it ends; `formattedView.maxTempGiB` (below) limits its size.
 
 | Format | In the formatted view |
 |---|---|
@@ -509,7 +509,7 @@ Exit codes of `format` (see also "Exit codes" below):
 | 0 | Success. |
 | 1 | No format detected (a plain text file without `--as`): `No format detected; use --as json\|jsonl\|yaml\|xml\|csv\|tsv`. |
 | 2 | The file cannot be opened (the usual open errors), or `--line` is past the end of the file. |
-| 3 | The input had format errors, or `--line` found no JSON or XML on the line. The output is still produced and the errors go to standard error with their positions (`JSON error at line N: …`; at most 1,000 are listed for JSON Lines, the rest is counted: `N more errors not listed`). For CSV or TSV: a record longer than 16 MiB was cut (warning on standard error). |
+| 3 | The input had format errors, or `--line` found no JSON or XML on the line. The output is still produced and the errors go to standard error with their positions (`JSON error at line N: …`; at most 1,000 are listed for JSON Lines, the rest is counted: `N more errors not listed`). For CSV or TSV: a record longer than 16 MiB was cut (warning on standard error). For YAML: syntax errors are listed as `YAML error at line N, column M: <message>` (more than the listed ones are counted: `YAML: N more errors not listed`), and a check that could not finish prints `YAML: check stopped: <reason>`; both give exit 3. |
 
 ### stats: file statistics
 
