@@ -96,6 +96,70 @@ public class FormatCommandTests : IDisposable
     }
 
     [Fact]
+    public void Format_AsCsv_SemicolonFile_UsesDetectedDelimiter()
+    {
+        var r = CliRunner.Run("format", Make("a.txt", "a;b;c\nx;2;3\n4;5;6\n"), "--as", "csv");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("a     b     c\nx     2     3\n4     5     6\n", r.Out);
+    }
+
+    [Fact]
+    public void Format_AsCsv_NotCsvLike_FallsBackToComma()
+    {
+        var r = CliRunner.Run("format", Make("a.txt", "a,b\n"), "--as", "csv");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("a     b\n", r.Out);
+    }
+
+    [Fact]
+    public void Format_AsTsv_StaysTab()
+    {
+        var r = CliRunner.Run("format", Make("a.txt", "a;b\tc\nd;e\tf\n"), "--as", "tsv");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("a;b   c\nd;e   f\n", r.Out);
+    }
+
+    [Fact]
+    public void Format_Csv_RecordOver16MiB_CutWithWarning_Exit3()
+    {
+        var path = Path.Combine(_dir, "big.csv");
+        using (var w = new StreamWriter(path, false, new UTF8Encoding(false)))
+        {
+            w.Write("a,b\n1,2\nx,");
+            w.Write(new string('w', 17 * 1024 * 1024));
+            w.Write("\n3,4\n");
+        }
+        var output = new StringWriter();
+        var r = CliRunner.RunWithOut(output, null, "format", path);
+        Assert.Equal(3, r.Exit);
+        Assert.Equal("CSV record at line 3 was longer than 16 MiB and was cut\n", r.Err);
+        Assert.EndsWith("3     4\n", output.ToString());
+    }
+
+    [Fact]
+    public void Format_Yaml_StopReason_Exit3()
+    {
+        var path = Path.Combine(_dir, "long.yaml");
+        using (var w = new StreamWriter(path, false, new UTF8Encoding(false)))
+        {
+            w.Write("a: ");
+            w.Write(new string('x', 17 * 1024 * 1024));
+            w.Write('\n');
+        }
+        var r = CliRunner.RunWithOut(TextWriter.Null, null, "format", path);
+        Assert.Equal(3, r.Exit);
+        Assert.Equal("YAML: check stopped: a line is longer than 16 MiB\n", r.Err);
+    }
+
+    [Fact]
+    public void Format_Yaml_UnclosedFlow_ErrorWithPosition_Exit3()
+    {
+        var r = CliRunner.Run("format", Make("a.yaml", "a: 1\nb: [1, 2\nc: 3\n"));
+        Assert.Equal(3, r.Exit);
+        Assert.Matches(@"^YAML error at line 3, column 1: .+\n$", r.Err);
+    }
+
+    [Fact]
     public void Format_Tsv()
     {
         var r = CliRunner.Run("format", Make("a.tsv", "a\tb\nc\td\n"));

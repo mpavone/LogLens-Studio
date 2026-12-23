@@ -90,6 +90,8 @@ internal static class FormatCommand
                     _ => DocumentFormat.Csv,
                 };
                 if (format == DocumentFormat.Tsv) delimiter = '\t';
+                else if (format == DocumentFormat.Csv && FormatDetector.DetectCsvDialect(doc, null) is { } dialect)
+                    delimiter = dialect.Delimiter;   // e.g. ';'; ',' when the file does not look like CSV
             }
             else
             {
@@ -215,6 +217,7 @@ internal static class FormatCommand
         for (long i = 0; i < Math.Min(index.RecordCount, CsvColumnsWriter.SampleRecords); i++) sample.Add(Read(i));
         var columns = new CsvColumnsWriter(writer, CsvColumnsWriter.ChooseWidths(sample));
 
+        var cut = new List<long>();   // start offsets of the records cut at MaxRecordBytes (each one is that long)
         long next = 0;
         while (true)
         {
@@ -229,12 +232,19 @@ internal static class FormatCommand
             for (; next < count; next++)
             {
                 ct.ThrowIfCancellationRequested();
-                columns.WriteRow((next < sample.Count ? sample[(int)next] : Read(next)).Cells);
+                var record = next < sample.Count ? sample[(int)next] : Read(next);
+                if (record.Truncated) cut.Add(index.RecordStart(next));
+                columns.WriteRow(record.Cells);
                 if (writer.IsStopped) return CliApp.ExitOk;
             }
             if (next >= sample.Count && sample.Count > 0) sample.Clear();
         }
         await complete.ConfigureAwait(false);
-        return CliApp.ExitOk;
+        if (cut.Count == 0) return CliApp.ExitOk;
+        await doc.WaitForIndexAsync(ct).ConfigureAwait(false);   // the line of each cut record
+        foreach (long start in cut)
+            console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"CSV record at line {doc.LineAtOffset(Math.Max(start, doc.Encoding.PreambleLength)) + 1} was longer than {MaxRecordBytes >> 20} MiB and was cut"));
+        return CliApp.ExitInvalidInput;
     }
 }
