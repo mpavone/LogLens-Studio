@@ -45,15 +45,16 @@ internal sealed class FormatLinePane : View
         set { _depth = value; SetNeedsDraw(); }
     }
 
-    /// <summary>UI thread: shows <paramref name="payload"/>, found on <paramref name="documentLine"/> (0-based), from its
-    /// first line.</summary>
-    public void Open(long documentLine, FormattedPayload payload)
+    /// <summary>UI thread: shows <paramref name="payload"/>, found on the line labelled <paramref name="lineLabel"/>
+    /// (the number the view shows for it: <see cref="ViewerModel.ListLabel"/>), from its first line.</summary>
+    public void Open(string lineLabel, FormattedPayload payload)
     {
+        ArgumentNullException.ThrowIfNull(lineLabel);
         ArgumentNullException.ThrowIfNull(payload);
         _lines = payload.Lines;
         _colorizer = payload.Format == DocumentFormat.Xml ? XmlColors : JsonColors;
         _title = string.Create(CultureInfo.InvariantCulture,
-            $"Line {documentLine + 1:N0} — {(payload.Format == DocumentFormat.Xml ? "XML" : "JSON")}");
+            $"Line {lineLabel} — {(payload.Format == DocumentFormat.Xml ? "XML" : "JSON")}");
         _top = _left = 0;
         Visible = true;
         SetNeedsDraw();

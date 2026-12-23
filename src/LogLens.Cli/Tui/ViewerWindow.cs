@@ -164,6 +164,7 @@ internal sealed partial class ViewerWindow : Runnable
     /// notice says so. With the feature off, the same notice as <c>P</c>.</summary>
     private void OpenFormatLine()
     {
+        _formatLineGeneration++;   // a J still pending is dropped, whatever this one does
         if (!_settings.Enabled)
         {
             _model.Notice = ViewerModel.FormattedOffNotice;
@@ -176,7 +177,7 @@ internal sealed partial class ViewerWindow : Runnable
             model.Notice = FormatLinePane.NothingFoundNotice;
             return;
         }
-        Observe(OpenFormatLineAsync(model, line, new FormatOptions(_settings.Indent), ++_formatLineGeneration));
+        Observe(OpenFormatLineAsync(model, line, new FormatOptions(_settings.Indent), _formatLineGeneration));
     }
 
     private static long FormatLineTarget(ViewerModel model)
@@ -212,7 +213,7 @@ internal sealed partial class ViewerWindow : Runnable
                 return;
             }
             _formatLine.Depth = LogView.Depth;
-            _formatLine.Open(line, payload);
+            _formatLine.Open(model.ListLabel(line), payload);   // JSON Lines: the record's source line, as the gutter
         }).ConfigureAwait(false);
     }
 

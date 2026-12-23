@@ -222,6 +222,29 @@ public class FormatLinePaneTests
     }
 
     [Fact]
+    public void J_JsonLinesFormattedView_TitleShowsTheSourceLine()
+    {
+        var sb = new StringBuilder();
+        for (int i = 1; i <= 10; i++) sb.Append("{\"id\":").Append(i).Append(",\"msg\":\"<a>").Append(i).Append("</a>\"}\n");
+        using var v = new Viewer(TempFile(sb.ToString(), ".jsonl"));
+        v.Ui.Key(new Key('P'));
+        v.Ui.WaitUntil(() => v.Window.IsFormatted, "the formatted view");
+        v.WaitForRowText(0, "{");
+        v.Ui.Type("/<a>3<");
+        v.Ui.Key(Key.Enter);
+        v.Ui.WaitUntil(() => v.Window.Current.CurrentMatch is { } m && m.Line > 2, "the match in record 3");
+        long copyLine = v.Window.Current.CurrentMatch!.Value.Line;
+        v.Ui.WaitUntil(() => Enumerable.Range(0, v.StatusRow).Any(r => v.Ui.Row(r).Contains("<a>3</a>", StringComparison.Ordinal)),
+            "the match line on screen");
+
+        v.Ui.Key(new Key('J'));
+
+        v.WaitForRowText(0, "Line 3 — XML");   // the record's source line, as the gutter: not the copy's line
+        Assert.NotEqual(3, copyLine + 1);
+        v.WaitForRowText(1, "<a>3</a>");
+    }
+
+    [Fact]
     public void Pane_ScrollAndClose()
     {
         var payload = new StringBuilder("{");
