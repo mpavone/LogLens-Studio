@@ -1,5 +1,6 @@
 using LogLens.Core.Documents;
 using LogLens.Core.Folding;
+using LogLens.Core.Text;
 using LogLens.Core.Tests.TestSupport;
 
 namespace LogLens.Core.Tests.Folding;
@@ -79,22 +80,62 @@ public class YamlDepthIndexTests
         Assert.Equal(2, index.Count);
     }
 
+    /// <summary>Forwards to a document; once armed, <see cref="WaitForIndexAsync"/> waits for <see cref="Release"/>,
+    /// which holds the scan of appended lines at a known point.</summary>
+    private sealed class GatedDocument(ITextDocument inner) : ITextDocument
+    {
+        private volatile TaskCompletionSource? _gate;
+
+        public void Arm() => _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => _gate?.TrySetResult();
+
+        public DetectedEncoding Encoding => inner.Encoding;
+        public long ByteLength => inner.ByteLength;
+        public long LineCount => inner.LineCount;
+        public long IndexedBytes => inner.IndexedBytes;
+        public bool IsIndexComplete => inner.IsIndexComplete;
+        public LineEnding DominantLineEnding => inner.DominantLineEnding;
+        public long LfCount => inner.LfCount;
+        public long CrLfCount => inner.CrLfCount;
+        public (long Line, long Bytes) LongestLine => inner.LongestLine;
+        public LineText GetLine(long line, int maxBytes = LineText.DefaultMaxBytes) => inner.GetLine(line, maxBytes);
+        public bool TryGetLine(long line, out LineText text, int maxBytes = LineText.DefaultMaxBytes) => inner.TryGetLine(line, out text, maxBytes);
+        public LineText ReadLineAt(long startOffset, int maxBytes = LineText.DefaultMaxBytes) => inner.ReadLineAt(startOffset, maxBytes);
+        public long FindNextLineStart(long byteOffset) => inner.FindNextLineStart(byteOffset);
+        public long LineAtOffset(long byteOffset) => inner.LineAtOffset(byteOffset);
+        public int ReadBytes(long offset, Span<byte> destination) => inner.ReadBytes(offset, destination);
+        public async Task WaitForIndexAsync(CancellationToken ct = default)
+        {
+            if (_gate is { } gate) await gate.Task.WaitAsync(ct);
+            await inner.WaitForIndexAsync(ct);
+        }
+        public event EventHandler<DocumentChangedEventArgs>? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+    }
+
     [Fact]
     public async Task Yaml_Append_ClearsIsCompleteUntilTheNewLinesAreCounted()
     {
         using var f = TempFile.WithText("a:\n  b: 1\n");
         using var doc = LogDocument.Open(f.Path, Manual);
-        using var index = YamlDepthIndex.Start(doc);
+        var gated = new GatedDocument(doc);
+        using var index = YamlDepthIndex.Start(gated);
         await index.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.True(index.IsComplete);
 
-        bool incompleteAtEvent = false;
-        doc.Changed += (_, e) => { if (e.Kind == DocumentChangeKind.Appended) incompleteAtEvent = !index.IsComplete; };
+        gated.Arm();   // the scan of the appended lines now waits until released
         f.AppendText("c:\n  d: 2\n");
         await doc.CheckForChangesAsync();
-
-        Assert.True(incompleteAtEvent || index.Count == 4);
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (index.IsComplete && DateTime.UtcNow < deadline) await Task.Delay(10, Ct);
+
+        Assert.False(index.IsComplete);
+        Assert.Equal(2, index.Count);
+
+        gated.Release();
         while ((index.Count < 4 || !index.IsComplete) && DateTime.UtcNow < deadline) await Task.Delay(10, Ct);
         Assert.Equal(4, index.Count);
         Assert.True(index.IsComplete);
