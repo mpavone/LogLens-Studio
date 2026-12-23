@@ -54,7 +54,7 @@ public class SearchMultiTests : IDisposable
         Make("skip.txt", "error z\n");
         var r = CliRunner.Run("search", "error", Path.Combine(_dir, "*.log"));
         Assert.Equal(0, r.Exit);
-        Assert.Equal($"{_dir}/a.log:error a\n{_dir}/b.log:error b\n{_dir}/c.log:error c\n", r.Out);
+        Assert.Equal($"{Path.Combine(_dir, "a.log")}:error a\n{Path.Combine(_dir, "b.log")}:error b\n{Path.Combine(_dir, "c.log")}:error c\n", r.Out);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class SearchMultiTests : IDisposable
         var r = CliRunner.Run("search", "error", missing, a);
         Assert.Equal(2, r.Exit);
         Assert.Equal($"{a}:error a\n", r.Out);
-        Assert.Equal($"loglens: {missing}: No such file or directory\n", r.Err);
+        Assert.Equal($"loglens: {missing}: No such file or directory{Environment.NewLine}", r.Err);   // stderr: console newline
     }
 
     [Fact]

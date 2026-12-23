@@ -1,0 +1,2 @@
+# Test data compares byte for byte with formatter output (LF): never convert line endings on checkout.
+tests/**/Data/** -text

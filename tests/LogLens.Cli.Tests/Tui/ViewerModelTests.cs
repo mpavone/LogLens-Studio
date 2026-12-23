@@ -196,9 +196,10 @@ public class ViewerModelTests
                 Thread.Sleep(1);
             }
             long shownAfter = watch.ElapsedMilliseconds;
-            // Premise: those rows came from bytes, not from the index.
-            Assert.True(model.IsEndMode, "premise: still in end mode when the last lines were shown");
-            Assert.True(doc.IndexedBytes < doc.ByteLength, "premise: the index had not reached the end");
+            // Premise: those rows came from bytes, not from the index. A machine whose disk and CPU index 200 MB faster
+            // than the end page is read (seen on GitHub's Windows runners) cannot show this; skip rather than fail.
+            if (!model.IsEndMode || doc.IndexedBytes >= doc.ByteLength)
+                Assert.Skip($"premise not met: the index finished within {shownAfter} ms, before the end rows were checked");
             Assert.Equal(-1, rows[^1].Line);
             Assert.Equal(-1, model.TopLine);
             Assert.Contains("line ? / ?", model.StatusText);
