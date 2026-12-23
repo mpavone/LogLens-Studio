@@ -13,11 +13,12 @@ namespace LogLens.Cli.Tui;
 /// column widths, search (<see cref="CsvCellSearch"/>), follow and the status. The same Core pieces as the Studio's
 /// CSV grid; the filter is a grid feature and is not offered here.
 /// <para><b>Widths.</b> <see cref="CsvColumns.EstimateWidths"/> over the header and the records of the first screen,
-/// capped at <see cref="MaxColumnWidth"/>; they are fixed once that screen was read whole (or the index is complete).
-/// A column beyond them is <see cref="CsvColumns.MinWidth"/> wide.</para>
+/// capped at <see cref="MaxColumnWidth"/>, computed once that screen is known and read whole (nothing is drawn
+/// before), so a file always gets the same layout. A column beyond them is <see cref="CsvColumns.MinWidth"/> wide.</para>
 /// <para><b>Reading.</b> <see cref="VisibleRows"/> never blocks: rows not read yet come without cells, and one read of
 /// the missing records runs on the thread pool at a time; its end raises <see cref="Changed"/>. Only the records on
-/// screen are kept. The last record, which may still grow, is read again when the index changes.</para>
+/// screen are kept. A record read before its end was known is read again when the index changes, and shown as it
+/// was until the new read arrives (no blank row).</para>
 /// <para><b>Threading.</b> Members are thread-safe (one lock); <see cref="Changed"/> comes on any thread.</para>
 /// </summary>
 internal sealed class CsvColumnModel : IDisposable
@@ -48,7 +49,8 @@ internal sealed class CsvColumnModel : IDisposable
     private long _pendingOffset = -1;        // the source offset whose record goes on top once indexed
     private Dictionary<long, string[]> _cells = [];   // record → display cells (the rows on screen)
     private long _cellsVersion;              // the index version they were read in
-    private long _lastCount;                 // records when the index last changed: the last one may grow
+    private HashSet<long> _open = [];        // cached records read before their end was known: they may grow
+    private readonly HashSet<long> _stale = []; // cached records to read again (still shown until then)
     private bool _reading;                   // a read of missing cells runs
     private string[]? _header;               // display names of record 0 (with a header), once read
     private int[] _widths = [];
@@ -103,6 +105,9 @@ internal sealed class CsvColumnModel : IDisposable
             lock (_gate) return ColumnCountCore();
         }
     }
+
+    /// <summary>The column widths are known (see <see cref="TryFixWidths"/>); until then the view draws nothing.</summary>
+    public bool WidthsReady { get { lock (_gate) return _widthsFixed; } }
 
     /// <summary>Changes whenever what the view draws changes (rows read, place, widths, match).</summary>
     public long DrawVersion { get { lock (_gate) return _drawVersion; } }
@@ -193,7 +198,7 @@ internal sealed class CsvColumnModel : IDisposable
                 long record = _rows.DocumentLine(row);
                 if (record < 0) break;
                 _cells.TryGetValue(record, out var cells);
-                if (cells is null) (missing ??= []).Add(record);
+                if (cells is null || _stale.Contains(record)) (missing ??= []).Add(record);
                 result.Add(new ColumnRow(row, record, cells));
             }
             header = HasHeader && _header is null && HeaderIndexed();
@@ -482,19 +487,35 @@ internal sealed class CsvColumnModel : IDisposable
         try
         {
             var read = new Dictionary<long, string[]>(records.Count);
+            var open = new List<long>();
             string[]? names = header ? Cells(0) : null;
-            foreach (long record in records) read[record] = Cells(record);
+            foreach (long record in records)
+            {
+                // Closed before it is read: its bytes are final (within this index version).
+                if (record >= Index.ClosedRecordCount) open.Add(record);
+                read[record] = Cells(record);
+            }
             lock (_gate)
             {
                 if (_disposed) return;
                 if (version == Index.Version)
                 {
-                    if (_cellsVersion != version) _cells = [];
+                    if (_cellsVersion != version)
+                    {
+                        _cells = [];
+                        _open = [];
+                        _stale.Clear();
+                    }
                     _cellsVersion = version;
-                    foreach (var (record, cells) in read) _cells[record] = cells;
+                    foreach (var (record, cells) in read)
+                    {
+                        _cells[record] = cells;
+                        _stale.Remove(record);
+                    }
+                    _open.UnionWith(open);
                     if (names is not null) _header = names;
                     Prune();
-                    if (!_widthsFixed) EstimateWidths();
+                    TryFixWidths();
                 }
                 _drawVersion++;
                 changed = true;
@@ -527,26 +548,37 @@ internal sealed class CsvColumnModel : IDisposable
         long first = _rows.DocumentLine(top), last = _rows.DocumentLine(Math.Min(RowCountCore() - 1, top + _height - 1));
         if (first < 0 || last < 0 || _cells.Count <= Math.Max(1, _height)) return;
         foreach (long record in _cells.Keys.ToList())
-            if (record < first || record > last) _cells.Remove(record);
+            if (record < first || record > last)
+            {
+                _cells.Remove(record);
+                _open.Remove(record);
+                _stale.Remove(record);
+            }
     }
 
-    /// <summary>Under _gate: the widths from the header and the rows on screen; fixed once a screen is full or the
-    /// index is complete.</summary>
-    private void EstimateWidths()
+    /// <summary>Under _gate: fixes the widths from the header and the first screen once that screen is known and read
+    /// whole: the start place is resolved, the header is read, and the screen is full (or the index complete, for a
+    /// shorter file). The same file therefore always gets the same layout, whatever the timing of the reads; until
+    /// then nothing is drawn (<see cref="WidthsReady"/>). True when they were fixed now.</summary>
+    private bool TryFixWidths()
     {
+        if (_widthsFixed || _height <= 0 || _pendingOffset >= 0) return false;
+        if (HasHeader && _header is null && Index.RecordCount > 0) return false;
+        long count = RowCountCore(), top = EffectiveTop();
+        long shown = Math.Clamp(count - top, 0, _height);
+        if (shown < _height && !Index.IsComplete) return false;   // the first screen is not there yet
         var sample = new List<CsvRecord>();
         if (HasHeader && _header is { } names) sample.Add(ToRecord(names));
-        int rows = 0;
-        foreach (var cells in _cells.Values)
+        for (long row = top; row < top + shown; row++)
         {
+            if (!_cells.TryGetValue(_rows.DocumentLine(row), out var cells)) return false;   // not read yet
             sample.Add(ToRecord(cells));
-            rows++;
         }
-        if (sample.Count == 0) return;
         var widths = CsvColumns.EstimateWidths(sample);
         for (int i = 0; i < widths.Length; i++) widths[i] = Math.Min(widths[i], MaxColumnWidth);
         _widths = widths;
-        _widthsFixed = (_height > 0 && rows >= _height) || (Index.IsComplete && (!HasHeader || _header is not null));
+        _widthsFixed = true;
+        return true;
     }
 
     private static CsvRecord ToRecord(string[] cells) =>
@@ -566,11 +598,12 @@ internal sealed class CsvColumnModel : IDisposable
         {
             if (_disposed) return;
             var before = Shown();
-            // The last record known before may have grown: read again.
-            bool reread = _lastCount > 0 && _cells.Remove(_lastCount - 1);
-            _lastCount = Index.RecordCount;
+            // A record read before its end was known may have grown: read it again, showing it as it was until then.
+            _stale.UnionWith(_open);
+            _open.Clear();
             bool placed = ResolvePendingOffset();
-            if (reread || placed || Shown() != before) _drawVersion++;   // else only the status changed
+            bool fixedNow = TryFixWidths();   // e.g. a short file whose index completed after its rows were read
+            if (placed || fixedNow || Shown() != before) _drawVersion++;   // else only the status changed
         }
         RaiseChanged();
     }
@@ -581,9 +614,10 @@ internal sealed class CsvColumnModel : IDisposable
         {
             if (_disposed) return;
             _cells = [];
+            _open = [];
+            _stale.Clear();
             _header = null;
             _match = null;
-            _lastCount = 0;
             _drawVersion++;
         }
         RaiseChanged();

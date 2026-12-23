@@ -51,6 +51,7 @@ internal sealed class CsvColumnView : View
         long version = model.DrawVersion;   // before reading: a change while drawing draws again
         var rows = model.VisibleRows();
         _shown = (version, Viewport.Width, Viewport.Height);
+        if (!model.WidthsReady) return true;   // the layout is not known yet: no row drawn in a provisional one
         var normal = GetAttributeForRole(VisualRole.Normal);
         var bold = new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Bold);
         var reverse = new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Reverse);

@@ -63,6 +63,8 @@ public class CsvColumnViewTests
         {
             Ui.Key(new Key('P'));
             Ui.WaitUntil(() => Window.Columns is { Index.IsComplete: true }, "the column view, indexed");
+            // The layout is fixed from the first screen: wait for it to be drawn before any key moves the view.
+            Ui.WaitUntil(() => Ui.Row(0).Trim().Length > 0, "the header row drawn");
         }
 
         public string Status => Ui.Row(StatusRow);
