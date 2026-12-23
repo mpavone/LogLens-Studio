@@ -30,6 +30,8 @@ public sealed partial class YamlValidation : IDisposable
     private const double ProgressStep = 0.01;
     private const int EventsPerCancellationCheck = 4096;
     private const string NestingMessage = "nesting deeper than 1,000 levels";
+    private const string FlowIndentMessage =
+        "While scanning a plain scalar in a flow collection, found a line not indented more than the enclosing block.";
 
     private readonly ITextDocument _document;
     private readonly bool _completeLinesOnly;
@@ -162,7 +164,8 @@ public sealed partial class YamlValidation : IDisposable
     /// records the first error; where and on which line it is, or null at the end.</summary>
     private Stop? Parse(SourceTextReader reader, long start, long lineBase, CancellationToken ct)
     {
-        var parser = new Parser(reader);
+        var scanner = new Scanner(reader);
+        var parser = new Parser(scanner);
         int depth = 0;
         int events = 0;
         try
@@ -182,6 +185,16 @@ public sealed partial class YamlValidation : IDisposable
         catch (YamlException e)
         {
             return Record(reader, start, lineBase, e.Start, CleanMessage(e.Message));
+        }
+        catch (InvalidOperationException e) when (e.GetType() == typeof(InvalidOperationException)
+                                                  && e.TargetSite?.DeclaringType == typeof(Scanner))
+        {
+            // YamlDotNet's scanner (ScanPlainScalar) throws a bare InvalidOperationException, not a YamlException, when
+            // a line inside a flow collection is not indented more than the enclosing block (as in "b: [1, 2" then
+            // "c: 3" on the next line, typical of an unclosed flow). It is a syntax error, at the scanner's position:
+            // the start of that line's text. Only that exact exception from the scanner: ObjectDisposedException (an
+            // InvalidOperationException) and anything else still end the check as before.
+            return Record(reader, start, lineBase, scanner.CurrentPosition, FlowIndentMessage);
         }
     }
 
