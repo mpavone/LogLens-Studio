@@ -347,4 +347,41 @@ public sealed class FoldingRowSourceTests
         long growth = GC.GetTotalMemory(true) - before;
         Assert.True(growth < 16L * 1024 * 1024, $"memory grew by {growth:N0} bytes");
     }
+
+    /// <summary>Depths whose next read throws once when <see cref="ThrowNext"/> is set (a replaced .depth file).</summary>
+    private sealed class ThrowingOnceDepths(MemoryDepthSource inner) : IDepthSource
+    {
+        private int _throwNext, _thrown;
+        public bool ThrowNext { set => Volatile.Write(ref _throwNext, value ? 1 : 0); }
+        public bool Thrown => Volatile.Read(ref _thrown) == 1;
+        public long Count => inner.Count;
+        public bool IsComplete => inner.IsComplete;
+        public event EventHandler? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+
+        public int Read(long firstLine, Span<byte> into)
+        {
+            if (Interlocked.Exchange(ref _throwNext, 0) == 1)
+            {
+                Volatile.Write(ref _thrown, 1);
+                throw new IOException("replaced");
+            }
+            return inner.Read(firstLine, into);
+        }
+    }
+
+    [Fact]
+    public async Task FailingRead_InTheBackgroundScan_LaterGrowthIsStillPickedUp()
+    {
+        var inner = new MemoryDepthSource(0, 0, 0);
+        var depths = new ThrowingOnceDepths(inner);
+        using var rows = new FoldingRowSource(depths, FoldKind.Closing, FoldState.None);
+        Assert.Equal(3, rows.RowCount);
+
+        depths.ThrowNext = true;
+        inner.Append(0);
+        await WaitUntil(() => depths.Thrown, "the failing read");
+
+        inner.Append(0, 0);
+        await WaitUntil(() => rows.RowCount == 6, "the rows after the failure");
+    }
 }

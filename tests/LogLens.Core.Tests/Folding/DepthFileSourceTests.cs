@@ -78,4 +78,24 @@ public class DepthFileSourceTests
         Assert.Equal(bytes[5], into[0]);
         Assert.True(source.IsComplete);
     }
+
+    [Fact]
+    public void DepthFile_WriterEndsDuringRefresh_CompleteHasTheFinalCount()
+    {
+        using var f = TempFile.WithBytes([0, 1]);
+        bool armed = false, ended = false;
+        // The formatter writes its last bytes and ends between the reads of Refresh: the writer state must be read
+        // first, so "complete" never comes with the count from before those bytes.
+        using var source = new DepthFileSource(f.Path, () =>
+        {
+            if (armed && !ended) { f.AppendBytes([1, 0]); ended = true; }
+            return ended;
+        });
+
+        armed = true;
+        source.Refresh();
+
+        Assert.True(source.IsComplete);
+        Assert.Equal(4, source.Count);
+    }
 }

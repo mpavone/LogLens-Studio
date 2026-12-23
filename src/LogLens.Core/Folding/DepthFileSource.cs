@@ -48,11 +48,11 @@ public sealed class DepthFileSource : IDepthSource, IDisposable
     public void Refresh()
     {
         bool changed;
+        bool ended = _writingEnded();   // before the length: once the writer ended, the length read after is final
         lock (_gate)
         {
             if (_disposed) return;
             long length = _file.Length;
-            bool ended = _writingEnded();
             changed = length > _count;
             _count = Math.Max(_count, length);
             bool complete = _complete || (ended && _count == length);

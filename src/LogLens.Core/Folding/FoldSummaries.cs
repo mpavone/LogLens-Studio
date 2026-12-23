@@ -198,7 +198,18 @@ public sealed class FoldSummaries : IDisposable
                 continue;
             }
             int n = _depths.Read(e.Pos, buffer.AsSpan(0, (int)Math.Min(count - e.Pos, buffer.Length)));
-            if (n == 0) continue;
+            if (n == 0)
+            {
+                // The source is disposed (its Count stays) or its file was cut short: stop, or wait for a change,
+                // instead of reading again at once.
+                lock (_gate)
+                {
+                    if (e.Evicted || _disposed) return;
+                    e.Waiting = true;
+                    _waiting.Add(e);
+                }
+                return;
+            }
             int childDepth = e.Depth + 1;
             for (int i = 0; i < n; i++)
             {

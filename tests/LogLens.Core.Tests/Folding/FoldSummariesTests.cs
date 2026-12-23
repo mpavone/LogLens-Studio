@@ -173,4 +173,80 @@ public sealed class FoldSummariesTests
         Assert.Equal(" …", summaries.SuffixOf(0));
         Assert.Equal(" … 1 key }", await FinalSuffix(summaries, 3));
     }
+
+    /// <summary>Depths whose worker-side reads return nothing while <see cref="Dead"/> (a disposed or truncated .depth
+    /// file) and count the reads.</summary>
+    private sealed class DeadDepths(MemoryDepthSource inner) : IDepthSource
+    {
+        private int _reads;
+        public volatile bool Dead;
+        public int Reads => Volatile.Read(ref _reads);
+        public long Count => inner.Count;
+        public bool IsComplete => inner.IsComplete;
+        public event EventHandler? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+
+        public int Read(long firstLine, Span<byte> into)
+        {
+            if (into.Length == 2) return inner.Read(firstLine, into);
+            Interlocked.Increment(ref _reads);
+            return Dead ? 0 : inner.Read(firstLine, into);
+        }
+    }
+
+    private static async Task<int> SettledReads(DeadDepths depths)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        int before = depths.Reads;
+        while (true)
+        {
+            await Task.Delay(200, Ct);
+            int after = depths.Reads;
+            if (after == before) return after;
+            if (DateTime.UtcNow > deadline) Assert.Fail("The worker kept reading: " + after + " reads");
+            before = after;
+        }
+    }
+
+    [Fact]
+    public async Task ReadReturnsNothing_TheWorkerParks()
+    {
+        var inner = new MemoryDepthSource(0, 1, 1, 1);
+        var depths = new DeadDepths(inner) { Dead = true };
+        var doc = new LinesDocument(5, n => n switch { 0 => "[", 4 => "]", _ => "  1," });
+        using var summaries = new FoldSummaries(doc, depths, FoldKind.Closing);
+
+        Assert.Equal(" …", summaries.SuffixOf(0));
+        int reads = await SettledReads(depths);
+        Assert.True(reads < 10, "reads " + reads);
+
+        depths.Dead = false;
+        inner.Append(0);
+        inner.Complete();
+
+        Assert.Equal(" … 3 items ]", await FinalSuffix(summaries, 0));
+    }
+
+    [Fact]
+    public async Task ReadReturnsNothing_AfterDispose_TheWorkerEnds()
+    {
+        var inner = new MemoryDepthSource(0, 1, 1, 1);
+        var depths = new DeadDepths(inner);
+        var doc = new LinesDocument(5, n => n switch { 0 => "[", 4 => "]", _ => "  1," });
+        var summaries = new FoldSummaries(doc, depths, FoldKind.Closing);
+        Assert.Equal(" …", summaries.SuffixOf(0));
+        int parked = await SettledReads(depths);   // parked, waiting for the end of the node
+
+        depths.Dead = true;
+        inner.Append(1);                           // wakes the worker, but reads now return nothing
+        var deadline = DateTime.UtcNow + Timeout;
+        while (depths.Reads == parked)
+        {
+            if (DateTime.UtcNow > deadline) Assert.Fail("The worker did not wake");
+            await Task.Delay(10, Ct);
+        }
+        summaries.Dispose();
+
+        int reads = await SettledReads(depths);
+        Assert.True(reads < 10, "reads " + reads);
+    }
 }

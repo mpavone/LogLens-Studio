@@ -438,36 +438,47 @@ public sealed class FoldingRowSource : IRowSource, IDisposable
     }
 
     /// <summary>Thread pool: scans until caught up with the depths, raising <see cref="Changed"/> at most every
-    /// 50 ms and once at the end.</summary>
+    /// 50 ms and once at the end. A depth file that fails to read (replaced, or closed under it) ends the round; the
+    /// next change of the depths starts another.</summary>
     private void Pump()
     {
         long lastRaise = Environment.TickCount64;
-        while (true)
+        bool ended = false;
+        try
         {
-            lock (_pumpGate)
-            {
-                if (!_dirty || _disposed) { _pumping = false; return; }
-                _dirty = false;
-            }
-            bool pending = false;
             while (true)
             {
-                bool progressed;
-                lock (_scanGate)
+                lock (_pumpGate)
                 {
-                    if (_disposed) break;
-                    progressed = ScanBlock(_gen);
+                    if (!_dirty || _disposed) { _pumping = false; ended = true; return; }
+                    _dirty = false;
                 }
-                if (!progressed) break;
-                pending = true;
-                if (Environment.TickCount64 - lastRaise >= NotifyIntervalMs)
+                bool pending = false;
+                while (true)
                 {
-                    pending = false;
-                    lastRaise = Environment.TickCount64;
-                    Changed?.Invoke(this, EventArgs.Empty);
+                    bool progressed;
+                    lock (_scanGate)
+                    {
+                        if (_disposed) break;
+                        try { progressed = ScanBlock(_gen); }
+                        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { progressed = false; }
+                    }
+                    if (!progressed) break;
+                    pending = true;
+                    if (Environment.TickCount64 - lastRaise >= NotifyIntervalMs)
+                    {
+                        pending = false;
+                        lastRaise = Environment.TickCount64;
+                        Changed?.Invoke(this, EventArgs.Empty);
+                    }
                 }
+                if (pending && !_disposed) Changed?.Invoke(this, EventArgs.Empty);
             }
-            if (pending && !_disposed) Changed?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            // Anything else escaping (a failing Changed subscriber) must not leave the rows stuck.
+            if (!ended) lock (_pumpGate) _pumping = false;
         }
     }
 
