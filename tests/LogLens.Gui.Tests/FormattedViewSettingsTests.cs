@@ -1,3 +1,4 @@
+using LogLens.Core.Settings;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using LogLens.Core.Formatting;

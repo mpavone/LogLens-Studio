@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using LogLens.Core.Formatting;
+using LogLens.Core.Settings;
 using LogLens.Gui.Settings;
 using LogLens.Gui.ViewModels;
 using LogLens.Gui.Views;

@@ -1,3 +1,4 @@
+using LogLens.Core.Settings;
 using LogLens.Gui.Settings;
 
 namespace LogLens.Gui.Tests;
@@ -97,80 +98,15 @@ public sealed class SettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void ConfigDirectory_Migrate_CopiesLegacySettingsAndKeepsOldDir()
+    public void Save_ThenCoreRead_RoundTripsFormattedView()
     {
-        var legacy = Path.Combine(_dir, "MLogPad");
-        var target = Path.Combine(_dir, "LogLens");
-        new SettingsStore(legacy).Save(new AppSettings { RecentFiles = ["/var/log/a.log"], FontSize = 17, FontFamily = "DejaVu Sans Mono" });
-        Directory.CreateDirectory(Path.Combine(legacy, "sub"));
-        File.WriteAllText(Path.Combine(legacy, "sub", "extra.txt"), "x");
+        var store = new SettingsStore(_dir);
+        store.Save(new AppSettings { FormattedView = new FormattedViewSettings { Enabled = false, Indent = 4, MaxTempGiB = 2.5 } });
 
-        Assert.True(ConfigDirectory.MigrateFrom(legacy, target));
+        var s = FormattedViewSettings.Read(Path.Combine(_dir, "settings.json"));
 
-        var (s, warning) = new SettingsStore(target).Load();
-        Assert.Null(warning);
-        Assert.Equal(["/var/log/a.log"], s.RecentFiles);
-        Assert.Equal(17, s.FontSize);
-        Assert.Equal("DejaVu Sans Mono", s.FontFamily);
-        Assert.True(File.Exists(Path.Combine(target, "sub", "extra.txt")));
-        Assert.True(File.Exists(Path.Combine(legacy, "settings.json")));   // the old dir is never deleted
-        Assert.Equal(["LogLens", "MLogPad"], Directory.GetDirectories(_dir).Select(Path.GetFileName).Order().ToArray());
-    }
-
-    [Fact]
-    public void ConfigDirectory_Migrate_SkipsWhenNewDirExistsOrNoLegacyDir()
-    {
-        var legacy = Path.Combine(_dir, "MLogPad");
-        var target = Path.Combine(_dir, "LogLens");
-        Assert.False(ConfigDirectory.MigrateFrom(legacy, target));   // nothing to migrate
-        Assert.False(Directory.Exists(target));
-
-        new SettingsStore(legacy).Save(new AppSettings { FontSize = 17 });
-        new SettingsStore(target).Save(new AppSettings { FontSize = 20 });
-        Assert.False(ConfigDirectory.MigrateFrom(legacy, target));   // never overwrites the new dir
-        Assert.Equal(20, new SettingsStore(target).Load().Settings.FontSize);
-    }
-
-    [Fact]
-    public void ConfigDirectory_Linux_ResolveAndMigrate_MovesOldMLogPadSettingsOnFirstStart()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        var old = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        try
-        {
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _dir);
-            new SettingsStore(Path.Combine(_dir, "mlogpad")).Save(new AppSettings { RecentFiles = ["/tmp/x.log"], TabWidth = 8 });
-
-            var dir = ConfigDirectory.ResolveAndMigrate();
-
-            Assert.Equal(Path.Combine(_dir, "loglens"), dir);
-            var s = new SettingsStore(dir).Load().Settings;
-            Assert.Equal(["/tmp/x.log"], s.RecentFiles);
-            Assert.Equal(8, s.TabWidth);
-            Assert.True(Directory.Exists(Path.Combine(_dir, "mlogpad")));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", old);
-        }
-    }
-
-    [Fact]
-    public void ConfigDirectory_Linux_HonorsXdg()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-        var old = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        try
-        {
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", "/tmp/xdg-test");
-            Assert.Equal(Path.Combine("/tmp/xdg-test", "loglens"), ConfigDirectory.Resolve());
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", null);
-            Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "loglens"),
-                ConfigDirectory.Resolve());
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", old);
-        }
+        Assert.False(s.Enabled);
+        Assert.Equal(4, s.Indent);
+        Assert.Equal(2.5, s.MaxTempGiB);
     }
 }

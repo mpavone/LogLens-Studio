@@ -1,4 +1,4 @@
-namespace LogLens.Gui.Settings;
+namespace LogLens.Core.Settings;
 
 public static class ConfigDirectory
 {
