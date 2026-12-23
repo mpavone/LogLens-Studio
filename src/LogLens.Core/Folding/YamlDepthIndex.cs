@@ -4,8 +4,10 @@ namespace LogLens.Core.Folding;
 
 /// <summary>Depths of the lines of a YAML document, from their indentation, found by a background scan that goes on
 /// with the lines appended later. A list item ("- ") counts its indentation as indent + 1. Blank and comment lines
-/// take the depth of the next content line (0 at the end of the document). A reload or rotation stops the scan: the
-/// owner makes a new index.</summary>
+/// take the depth of the next content line. Blank and comment lines at the end of the document, when the scan catches
+/// up with it, are published with depth 0 so that every line has a depth; a later append after them does not revise
+/// that depth. A reload or rotation stops the scan (no line of the new content is stored): the owner makes a new
+/// index.</summary>
 public sealed class YamlDepthIndex : IDepthSource, IDisposable
 {
     private const int ChunkSize = 64 * 1024;
@@ -46,7 +48,8 @@ public sealed class YamlDepthIndex : IDepthSource, IDisposable
     /// <inheritdoc/>
     public long Count { get { lock (_gate) return _count; } }
 
-    /// <inheritdoc/>
+    /// <summary>True when the scan has caught up with the document and the document's index is complete; false again
+    /// as soon as an append arrives, until the new lines are counted.</summary>
     public bool IsComplete { get { lock (_gate) return _complete; } }
 
     /// <inheritdoc/>
@@ -95,6 +98,7 @@ public sealed class YamlDepthIndex : IDepthSource, IDisposable
                 {
                     if (_stopped) return;
                     _dirty = true;
+                    _complete = false;
                     if (_pumping) return;
                     _pumping = true;
                 }
@@ -102,8 +106,8 @@ public sealed class YamlDepthIndex : IDepthSource, IDisposable
                 break;
             case DocumentChangeKind.Reloaded:
             case DocumentChangeKind.Rotated:
-                Stop();
                 _cts.Cancel();
+                Stop();
                 break;
         }
     }
@@ -185,6 +189,7 @@ public sealed class YamlDepthIndex : IDepthSource, IDisposable
     {
         lock (_gate)
         {
+            if (_stopped) throw new OperationCanceledException();
             for (long i = 0; i < times; i++)
             {
                 if (_count % ChunkSize == 0 && _count / ChunkSize == _chunks.Count) _chunks.Add(new byte[ChunkSize]);

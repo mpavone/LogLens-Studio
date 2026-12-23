@@ -78,4 +78,25 @@ public class YamlDepthIndexTests
 
         Assert.Equal(2, index.Count);
     }
+
+    [Fact]
+    public async Task Yaml_Append_ClearsIsCompleteUntilTheNewLinesAreCounted()
+    {
+        using var f = TempFile.WithText("a:\n  b: 1\n");
+        using var doc = LogDocument.Open(f.Path, Manual);
+        using var index = YamlDepthIndex.Start(doc);
+        await index.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.True(index.IsComplete);
+
+        bool incompleteAtEvent = false;
+        doc.Changed += (_, e) => { if (e.Kind == DocumentChangeKind.Appended) incompleteAtEvent = !index.IsComplete; };
+        f.AppendText("c:\n  d: 2\n");
+        await doc.CheckForChangesAsync();
+
+        Assert.True(incompleteAtEvent || index.Count == 4);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while ((index.Count < 4 || !index.IsComplete) && DateTime.UtcNow < deadline) await Task.Delay(10, Ct);
+        Assert.Equal(4, index.Count);
+        Assert.True(index.IsComplete);
+    }
 }
