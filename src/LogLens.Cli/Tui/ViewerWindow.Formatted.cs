@@ -158,6 +158,7 @@ internal sealed partial class ViewerWindow
         {
             DisplayName = Path.GetFileName(_source.Document.Path),
             Records = session.Records,
+            FormattingEnded = () => session.StopReason is not null || session.Completion.IsCompleted || session.IsComplete,
         };
         var state = FormattedViewState.ForSession(format.Format, session, _source, model, Post);
         _formatted = state;

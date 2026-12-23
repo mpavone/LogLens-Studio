@@ -177,4 +177,98 @@ public class JsonLinesRecordsTests
         v.WaitForStatus("/ 32");
         Assert.Contains("FOLLOW", v.Status);
     }
+
+    private static (LogDocument Doc, ViewerModel Model, RecordMap Map, string Path) ModelWithRecords(bool[] ended)
+    {
+        string path = TempFile(string.Concat(Enumerable.Range(0, 100).Select(i => $"line {i}\n")));
+        var doc = LogDocument.Open(path, new LogDocumentOptions { MonitorChanges = false });
+        var map = new RecordMap();
+        for (int r = 0; r < 3; r++) map.Add(r, r * 10);   // source lines 0..2 at formatted lines 0, 10, 20
+        map.UpdateLinesWritten(30);
+        var model = new ViewerModel(doc, 5, 80) { Records = map, FormattingEnded = () => ended[0] };
+        return (doc, model, map, path);
+    }
+
+    [Fact]
+    public async Task GoToLine_BeforeFormattingReachesIt_WaitsThenGoesToTheRecord()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ended = new[] { false };
+        var (doc, model, map, path) = ModelWithRecords(ended);
+        try
+        {
+            await doc.WaitForIndexAsync(ct);
+            var go = model.GoToLineAsync(6, ct);   // source line 5: not formatted yet
+            await Task.Delay(100, ct);
+            Assert.False(go.IsCompleted);
+            Assert.Contains(ViewerModel.WaitingForFormattingNotice, model.StatusText, StringComparison.Ordinal);
+            Assert.Equal(0, model.TopLine);
+
+            map.Add(3, 30);
+            map.Add(5, 50);
+            map.UpdateLinesWritten(60);
+            await go.WaitAsync(TimeSpan.FromMilliseconds(TimeBudget.Ms(3000)), ct);
+
+            Assert.Equal(50, model.TopLine);
+            Assert.DoesNotContain(ViewerModel.WaitingForFormattingNotice, model.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            model.Dispose();
+            doc.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task GoToLine_WaitingForFormatting_ScrollCancelsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (doc, model, map, path) = ModelWithRecords([false]);
+        try
+        {
+            await doc.WaitForIndexAsync(ct);
+            var go = model.GoToLineAsync(6, ct);
+            await Task.Delay(100, ct);
+            Assert.Contains(ViewerModel.WaitingForFormattingNotice, model.StatusText, StringComparison.Ordinal);
+
+            model.ScrollLines(1);
+            await go.WaitAsync(TimeSpan.FromMilliseconds(TimeBudget.Ms(3000)), ct);
+            map.Add(5, 50);   // arrives later: must not move the view
+            map.UpdateLinesWritten(60);
+            await Task.Delay(150, ct);
+
+            Assert.Equal(1, model.TopLine);
+            Assert.DoesNotContain(ViewerModel.WaitingForFormattingNotice, model.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            model.Dispose();
+            doc.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task GoToLine_AfterFormattingEnded_PastTheEnd_GoesToLastRecord_BlankLineSaysSo()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (doc, model, map, path) = ModelWithRecords([true]);
+        try
+        {
+            await doc.WaitForIndexAsync(ct);
+            await model.GoToLineAsync(90, ct);
+            Assert.Equal(20, model.TopLine);   // the last record's first line
+            map.Add(4, 40);                    // source line 3 is no record
+            map.UpdateLinesWritten(50);
+            await model.GoToLineAsync(4, ct);
+            Assert.Contains("Line 4 is not a record", model.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            model.Dispose();
+            doc.Dispose();
+            File.Delete(path);
+        }
+    }
 }

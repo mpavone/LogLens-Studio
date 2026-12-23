@@ -330,7 +330,11 @@ internal sealed partial class ViewerModel : IDisposable
     public async Task GoToLineAsync(long oneBased, CancellationToken ct)
     {
         long line = Math.Max(0, oneBased - 1);
-        if (Records is { } records && !GoToRecord(records, ref line)) return;
+        if (Records is { } records)
+        {
+            await GoToRecordAsync(records, line, ct).ConfigureAwait(false);
+            return;
+        }
         await GoToDocumentLineAsync(line, ct).ConfigureAwait(false);
     }
 
@@ -381,27 +385,102 @@ internal sealed partial class ViewerModel : IDisposable
         }
     }
 
-    /// <summary>JSON Lines: turns the source line in <paramref name="line"/> into its record's first formatted line.
-    /// A line past the last record goes to the last record; a blank line, or one between records, says so in the notice
-    /// and moves nothing (false).</summary>
-    private bool GoToRecord(RecordMap records, ref long line)
+    /// <summary>Notice-like status while a go-to waits for the formatter to reach its source line.</summary>
+    public const string WaitingForFormattingNotice = "Waiting for formatting… (Ctrl+C to cancel)";
+
+    /// <summary>JSON Lines: formatting has ended (or its first pass: only appended lines can still come), so a source
+    /// line not among the records will not become one. Set with <see cref="Records"/>.</summary>
+    internal Func<bool>? FormattingEnded { get; init; }
+
+    private bool _waitingFormat;
+
+    /// <summary>JSON Lines: the first formatted line of source line <paramref name="line"/>. Found: true. Known not to
+    /// be a record (blank, between records): false with <paramref name="notARecord"/>. Not formatted yet: false.
+    /// After formatting ended, a line past the last record goes to the last record.</summary>
+    private bool TryRecordLine(RecordMap records, long line, out long first, out bool notARecord)
     {
-        long first = records.FirstLineOfSourceLine(line);
-        if (first < 0)
+        notARecord = false;
+        first = records.FirstLineOfSourceLine(line);
+        if (first >= 0) return true;
+        long count = records.Count;
+        long last = count > 0 ? records.RangeOf(count - 1).First : -1;
+        if (count > 0 && line < records.SourceLineOf(last))
         {
-            long count = records.Count;
-            if (count == 0) return false;
-            long last = records.RangeOf(count - 1).First;
-            if (line > records.SourceLineOf(last)) first = last;
-            else
+            notARecord = true;   // records come in source order
+            return false;
+        }
+        if (FormattingEnded?.Invoke() ?? true)
+        {
+            if (count > 0 && records.SourceLineOf(last) is >= 0 && line > records.SourceLineOf(last))
             {
-                lock (_gate) _notice = string.Create(CultureInfo.InvariantCulture, $"Line {line + 1:N0} is not a record");
-                RaiseChanged();
-                return false;
+                first = last;
+                return true;
+            }
+            notARecord = true;
+        }
+        return false;
+    }
+
+    /// <summary>JSON Lines go-to: waits (status "Waiting for formatting…") until the formatter reaches the source line,
+    /// then goes to its first formatted line. Another command or <paramref name="ct"/> ends the wait.</summary>
+    private async Task GoToRecordAsync(RecordMap records, long sourceLine, CancellationToken ct)
+    {
+        long stamp;
+        lock (_gate)
+        {
+            BeginCommand();
+            stamp = _navStamp;
+        }
+        bool waiting = false;
+        try
+        {
+            while (true)
+            {
+                if (TryRecordLine(records, sourceLine, out long first, out bool notARecord))
+                {
+                    lock (_gate)
+                    {
+                        if (stamp != _navStamp || _disposed) return;
+                        _waitingFormat = false;
+                    }
+                    await GoToDocumentLineAsync(first, ct).ConfigureAwait(false);
+                    return;
+                }
+                Task signal;
+                lock (_gate)
+                {
+                    if (stamp != _navStamp || _disposed) return;
+                    if (notARecord)
+                    {
+                        _waitingFormat = false;
+                        _notice = string.Create(CultureInfo.InvariantCulture, $"Line {sourceLine + 1:N0} is not a record");
+                        break;
+                    }
+                    if (!waiting)
+                    {
+                        waiting = _waitingFormat = true;
+                    }
+                    signal = _docSignal.Task;
+                }
+                if (waiting) RaiseChanged();
+                try
+                {
+                    await signal.WaitAsync(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Poll: the formatter's progress does not signal the document until the copy is read.
+                }
             }
         }
-        line = first;
-        return true;
+        finally
+        {
+            lock (_gate)
+            {
+                if (stamp == _navStamp) _waitingFormat = false;
+            }
+            RaiseChanged();
+        }
     }
 
     /// <summary>File name, position (<c>line N / M (P%)</c>, or <c>line ? / ?  (P%)</c> by bytes in end mode),
@@ -467,6 +546,7 @@ internal sealed partial class ViewerModel : IDisposable
             int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
             if (_waitingGoTo) segments.Add(new(string.Create(c, $"Waiting for indexing… {indexed}%"), IndexingPriority, true));
             else if (!_doc.IsIndexComplete) segments.Add(new(string.Create(c, $"indexing {indexed}%"), IndexingPriority, true));
+            if (_waitingFormat) segments.Add(new(WaitingForFormattingNotice, IndexingPriority, true));
             if (_follow) segments.Add(new("FOLLOW", FollowPriority));
             if (_doc.LockMode == LockMode.Detached) segments.Add(new("[Detached]", ReadModePriority));
             if (_doc.IsDeleted) segments.Add(new("file deleted", DeletedPriority));
@@ -539,6 +619,7 @@ internal sealed partial class ViewerModel : IDisposable
     {
         _navStamp++;
         _waitingGoTo = false;
+        _waitingFormat = false;
         _notice = null;
     }
 
