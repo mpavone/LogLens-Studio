@@ -233,8 +233,9 @@ copy (a JSON file of many GB shows its first formatted screen at once and the st
 `Formatting N%`), and everything else (scrolling, search, go to line, filter, Find all, follow) works on the
 formatted text. `P` again returns to the source. The line at the top stays at the top: it is mapped between
 the two views (for JSON Lines, the record is kept; for CSV, the record), and search and filter text are kept
-for each view. The temporary copy is kept while the viewer runs (so toggling back and forth
-does not format again) and deleted when it ends; `formattedView.maxTempGiB` (below) limits its size.
+for each view. A complete JSON or XML copy is kept while the viewer runs (so toggling back and forth
+does not format again; a JSON Lines file is formatted again each time) and deleted when it ends;
+`formattedView.maxTempGiB` (below) limits its size.
 
 | Format | In the formatted view |
 |---|---|
@@ -490,7 +491,7 @@ command.
 
 | Option | Effect |
 |---|---|
-| `--as <format>` | The format: `json`, `jsonl`, `yaml`, `xml`, `csv` or `tsv`. Default: detected from the file name and content. For `csv` the delimiter is the detected one (`,` when the file does not look like CSV). |
+| `--as <format>` | The format: `json`, `jsonl`, `yaml`, `xml`, `csv` or `tsv`. Default: detected from the file name and content; when the content does not show a format (for example a JSON file broken within its first 64 KiB), the file name's extension decides: `.json`, `.jsonl` / `.ndjson`, `.xml`, `.yaml` / `.yml`, `.csv`, `.tsv`, so that its errors are reported with their positions (exit 3). For `csv` the delimiter is the detected one (`,` when the file does not look like CSV). |
 | `--indent <2\|4>` | Spaces per indentation level (default 2). |
 | `--line <N>` | Instead of the whole file, format the JSON or XML payload found on line *N* (1-based), as `J` does in the viewer. |
 | `--lock`, `--encoding` | As for the other commands. |
@@ -507,9 +508,9 @@ Exit codes of `format` (see also "Exit codes" below):
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | No format detected (a plain text file without `--as`): `No format detected; use --as json\|jsonl\|yaml\|xml\|csv\|tsv`. |
+| 1 | No format detected (a plain text file without `--as` whose extension is none of those above): `No format detected; use --as json\|jsonl\|yaml\|xml\|csv\|tsv`. |
 | 2 | The file cannot be opened (the usual open errors), or `--line` is past the end of the file. |
-| 3 | The input had format errors, or `--line` found no JSON or XML on the line. The output is still produced and the errors go to standard error with their positions (`JSON error at line N: …`; at most 1,000 are listed for JSON Lines, the rest is counted: `N more errors not listed`). For CSV or TSV: a record longer than 16 MiB was cut (warning on standard error). For YAML: syntax errors are listed as `YAML error at line N, column M: <message>` (more than the listed ones are counted: `YAML: N more errors not listed`), and a check that could not finish prints `YAML: check stopped: <reason>`; both give exit 3. |
+| 3 | The input had format errors, or `--line` found no JSON or XML on the line. The output is still produced and the errors go to standard error with their positions (`JSON error at line N: …` or `XML error at line N: …`; JSON Lines errors are `JSON error at line N: …` too; at most 1,000 are listed for JSON Lines, the rest is counted: `JSON: N more errors not listed`). For CSV or TSV: a record longer than 16 MiB was cut (warning on standard error). For YAML: syntax errors are listed as `YAML error at line N, column M: <message>` (more than the listed ones are counted: `YAML: N more errors not listed`), and a check that could not finish prints `YAML: check stopped: <reason>`; both give exit 3. |
 
 ### stats: file statistics
 
@@ -576,7 +577,7 @@ anything else); it is what `P` and `format` use.
 | 0 | Success; for `search`, at least one line matched. |
 | 1 | `search`: no line matched. `format`: no format detected. |
 | 2 | Error (file not found, a directory, permission denied, locked, invalid option, range or pattern, unsupported encoding, output that cannot be written such as a full disk: `loglens: write error: No space left on device`). If any file failed, the exit code is 2 even if other files matched. |
-| 3 | `format` only: the input had format errors (the output is still produced). |
+| 3 | `format` only: the input had format errors (the output is still produced), a CSV or TSV record longer than 16 MiB was cut, or `--line` found no JSON or XML on the line. |
 | 130 | Cancelled with Ctrl+C (also while waiting for standard input). Exception: `tail -f`, whose normal end is Ctrl+C, exits with 0. A second Ctrl+C ends the process at once. |
 
 ```

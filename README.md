@@ -94,8 +94,8 @@ start again from the new beginning of the file).
   follow (`F`), `G` to the real end of a file that is still being indexed. It works over SSH; in a pipe
   `loglens <file>` still prints the file.
 - **Formatted view in the terminal** (`P` in the viewer, or `loglens view -P <file>`): JSON, JSON Lines and XML
-  indented and coloured, YAML coloured and syntax-checked, on files of any size (whole records for JSON Lines), CSV and TSV as a column view, and
-  `J` to format the JSON or XML payload inside a log line.
+  indented and coloured, YAML coloured and syntax-checked, on files of any size (whole records for JSON Lines),
+  CSV and TSV as a column view, and `J` to format the JSON or XML payload inside a log line.
 - **`loglens format <file>`**: prints JSON, JSON Lines, YAML, XML, CSV or TSV formatted, streaming with bounded
   memory (`--as`, `--indent`, `--line N`); `loglens stats` shows the detected format.
 - Read-only: it never writes to the files it reads.
