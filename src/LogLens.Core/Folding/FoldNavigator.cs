@@ -33,8 +33,14 @@ public static class FoldNavigator
         {
             var depths = rows.Depths;
             var state = rows.State;
-            long opener = Enclosing(depths, rows.Kind, line, ct);
-            if (opener == line) opener = line < 0 ? -1 : ParentOf(depths, line, ct);
+            // A separator hidden after a collapsed record is revealed by expanding the record before it.
+            long start = line;
+            if (line > 0 && rows.IsRecordSeparator is { } isSeparator && isSeparator(line)
+                && TryDepth(depths, line, out int own) && own == 0
+                && TryDepth(depths, line - 1, out int before) && before == 0)
+                start = line - 1;
+            long opener = Enclosing(depths, rows.Kind, start, ct);
+            if (opener == start) opener = start < 0 ? -1 : ParentOf(depths, start, ct);
             while (opener >= 0)
             {
                 ct.ThrowIfCancellationRequested();

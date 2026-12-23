@@ -166,7 +166,11 @@ public sealed class FoldSummaries : IDisposable
                 e.Queued = false;
             }
             try { Process(e, buffer); }
-            catch (Exception) when (_disposed) { }
+            catch (Exception)
+            {
+                // A failing depth source or document: drop the entry (a later request retries) and go on with the others.
+                lock (_gate) { if (!e.Evicted) Evict(e); }
+            }
         }
     }
 
@@ -211,8 +215,14 @@ public sealed class FoldSummaries : IDisposable
                 if (_pending.Count > 0) { e.Queued = true; _pending.Insert(0, e); return; }
             }
             long now = Environment.TickCount64;
-            if (now - e.LastRaise >= NotifyIntervalMs) { e.LastRaise = now; Arrived?.Invoke(this, EventArgs.Empty); }
+            if (now - e.LastRaise >= NotifyIntervalMs) { e.LastRaise = now; RaiseArrived(); }
         }
+    }
+
+    private void RaiseArrived()
+    {
+        try { Arrived?.Invoke(this, EventArgs.Empty); }
+        catch (Exception) { /* a subscriber's failure must not stop the worker */ }
     }
 
     /// <summary>Worker: builds the final text of a node that ends at <paramref name="endLine"/> (its closing line when
@@ -225,7 +235,7 @@ public sealed class FoldSummaries : IDisposable
             if (e.Evicted) return;
             e.Suffix = suffix;
         }
-        Arrived?.Invoke(this, EventArgs.Empty);
+        RaiseArrived();
     }
 
     private static string IndentedSuffix(long hidden) =>

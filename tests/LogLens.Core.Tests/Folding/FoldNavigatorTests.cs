@@ -91,4 +91,19 @@ public sealed class FoldNavigatorTests
 
         Assert.Equal(rows.State.Toggled, state.Toggled);
     }
+
+    [Fact]
+    public async Task Reveal_OfAHiddenRecordSeparator_ExpandsTheRecord()
+    {
+        // 0 {  1 "a": 1  2 }  3 (separator)  4 {  5 "b": 2  6 }
+        var depths = new MemoryDepthSource(0, 1, 0, 0, 0, 1, 0);
+        depths.Complete();
+        using var rows = new FoldingRowSource(depths, FoldKind.Closing, FoldState.None.Toggle(0), line => line == 3);
+        Assert.True(rows.IsHidden(3));
+
+        var state = await FoldNavigator.RevealAsync(rows, 3, Ct);
+        rows.SetState(state);
+
+        Assert.False(rows.IsHidden(3));
+    }
 }

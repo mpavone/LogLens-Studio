@@ -149,4 +149,28 @@ public sealed class FoldSummariesTests
         await FinalSuffix(summaries, 3998);
         Assert.True(summaries.Count <= 1024);
     }
+
+    /// <summary>Depths whose worker-side reads of the first node throw (a replaced .depth file).</summary>
+    private sealed class FailingDepths(MemoryDepthSource inner) : IDepthSource
+    {
+        public long Count => inner.Count;
+        public bool IsComplete => inner.IsComplete;
+        public event EventHandler? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+
+        public int Read(long firstLine, Span<byte> into) =>
+            firstLine == 1 && into.Length != 2 ? throw new IOException("replaced") : inner.Read(firstLine, into);
+    }
+
+    [Fact]
+    public async Task FailingRead_DoesNotStopTheWorker()
+    {
+        var inner = new MemoryDepthSource(0, 1, 0, 0, 1, 0);
+        inner.Complete();
+        var doc = new LinesDocument(6, n => n == 0 || n == 3 ? "{" : n == 1 || n == 4 ? "  \"a\": 1" : "}");
+        using var summaries = new FoldSummaries(doc, new FailingDepths(inner), FoldKind.Closing);
+        summaries.Arrived += (_, _) => throw new InvalidOperationException("subscriber");
+
+        Assert.Equal(" …", summaries.SuffixOf(0));
+        Assert.Equal(" … 1 key }", await FinalSuffix(summaries, 3));
+    }
 }

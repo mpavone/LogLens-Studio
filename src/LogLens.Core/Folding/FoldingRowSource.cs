@@ -187,6 +187,9 @@ public sealed class FoldingRowSource : IRowSource, IDisposable
     /// <summary>How a node of this source ends.</summary>
     internal FoldKind Kind => _kind;
 
+    /// <summary>The record separator test (JSON Lines); null when there is none.</summary>
+    internal Func<long, bool>? IsRecordSeparator => _isRecordSeparator;
+
     /// <summary>What is collapsed now.</summary>
     public FoldState State => Volatile.Read(ref _gen).State;
 
