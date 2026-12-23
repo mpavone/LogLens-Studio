@@ -50,6 +50,12 @@ internal sealed partial class ViewerWindow
     /// <summary>The formatted view's state (test seam; Tasks 5–7 build on it).</summary>
     internal FormattedViewState? Formatted => _formatted;
 
+    /// <summary>The view whose error line <c>E</c> visited last (test seam).</summary>
+    internal FormattedViewState? LastErrorView => _lastErrorView;
+
+    /// <summary>Test seam: awaited by <c>E</c> after its search for the next error line, before it goes there.</summary>
+    internal Func<Task>? AfterErrorFind { get; set; }
+
     /// <summary>The CSV / TSV column view shown; null otherwise (test seam).</summary>
     internal CsvColumnModel? Columns => _columns;
 
@@ -388,8 +394,12 @@ internal sealed partial class ViewerWindow
             var error = errors.FirstOrDefault(e => e.Line > after, errors[0]);
             Visited(state, error.Line);
             await model.GoToDocumentLineAsync(error.Line, CancellationToken.None).ConfigureAwait(false);
-            model.Notice = string.Create(c,
-                $"YAML error at line {error.Line + 1:N0}, column {error.Column + 1:N0}: {error.Message}");
+            await OnUiAsync(() =>
+            {
+                if (ReferenceEquals(_formatted, state))
+                    model.Notice = string.Create(c,
+                        $"YAML error at line {error.Line + 1:N0}, column {error.Column + 1:N0}: {error.Message}");
+            }).ConfigureAwait(false);
             return;
         }
         if (session.ErrorCount == 0)
@@ -410,14 +420,27 @@ internal sealed partial class ViewerWindow
         {
             return;   // closed or switched meanwhile
         }
-        if (hit is not { } found)
+        if (AfterErrorFind is { } wait) await wait().ConfigureAwait(false);
+        // Back on the UI thread; nothing when the view was switched or rebuilt meanwhile.
+        bool StillShown() => ReferenceEquals(_formatted, state) && ReferenceEquals(state.Shown, model);
+        Task? go = null;
+        await OnUiAsync(() =>
         {
-            model.Notice = ViewerModel.NoFormatErrorsNotice;
-            return;
-        }
-        Visited(state, found.Line);
-        await model.GoToDocumentLineAsync(found.Line, CancellationToken.None).ConfigureAwait(false);
-        model.Notice = string.Format(c, ViewerModel.FormatErrorAtFormat, found.Line + 1);
+            if (!StillShown()) return;
+            if (hit is not { } found)
+            {
+                model.Notice = ViewerModel.NoFormatErrorsNotice;
+                return;
+            }
+            Visited(state, found.Line);
+            go = model.GoToDocumentLineAsync(found.Line, CancellationToken.None);
+        }).ConfigureAwait(false);
+        if (go is null || hit is not { } at) return;
+        await go.ConfigureAwait(false);
+        await OnUiAsync(() =>
+        {
+            if (StillShown()) model.Notice = string.Format(c, ViewerModel.FormatErrorAtFormat, at.Line + 1);
+        }).ConfigureAwait(false);
     }
 
     private void Visited(FormattedViewState state, long line)

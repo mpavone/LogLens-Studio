@@ -212,6 +212,37 @@ public class FormattedViewTests
             && v.Ui.Row((int)(errorLine - ExpectedTop())).StartsWith("⚠ ", StringComparison.Ordinal), "the error line on top");
     }
 
+    [Fact]
+    public void E_SwitchedBackWhileSearching_DoesNothingAfterIt()
+    {
+        string json = "{\"pad\": [" + string.Concat(Enumerable.Repeat("1, ", 30_000)) + "1],\n\"b\": }\n";
+        using var v = new Viewer(TempFile(json, ".json"));
+        v.Ui.Key(new Key('P'));
+        v.Ui.WaitUntil(() => v.Window.Current.ErrorLines is { Count: 1 }, "the error line marked");
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        v.Window.AfterErrorFind = () =>
+        {
+            found.TrySetResult();
+            return release.Task;
+        };
+        v.Ui.Key(new Key('E'));
+        v.Ui.WaitUntil(() => found.Task.IsCompleted, "E's search done");
+
+        v.Ui.Key(new Key('P'));   // back to the source before E goes to the line
+        v.Ui.WaitUntil(() => !v.Window.IsFormatted, "the source view");
+        var screen = v.Ui.Screen();
+        release.TrySetResult();   // E continues: on the UI thread, and the view it was for is gone
+
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 300) v.Ui.Pump();
+        Assert.Null(v.Window.LastErrorView);
+        Assert.Same(v.Source, v.Window.Current);
+        Assert.Null(v.Source.Notice);
+        Assert.Equal(0, v.Source.TopLine);
+        Assert.Equal(screen, v.Ui.Screen());
+    }
+
     /// <summary>Presses <c>E</c> and waits for the notice naming <paramref name="notice"/>.</summary>
     private static void PressE(Viewer v, string notice)
     {
