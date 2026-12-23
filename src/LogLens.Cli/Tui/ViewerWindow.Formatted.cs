@@ -203,6 +203,7 @@ internal sealed partial class ViewerWindow
             DisplayName = Path.GetFileName(_source.Document.Path),
             Records = session.Records,
             FormattingEnded = () => session.StopReason is not null || session.Completion.IsCompleted || session.IsComplete,
+            FollowsWith = session.Records is null ? null : _source.Document,   // JSON Lines: rotation is followed
         };
 
     /// <summary>JSON Lines: the record of <paramref name="sourceLine"/> goes on top once the copy has it (line 0 if it
@@ -306,6 +307,7 @@ internal sealed partial class ViewerWindow
         state.CopyReplaced -= OnFormattedCopyReplaced;
         state.Detach();
         var model = state.Shown;
+        if (model.FollowsWith is { } source) source.Follow = _source.Follow;   // the source view's own choice again
         var task = Task.Run(async () =>
         {
             model.Dispose();   // before its document, which the session owns

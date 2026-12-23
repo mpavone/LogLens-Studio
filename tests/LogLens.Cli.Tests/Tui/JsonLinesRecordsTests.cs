@@ -55,6 +55,8 @@ public class JsonLinesRecordsTests
 
         public RecordMap Map => Window.Formatted!.Records!;
 
+        public LogDocument SourceDocument => _doc;
+
         public void WaitForStatus(string text) =>
             Ui.WaitUntil(() => Status.Contains(text, StringComparison.Ordinal), $"status '{text}'");
 
@@ -222,15 +224,28 @@ public class JsonLinesRecordsTests
             v.Ui.WaitUntil(() => v.Map.Count == Records, "all records");
             v.Ui.Key(new Key('F'));
             v.WaitForStatus("FOLLOW");
+            Assert.True(v.SourceDocument.Follow);   // so the rotation is followed, not taken as a deletion
             var oldCopy = v.Window.Formatted!.Session!.Copy;
 
             File.WriteAllText(next, "{\"id\":888,\"name\":\"zz\"}\n");
             File.Move(next, path, overwrite: true);   // rotation: a new file under the name
 
             WaitForRebuild(v, oldCopy);
+            // The new file's record, not the old file formatted again.
+            v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"id\": 888", StringComparison.Ordinal), "record 888 shown");
+            v.WaitForStatus("record 1 / 1");
             Assert.True(v.Window.Current.Follow);
-            v.WaitForStatus("FOLLOW");
+            Assert.Contains("FOLLOW", v.Status);
             Assert.DoesNotContain("\"id\": 30,", v.Ui.Screen(), StringComparison.Ordinal);   // not the old copy's end
+
+            // Still live on the new file: an appended record shows at the end.
+            File.AppendAllText(path, "{\"id\":889,\"name\":\"zz\"}\n");
+            v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"id\": 889", StringComparison.Ordinal), "record 889 shown");
+            v.WaitForStatus("/ 2");
+
+            v.Ui.Key(new Key('j'));   // any key stops following: the source stops following too
+            v.Ui.WaitUntil(() => !v.Window.Current.Follow, "follow off");
+            Assert.False(v.SourceDocument.Follow);
         }
         finally
         {

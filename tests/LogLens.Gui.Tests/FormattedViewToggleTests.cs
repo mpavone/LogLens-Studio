@@ -661,6 +661,52 @@ public sealed class FormattedViewToggleTests : IDisposable
         await main.CloseAllAsync();
     });
 
+    [Fact]
+    public void JsonLines_Follow_SourceRotated_FormatsTheNewFile_StillFollowing() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("r.jsonl", string.Concat(Enumerable.Range(0, 30).Select(i => $"{{\"old\":{i}}}\n")));
+        string rotated = path + ".1";
+        var (main, source) = await OpenAsync(path);
+        var formatted = await ToggleOnAsync(main);
+        await Poll.UntilAsync(() => formatted.Session!.IsComplete && formatted.CopyRecords!.Count == 30, "the first pass");
+        formatted.Follow = true;
+        Assert.True(source.Document.Follow);   // so the rotation is followed, not taken as a deletion
+
+        File.Move(path, rotated);
+        File.WriteAllText(path, "{\"new\":1}\n");   // logrotate: a new file under the name
+        await source.Document.CheckForChangesAsync();
+        await Poll.UntilAsync(() => !ReferenceEquals(main.SelectedTab, formatted), "the rebuilt tab");
+        var rebuilt = main.SelectedTab!;
+        await Poll.UntilAsync(() => rebuilt.CopyRecords is { Count: 1 } && rebuilt.Document.LineCount >= 3, "the new file's record");
+        Assert.Equal("  \"new\": 1", rebuilt.Document.GetLine(1).Text);
+        Assert.True(rebuilt.Follow);
+
+        // Still live on the new file.
+        File.AppendAllText(path, "{\"new\":2}\n");
+        await source.Document.CheckForChangesAsync();
+        await Poll.UntilAsync(() => rebuilt.CopyRecords is { Count: 2 }, "the appended record");
+
+        rebuilt.Follow = false;   // the source goes back to its own choice
+        Assert.False(source.Document.Follow);
+        await main.CloseAllAsync();
+        File.Delete(rotated);
+    });
+
+    [Fact]
+    public void JsonLines_ToggleOff_WhileFollowing_SourceKeepsItsOwnFollow() => HeadlessApp.RunAsync(async () =>
+    {
+        string path = NewFile("f.jsonl", string.Concat(Enumerable.Range(0, 10).Select(i => $"{{\"i\":{i}}}\n")));
+        var (main, source) = await OpenAsync(path);
+        var formatted = await ToggleOnAsync(main);
+        formatted.Follow = true;
+        Assert.True(source.Document.Follow);
+
+        await main.ToggleFormattedViewCommand.ExecuteAsync(null);
+        Assert.Same(source, main.SelectedTab);
+        Assert.False(source.Follow);
+        await main.CloseAllAsync();
+    });
+
     // Carried over from Task 8.
 
     [Fact]

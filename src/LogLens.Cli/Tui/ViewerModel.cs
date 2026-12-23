@@ -212,6 +212,11 @@ internal sealed partial class ViewerModel : IDisposable
         }
     }
 
+    /// <summary>The source of a JSON Lines formatted view, whose <see cref="LogDocument.Follow"/> mirrors
+    /// <see cref="Follow"/>: a rotation of the source is followed (with the new file formatted into a new copy)
+    /// instead of counting as deletion.</summary>
+    public LogDocument? FollowsWith { get; init; }
+
     /// <summary>Tail mode: on sets <see cref="LogDocument.Follow"/> and goes to the end; the view then sticks to the
     /// end while it is there. Off freezes the view where it is.</summary>
     public bool Follow
@@ -225,6 +230,7 @@ internal sealed partial class ViewerModel : IDisposable
                 if (!value && !_endMode) _top = EffectiveTop();
                 _follow = value;
                 _doc.Follow = value;
+                if (FollowsWith is { } source) source.Follow = value;
                 if (value)
                 {
                     BeginCommand();
