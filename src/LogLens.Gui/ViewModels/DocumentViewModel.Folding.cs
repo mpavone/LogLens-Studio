@@ -189,6 +189,10 @@ public partial class DocumentViewModel
         RaiseFoldingProperties();
     }
 
+    /// <summary>Test seam: folds over <paramref name="depths"/> instead (owned from now on), the node kind kept;
+    /// nothing is collapsed.</summary>
+    internal void UseDepthsForTest(IDepthSource depths) => StartFolding(depths, _foldKind);
+
     /// <summary>The formatted tab of <paramref name="session"/>: folding over its copy's ".depth" companion; none when the
     /// file cannot be opened.</summary>
     private void StartCopyFolding(FormattingSession session)

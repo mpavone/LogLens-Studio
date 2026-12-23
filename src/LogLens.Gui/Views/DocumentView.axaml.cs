@@ -322,7 +322,13 @@ public partial class DocumentView : UserControl
         if (TextView.Viewport.HorizontalOffset >= h - 0.5) _pendingHorizontal = null;
     }
 
-    private void OnUserInput(object? sender, RoutedEventArgs e) => _vm?.OnUserScrolled();
+    /// <summary>The user took over the text view. A key already handled while tunnelling (the window's Ctrl+K, digit
+    /// chord) is not the user moving: it must not cancel the place the fold change it ran still awaits.</summary>
+    private void OnUserInput(object? sender, RoutedEventArgs e)
+    {
+        if (e is KeyEventArgs { Handled: true }) return;
+        _vm?.OnUserScrolled();
+    }
 
     private void OnGridUserInput(object? sender, RoutedEventArgs e) => _vm?.OnGridUserInput();
 

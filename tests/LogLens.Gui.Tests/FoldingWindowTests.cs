@@ -130,6 +130,70 @@ public sealed class FoldingWindowTests : IDisposable
             await CloseAsync(window, main);
         });
 
+    /// <summary>Depths whose lines from <paramref name="held"/> on are read only once <see cref="Release"/> was called
+    /// (the background scan waits there), so a scan that has not reached a line yet is certain.</summary>
+    private sealed class HeldDepths(IDepthSource inner, long held) : IDepthSource, IDisposable
+    {
+        private readonly ManualResetEventSlim _released = new();
+
+        public long Count => inner.Count;
+
+        public bool IsComplete => inner.IsComplete;
+
+        public event EventHandler? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+
+        public int Read(long firstLine, Span<byte> into)
+        {
+            if (firstLine + into.Length > held) _released.Wait(TimeSpan.FromSeconds(30));
+            return inner.Read(firstLine, into);
+        }
+
+        public void Release() => _released.Set();
+
+        public void Dispose()
+        {
+            _released.Set();
+            (inner as IDisposable)?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void CtrlK_ThenDigit_LargeView_TheViewKeepsTheCaretRecord() => HeadlessApp.RunAsync(async () =>
+    {
+        // 25,000 records of 4 lines: 100,000 lines; the scan beyond the first block waits until released.
+        var text = string.Concat(Enumerable.Range(0, 25_000).Select(i => $"{{\"i\":{i}}}\n"));
+        var (window, main, tab, view) = await OpenAsync("big.jsonl", text);
+        var depths = new HeldDepths(new CopyDepthSource(tab.Document.Path + ".depth", tab.Document, () => true), 64 * 1024);
+        tab.UseDepthsForTest(depths);
+        long line = tab.CopyRecords!.RangeOf(24_000).First + 1;   // inside record 24,000
+        view.Focus();
+        view.Select(new TextPosition(line, 0), new TextPosition(line, 0), reveal: true);
+        await RenderAsync(window);
+        Assert.True(view.IsKeyboardFocusWithin);
+        Assert.Equal(line, tab.Rows.DocumentLine(tab.SelectionCaret.Row));
+
+        window.KeyPress(Key.K, RawInputModifiers.Control, PhysicalKey.K, "k");
+        window.KeyPress(Key.D1, RawInputModifiers.None, PhysicalKey.Digit1, "1");
+        Assert.NotNull(tab.Folding);
+        Assert.True(tab.Folding!.ScanProgress < 1);   // the caret's record is not scanned yet
+        await RenderAsync(window);
+        depths.Release();
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (view.Selection.Caret.Row != 24_000)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"the view's caret on record 24,000 (at row {view.Selection.Caret.Row})");
+            await RenderAsync(window);
+        }
+        Assert.Same(tab.Folding, view.Rows);
+        Assert.Equal(line - 1, view.Rows!.DocumentLine(view.Selection.Caret.Row));
+        Assert.Equal(view.Selection.Caret, tab.SelectionCaret);
+        await CloseAsync(window, main);
+    });
+
     [Fact]
     public void CtrlK_ThenDigit_CollapsesToLevel() => HeadlessApp.RunAsync(async () =>
     {
