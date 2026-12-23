@@ -16,4 +16,10 @@ public sealed record AppSettings
     /// <summary>Formats the user chose with View As: full path → <c>DocumentFormat</c> name. Only paths of the recent
     /// files are kept.</summary>
     public IReadOnlyDictionary<string, string> FormatOverrides { get; init; } = new Dictionary<string, string>();
+    /// <summary>The height of the Format Line panel in pixels, chosen by dragging its top edge; the same in every tab.</summary>
+    public double FormatLineHeight { get; init; } = DefaultFormatLineHeight;
+
+    public const double DefaultFormatLineHeight = 220;
+    public const double MinFormatLineHeight = 80;
+    public const double MaxFormatLineHeight = 4000;
 }

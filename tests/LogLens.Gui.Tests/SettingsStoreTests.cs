@@ -53,6 +53,8 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("{\"defaultLockMode\":null}", "defaultLockMode")]
     [InlineData("{\"defaultLockMode\":\"Exclusive\"}", "defaultLockMode")]   // removed modes (never lock)
     [InlineData("{\"defaultLockMode\":\"write\"}", "defaultLockMode")]
+    [InlineData("{\"formatLineHeight\":10}", "formatLineHeight")]
+    [InlineData("{\"formatLineHeight\":99999}", "formatLineHeight")]
     public void Load_OutOfRangeValues_AreCorrectedWithWarning(string json, string field)
     {
         Directory.CreateDirectory(_dir);
@@ -63,6 +65,18 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.InRange(s.TabWidth, 1, 16);
         Assert.InRange(s.FontSize, 6, 72);
         Assert.Equal("none", s.DefaultLockMode);
+        Assert.InRange(s.FormatLineHeight, AppSettings.MinFormatLineHeight, AppSettings.MaxFormatLineHeight);
+    }
+
+    [Fact]
+    public void Load_FormatLineHeight_KeptAndRoundTrips()
+    {
+        var store = new SettingsStore(_dir);
+        Assert.Equal(AppSettings.DefaultFormatLineHeight, store.Load().Settings.FormatLineHeight);
+        store.Save(new AppSettings { FormatLineHeight = 333 });
+        var (s, warning) = store.Load();
+        Assert.Null(warning);
+        Assert.Equal(333, s.FormatLineHeight);
     }
 
     [Fact]

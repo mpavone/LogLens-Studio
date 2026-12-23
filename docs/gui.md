@@ -294,6 +294,11 @@ switching the document. It works in the plain and in the formatted view, and fol
 copies the formatted payload (not over 64 MB); ✕ closes the panel. A line without a payload shows
 **"No JSON or XML found on this line"**.
 
+Drag the top edge of the panel up or down to change its height (from 80 pixels up to the height that leaves 80 pixels
+to the text). The height is the same in every tab and is kept for the next start (`formatLineHeight` in the
+[settings](#settings)). When the window is too small for it, the panel shrinks and gets its height back when the window
+grows again.
+
 ### YAML view
 
 A YAML file (`.yaml` or `.yml`, or detected from its content; **View › View As ▸ YAML** forces it) is not
@@ -475,10 +480,11 @@ left in place.
 | `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
 | `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
 | `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
+| `formatLineHeight` | Height of the [Format Line](#format-line) panel in pixels, set by dragging its top edge | `220` | 80–4000 |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
-The file is written by LogLens Studio when you change the font or open a file (recent files). A missing file
-means defaults. An unreadable or invalid file never prevents LogLens Studio from starting or opening files: the
+The file is written by LogLens Studio when you change the font, resize the Format Line panel or open a file (recent
+files). A missing file means defaults. An unreadable or invalid file never prevents LogLens Studio from starting or opening files: the
 invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
 to defaults: …"*). Unknown keys are ignored.
 
