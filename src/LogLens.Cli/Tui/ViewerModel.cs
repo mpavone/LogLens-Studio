@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.IO;
 using LogLens.Core.Viewing;
 
@@ -37,6 +38,18 @@ internal sealed partial class ViewerModel : IDisposable
     /// <summary>Start of the notice when the end of the file could not be read (followed by the error).</summary>
     public const string ReadFailedNotice = "Read failed: ";
 
+    /// <summary><c>P</c> (and <c>-P</c>, <c>J</c>) with <c>formattedView.enabled</c> false.</summary>
+    public const string FormattedOffNotice = "Formatted view is off (settings: formattedView.enabled)";
+
+    /// <summary><c>P</c> (and <c>-P</c>) on a file whose format is plain text.</summary>
+    public const string NoFormatNotice = "No format detected";
+
+    /// <summary><c>E</c> without format errors.</summary>
+    public const string NoFormatErrorsNotice = "No format errors";
+
+    /// <summary>The formatting status of a JSON / XML formatted view whose source changed since (<c>r</c> rebuilds).</summary>
+    public const string SourceChangedNotice = "Source changed — reformat";
+
     /// <summary>A page of end mode: rows read from bytes at <paramref name="Offsets"/> (line starts) of one document
     /// generation; <paramref name="EndOffset"/> is where the page ends; <paramref name="AtEnd"/> when it shows the
     /// last line of the file.</summary>
@@ -57,7 +70,10 @@ internal sealed partial class ViewerModel : IDisposable
     private bool _atEnd;        // row mode: the last command left the view on the last page
     private bool _follow, _lineNumbers, _disposed, _waitingGoTo;
     private string? _notice;
-    private long _navStamp;     // incremented by every command: a waiting go-to that was superseded does not move
+    private string? _formattingStatus;
+    private ISyntaxColorizer? _colorizer;
+    private IReadOnlySet<long>? _errorLines;
+    private long _navStamp;    // incremented by every command: a waiting go-to that was superseded does not move
     private TaskCompletionSource _docSignal = NewSignal();
 
     private bool _endMode, _endRunning;
@@ -123,6 +139,50 @@ internal sealed partial class ViewerModel : IDisposable
         set
         {
             lock (_gate) _notice = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The name in the status line; by default the document's file name (a formatted view shows its
+    /// source's).</summary>
+    internal string? DisplayName { get; init; }
+
+    /// <summary>The syntax colouring of the rows (the formatted view's); null: uncoloured. The window gives it to the
+    /// <see cref="LogView"/> when it shows this model.</summary>
+    internal ISyntaxColorizer? Colorizer
+    {
+        get { lock (_gate) return _colorizer; }
+        set
+        {
+            lock (_gate) _colorizer = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>Document lines (0-based) with a format error: a red <c>!</c> in the line-number column, or the row
+    /// reversed when line numbers are off. Null outside the formatted view. Replaced whole, never changed in place.</summary>
+    internal IReadOnlySet<long>? ErrorLines
+    {
+        get { lock (_gate) return _errorLines; }
+        set
+        {
+            lock (_gate) _errorLines = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The formatting state in the status line (<c>Formatting 42%</c>, <c>Format errors (3)</c>,
+    /// <see cref="SourceChangedNotice"/>, <c>Checking YAML 42%</c>…); null: none. Stays until replaced.</summary>
+    internal string? FormattingStatus
+    {
+        get { lock (_gate) return _formattingStatus; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_formattingStatus == value) return;
+                _formattingStatus = value;
+            }
             RaiseChanged();
         }
     }
@@ -317,8 +377,8 @@ internal sealed partial class ViewerModel : IDisposable
     }
 
     // Status priorities: lower is kept first when the line is narrow.
-    private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, SearchingPriority = 3,
-        IndexingPriority = 4, ReadModePriority = 5, DeletedPriority = 6, PositionPriority = 7;
+    private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, FormattingPriority = 3,
+        SearchingPriority = 4, IndexingPriority = 5, ReadModePriority = 6, DeletedPriority = 7, PositionPriority = 8;
 
     private (string Name, List<StatusSegment> Segments) StatusParts()
     {
@@ -346,9 +406,11 @@ internal sealed partial class ViewerModel : IDisposable
             if (_follow) segments.Add(new("FOLLOW", FollowPriority));
             if (_doc.LockMode == LockMode.Detached) segments.Add(new("[Detached]", ReadModePriority));
             if (_doc.IsDeleted) segments.Add(new("file deleted", DeletedPriority));
+            // Its numbers (percent, error count) change by themselves: a progress part.
+            if (_formattingStatus is not null) segments.Add(new(_formattingStatus, FormattingPriority, true));
             if (_notice is not null) segments.Add(new(_notice, NoticePriority));
         }
-        return (Path.GetFileName(_doc.Path), segments);
+        return (DisplayName ?? Path.GetFileName(_doc.Path), segments);
     }
 
     public void Dispose()

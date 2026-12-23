@@ -32,7 +32,7 @@ internal sealed class FindAllList : View
     /// <summary>Chars of the line searched for the first match when choosing the preview window.</summary>
     private const int HitSearchChars = 8192;
 
-    private readonly ViewerModel _model;
+    private ViewerModel _model;
     private readonly IApplication _app;
     private readonly List<CellText.Glyph> _glyphs = [];
     private FilteredRowSource? _source;
@@ -49,6 +49,14 @@ internal sealed class FindAllList : View
     }
 
     public bool IsOpen => Visible;
+
+    /// <summary>The model whose find-all results are listed (the window swaps it when it shows another view, with the
+    /// list closed).</summary>
+    public ViewerModel Model
+    {
+        get => _model;
+        set => _model = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     /// <summary>0-based document line of the selected row; -1 when the list is empty.</summary>
     public long SelectedLine => _source is { } s ? s.DocumentLine(_selected) : -1;

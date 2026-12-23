@@ -23,11 +23,11 @@ internal sealed class LogView : View
 
     /// <summary>What a draw showed: when the model still gives the same, the view need not be drawn again.</summary>
     private sealed record Shown(IReadOnlyList<ViewerRow> Rows, int Left, (long Line, int Start, int Length)? Match, bool LineNumbers,
-        object? Query, int Width, int Height, ISyntaxColorizer? Colorizer, ColourDepth Depth)
+        object? Query, int Width, int Height, ISyntaxColorizer? Colorizer, ColourDepth Depth, IReadOnlySet<long>? Errors)
     {
         public bool SameAs(Shown other) =>
             Left == other.Left && Match == other.Match && LineNumbers == other.LineNumbers
-            && Equals(Query, other.Query) && ReferenceEquals(Colorizer, other.Colorizer) && Depth == other.Depth && Width == other.Width && Height == other.Height && SameRows(other.Rows);
+            && Equals(Query, other.Query) && ReferenceEquals(Colorizer, other.Colorizer) && Depth == other.Depth && ReferenceEquals(Errors, other.Errors) && Width == other.Width && Height == other.Height && SameRows(other.Rows);
 
         private bool SameRows(IReadOnlyList<ViewerRow> rows)
         {
@@ -44,7 +44,7 @@ internal sealed class LogView : View
         }
     }
 
-    private readonly ViewerModel _model;
+    private ViewerModel _model;
     private readonly List<CellText.Glyph> _glyphs = [];
     private bool[] _marks = [];   // per char of the shown slice: inside a match of the current search
     private Shown? _shown;        // the last draw
@@ -57,6 +57,23 @@ internal sealed class LogView : View
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         ViewportChanged += (_, _) => _model.Resize(Viewport.Height, Viewport.Width);
+    }
+
+    /// <summary>The model drawn (the window swaps it when it shows another view); setting it redraws.</summary>
+    public ViewerModel Model
+    {
+        get => _model;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (ReferenceEquals(_model, value)) return;
+            _model = value;
+            _shown = null;
+            _endState = null;
+            _endLine = -2;
+            _model.Resize(Viewport.Height, Viewport.Width);
+            SetNeedsDraw();
+        }
     }
 
     /// <summary>Colours the rows (the formatted view's syntax); null: uncoloured. Setting it redraws.</summary>
@@ -92,7 +109,7 @@ internal sealed class LogView : View
 
     private Shown Snapshot(IReadOnlyList<ViewerRow> rows) =>
         new(rows, _model.LeftColumn, _model.CurrentMatch, _model.ShowLineNumbers, _model.CurrentQuery,
-            Viewport.Width, Viewport.Height, _colorizer, Depth);
+            Viewport.Width, Viewport.Height, _colorizer, Depth, _model.ErrorLines);
 
     protected override bool OnDrawingContent(DrawContext? context)
     {
@@ -101,6 +118,7 @@ internal sealed class LogView : View
         var normal = GetAttributeForRole(VisualRole.Normal);
         _shown = Snapshot(rows);
         var match = _shown.Match;
+        var errors = _shown.Errors;
         int gutter = GutterWidth(rows), left = _shown.Left;
         int width = Math.Max(0, Viewport.Width - gutter);
 
@@ -110,10 +128,24 @@ internal sealed class LogView : View
         {
             var row = rows[y];
             SetAttribute(normal);
+            bool error = errors is not null && row.Line >= 0 && errors.Contains(row.Line);
             if (gutter > 0)
             {
                 string number = row.Line < 0 ? "" : (row.Line + 1).ToString(CultureInfo.InvariantCulture);
                 AddStr(0, y, number.PadLeft(gutter - 1)[..(gutter - 1)] + " ");
+                if (error)
+                {
+                    // The separator column: a red '!' (just the '!' on a monochrome terminal).
+                    SetAttribute(TuiPalette.For(TokenClass.Error, _shown.Depth, normal) ?? normal);
+                    AddStr(gutter - 1, y, "!");
+                    SetAttribute(normal);
+                }
+            }
+            // No gutter: an error line is drawn reversed (an empty one as one reversed cell).
+            if (error && gutter == 0)
+            {
+                SetAttribute(new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Reverse));
+                AddStr(0, y, " ");
             }
 
             CellText.Layout(row.Text, left, width, _glyphs);
@@ -125,6 +157,7 @@ internal sealed class LogView : View
             foreach (var g in _glyphs)
             {
                 Attribute a = spans?[y] is { } sp ? ColourAt(sp, g.CharStart) ?? normal : normal;
+                if (error && gutter == 0) a = new Attribute(a.Foreground, a.Background, a.Style ^ TextStyle.Reverse);
                 if (currentHere is { } c && Overlaps(g, c.Start, c.Length)) a = new Attribute(a.Foreground, a.Background, a.Style | TextStyle.Reverse);
                 else if (IsMarked(g, first)) a = new Attribute(a.Foreground, a.Background, a.Style | TextStyle.Underline);
                 SetAttribute(a);

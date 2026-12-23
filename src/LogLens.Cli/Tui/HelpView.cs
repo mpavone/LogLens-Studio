@@ -6,7 +6,7 @@ namespace LogLens.Cli.Tui;
 /// <summary>The key table (<c>h</c> / <c>F1</c>), full screen; any key closes it (handled by the window).</summary>
 internal sealed class HelpView : View
 {
-    private static readonly string[] s_lines =
+    private static readonly string[] s_keys =
     [
         "LogLens viewer - Keys",
         "",
@@ -22,6 +22,7 @@ internal sealed class HelpView : View
         "  L                  Find all: list of the matching lines (Enter goes to a line)",
         "  F                  follow the end of the file (any key stops)",
         "  #                  line numbers on / off",
+        FormattedKeysMarker,
         "  Ctrl+C             stop a search or close a prompt",
         "  Mouse wheel        scroll 3 lines",
         "  q  Esc             quit (close the list)",
@@ -30,7 +31,30 @@ internal sealed class HelpView : View
         "Press any key to close.",
     ];
 
-    public HelpView() => Visible = false;
+    private const string FormattedKeysMarker = "\0";
+
+    /// <summary>The keys of the formatted view, listed only when the feature is on.</summary>
+    private static readonly string[] s_formattedKeys =
+    [
+        "  P                  formatted view on / off (JSON, JSON Lines, XML, YAML)",
+        "  E                  next format error",
+        "  r                  reformat (after the source changed)",
+    ];
+
+    private readonly string[] _lines;
+
+    /// <param name="formattedView">The formatted view is on (settings): its keys are listed.</param>
+    public HelpView(bool formattedView = true)
+    {
+        Visible = false;
+        var lines = new List<string>(s_keys.Length + s_formattedKeys.Length);
+        foreach (var line in s_keys)
+        {
+            if (line != FormattedKeysMarker) lines.Add(line);
+            else if (formattedView) lines.AddRange(s_formattedKeys);
+        }
+        _lines = [.. lines];
+    }
 
     public bool IsOpen => Visible;
 
@@ -53,7 +77,7 @@ internal sealed class HelpView : View
         for (int y = 0; y < height; y++)
         {
             AddStr(0, y, new string(' ', width));
-            if (y < s_lines.Length) AddStr(0, y, s_lines[y].Length > width ? s_lines[y][..width] : s_lines[y]);
+            if (y < _lines.Length) AddStr(0, y, _lines[y].Length > width ? _lines[y][..width] : _lines[y]);
         }
         return true;
     }

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using LogLens.Core.Formatting;
+using LogLens.Core.Settings;
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
 using Terminal.Gui.ViewBase;
@@ -21,9 +23,10 @@ namespace LogLens.Cli.Tui;
 /// filter count) is drawn at most every <see cref="StatusProgressInterval"/>; any other status change, or one that
 /// comes with new rows, is drawn at once.</para>
 /// </summary>
-internal sealed class ViewerWindow : Runnable
+internal sealed partial class ViewerWindow : Runnable
 {
-    private readonly ViewerModel _model;
+    private ViewerModel _model;                     // the model shown (Current): the source's or the formatted view's
+    private readonly ViewerModel _source;           // the source's model (not owned)
     private readonly IApplication _app;
     private readonly StatusLine _status;
     private readonly PromptLine _prompt;
@@ -38,17 +41,21 @@ internal sealed class ViewerWindow : Runnable
     private long _statusAt;                       // when (Stopwatch timestamp)
     private bool _statusTimer;                    // a deferred status redraw is scheduled
 
-    public ViewerWindow(ViewerModel model, IApplication app)
+    /// <param name="formattedView">The <c>formattedView</c> settings (the command reads them from the config
+    /// directory; tests pass their own); null: the defaults.</param>
+    public ViewerWindow(ViewerModel model, IApplication app, FormattedViewSettings? formattedView = null)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
+        _source = model;
         _app = app ?? throw new ArgumentNullException(nameof(app));
+        _settings = formattedView ?? new FormattedViewSettings();
         Width = Dim.Fill();
         Height = Dim.Fill();
         LogView = new LogView(model) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
         _status = new StatusLine(model) { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _list = new FindAllList(model, app) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        _help = new HelpView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        _help = new HelpView(_settings.Enabled) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         Add(LogView, _status, _prompt, _list, _help);
         _model.Changed += OnModelChanged;
     }
@@ -131,6 +138,7 @@ internal sealed class ViewerWindow : Runnable
     /// <summary>Runs the command of a key outside prompts; false for keys without one.</summary>
     private bool Command(Key key, int ch, long count)
     {
+        if (ch is not ('P' or 'r' or '#' or 'h') || key.IsCtrl || key.IsAlt) ClearPendingTop();   // the user moved
         if (key == Key.CursorDown || key == Key.Enter) _model.ScrollLines(1);
         else if (key == Key.CursorUp) _model.ScrollLines(-1);
         else if (key == Key.PageDown || key == Key.Space) _model.ScrollPages(1);
@@ -161,7 +169,11 @@ internal sealed class ViewerWindow : Runnable
                 case '&': OpenPrompt(PromptKind.Filter); break;
                 case 'n': Search(() => _model.NextAsync(reverse: false, CancellationToken.None)); break;
                 case 'N': Search(() => _model.NextAsync(reverse: true, CancellationToken.None)); break;
+                case 'F' when IsFormatted && _formatted!.Format != DocumentFormat.Yaml: break;   // no follow over a copy
                 case 'F': _model.Follow = true; break;
+                case 'P': Observe(ToggleFormattedAsync()); break;
+                case 'E': Observe(NextFormatErrorAsync()); break;
+                case 'r': Reformat(); break;
                 case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
                 case 'L': OpenList(); break;
                 case 'h': _help.Open(); break;
@@ -245,6 +257,7 @@ internal sealed class ViewerWindow : Runnable
     {
         Volatile.Write(ref _redrawQueued, 0);
         if (_disposed) return;
+        OnShownModelChanged();
         RevealMatch();
         bool rows = LogView.IsStale();
         if (rows) LogView.SetNeedsDraw();
@@ -307,6 +320,7 @@ internal sealed class ViewerWindow : Runnable
             _model.Changed -= OnModelChanged;
             _goToCts?.Cancel();
             _goToCts?.Dispose();
+            DisposeFormatted();
         }
         base.Dispose(disposing);
     }

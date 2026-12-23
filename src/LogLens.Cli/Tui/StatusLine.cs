@@ -8,10 +8,21 @@ namespace LogLens.Cli.Tui;
 /// keeps the notice and the modes and shortens the file name).</summary>
 internal sealed class StatusLine : View
 {
-    private readonly ViewerModel _model;
     private readonly List<CellText.Glyph> _glyphs = [];
+    private ViewerModel _model;
 
     public StatusLine(ViewerModel model) => _model = model ?? throw new ArgumentNullException(nameof(model));
+
+    /// <summary>The model whose status is drawn (the window swaps it when it shows another view).</summary>
+    public ViewerModel Model
+    {
+        get => _model;
+        set
+        {
+            _model = value ?? throw new ArgumentNullException(nameof(value));
+            SetNeedsDraw();
+        }
+    }
 
     /// <summary>Draws so far (test seam: progress alone redraws at a limited rate).</summary>
     internal int DrawCount { get; private set; }

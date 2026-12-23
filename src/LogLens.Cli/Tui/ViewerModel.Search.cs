@@ -217,6 +217,37 @@ internal sealed partial class ViewerModel
         return search.Results;
     }
 
+    /// <summary>What a view keeps of its searching across a switch to another view (spec: the search text and the
+    /// filter text are per view).</summary>
+    internal sealed record SearchState(SearchQuery? Query, bool Backward, string? FilterText, SearchQuery? FilterQuery);
+
+    /// <summary>The current search and filter of this model.</summary>
+    internal SearchState CaptureSearchState()
+    {
+        lock (_gate) return new SearchState(_query, _lastBackward, _filter is null ? null : _filterText, _filter is null ? null : _filterQuery);
+    }
+
+    /// <summary>Makes <paramref name="state"/>'s search the current one and sets its filter again (run on the thread
+    /// pool; the task completes when its first run ends).</summary>
+    internal async Task RestoreSearchStateAsync(SearchState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        MatchingLineSearch? search = null;
+        Retired retired = default;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _query = state.Query;
+            _lastBackward = state.Backward;
+            _match = null;
+            if (state.FilterText is { } text && state.FilterQuery is { } query)
+                (search, retired) = InstallFilter(text, query);
+        }
+        retired.Dispose();
+        RaiseChanged();
+        if (search is not null) await Task.Run(() => RunFilterAsync(search)).ConfigureAwait(false);
+    }
+
     /// <summary>Ctrl+C: stops a running find-next and find all, and leaves a filter whose first run is still going.
     /// The model stays usable; does nothing when no search runs.</summary>
     public void CancelSearch()
