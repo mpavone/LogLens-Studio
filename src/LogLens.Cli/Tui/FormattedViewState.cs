@@ -53,6 +53,7 @@ internal sealed class FormattedViewState
     private HashSet<long> _errorLines = [];
     private long _scanFrom;
     private bool _scanning;
+    private bool _rescan;          // asked for while a scan ran: searched again when it ends
     private int _scanGeneration;   // a scan of an older generation (of a replaced copy) is ignored
 
     // YAML
@@ -119,6 +120,9 @@ internal sealed class FormattedViewState
     /// <summary>YAML: the errors the marks show (the first <see cref="YamlValidation.MaxKeptErrors"/>), in line order.</summary>
     public IReadOnlyList<YamlError> YamlErrors => _yamlShown;
 
+    /// <summary>Test seam: awaited by an error line scan after its search, before its result is posted.</summary>
+    internal Func<Task>? AfterErrorSearch { get; set; }
+
     /// <summary>The running YAML check (tests).</summary>
     internal YamlValidation? YamlCheck => _yaml;
 
@@ -145,6 +149,7 @@ internal sealed class FormattedViewState
     {
         _scanGeneration++;
         _scanning = false;
+        _rescan = false;
         _scanFrom = 0;
         _errorLines = [];
     }
@@ -257,10 +262,16 @@ internal sealed class FormattedViewState
     }
 
     /// <summary>UI thread: searches the lines written since the last search for "⚠ " lines while the session counts
-    /// more errors than were found (up to the kept number).</summary>
+    /// more errors than were found (up to the kept number). Asked while a scan runs, it runs again when that one ends:
+    /// the lines and errors that came meanwhile may bring no later event (a complete session, a copy that stopped).</summary>
     private void ScanErrorLinesIfNeeded()
     {
-        if (_scanning || Session is not { } session) return;
+        if (Session is not { } session) return;
+        if (_scanning)
+        {
+            _rescan = true;
+            return;
+        }
         long wanted = Math.Min(session.ErrorCount, FormattedCopyWriter.KeptErrors);
         if (_errorLines.Count >= wanted) return;
         LogDocument copy;
@@ -298,10 +309,13 @@ internal sealed class FormattedViewState
             {
                 Trace.WriteLine($"FormattedViewState: error line search failed: {ex}");
             }
+            if (AfterErrorSearch is { } wait) await wait().ConfigureAwait(false);
             _post(() =>
             {
                 if (generation != _scanGeneration) return;   // of a replaced copy
                 _scanning = false;
+                bool again = _rescan;
+                _rescan = false;
                 if (_disposed) return;
                 // The last line may have been partly written: searched again next time.
                 _scanFrom = Math.Max(_scanFrom, lines - 1);
@@ -314,6 +328,7 @@ internal sealed class FormattedViewState
                     _errorLines = merged;
                     Shown.ErrorLines = merged;
                 }
+                if (again) ScanErrorLinesIfNeeded();
             });
         }, CancellationToken.None);
     }
