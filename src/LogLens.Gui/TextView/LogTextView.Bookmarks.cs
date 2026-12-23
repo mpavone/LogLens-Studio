@@ -22,9 +22,9 @@ public sealed partial class LogTextView
         set => SetValue(BookmarksProperty, value);
     }
 
-    private void DrawBookmark(DrawingContext context, double y, double lineHeight, double charWidth, double gutter)
+    private void DrawBookmark(DrawingContext context, double y, double lineHeight, double charWidth, double numbers)
     {
-        if (gutter > 0)
+        if (numbers > 0)
         {
             double size = Math.Max(2, Math.Min(charWidth * 0.7, lineHeight * 0.7));
             var rect = new Rect((charWidth - size) / 2, y + (lineHeight - size) / 2, size, size);

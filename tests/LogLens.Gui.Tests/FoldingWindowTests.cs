@@ -130,8 +130,9 @@ public sealed class FoldingWindowTests : IDisposable
             await CloseAsync(window, main);
         });
 
-    /// <summary>Depths whose lines from <paramref name="held"/> on are read only once <see cref="Release"/> was called
-    /// (the background scan waits there), so a scan that has not reached a line yet is certain.</summary>
+    /// <summary>Depths whose lines from <paramref name="held"/> on are read off the UI thread only once
+    /// <see cref="Release"/> was called (the background scan waits there), so a scan that has not reached a line yet is
+    /// certain. The UI thread's reads (the drawn rows' fold markers, Ruling M5-2) are not held.</summary>
     private sealed class HeldDepths(IDepthSource inner, long held) : IDepthSource, IDisposable
     {
         private readonly ManualResetEventSlim _released = new();
@@ -148,7 +149,7 @@ public sealed class FoldingWindowTests : IDisposable
 
         public int Read(long firstLine, Span<byte> into)
         {
-            if (firstLine + into.Length > held) _released.Wait(TimeSpan.FromSeconds(30));
+            if (firstLine + into.Length > held && !Dispatcher.UIThread.CheckAccess()) _released.Wait(TimeSpan.FromSeconds(30));
             return inner.Read(firstLine, into);
         }
 

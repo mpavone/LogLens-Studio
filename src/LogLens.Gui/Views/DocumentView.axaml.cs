@@ -45,6 +45,7 @@ public partial class DocumentView : UserControl
         TextView.CopyEnded += (_, _) => _vm?.Status.SetCopyProgress(null);
         TextView.CopyTooLarge += OnCopyTooLarge;
         TextView.LinesRefreshed += (_, _) => ReportMissingSearchText();
+        TextView.FoldToggleRequested += (_, e) => _vm?.ToggleFold(e.Line);
         // The user taking over (wheel, keys, scroll bars, clicks) ends the restore of a position kept across a reload.
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             TextView.AddHandler(routed, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -155,6 +156,7 @@ public partial class DocumentView : UserControl
         TextView.Highlighter = vm?.Search.Highlighter;
         TextView.Bookmarks = vm?.Bookmarks;
         TextView.ErrorMarks = vm?.ErrorMarks;
+        ShowFolding(vm);
         if (vm is null) return;
         Restore(vm);
         vm.SelectionRequested += OnSelectionRequested;
@@ -412,6 +414,16 @@ public partial class DocumentView : UserControl
         }
     }
 
+    /// <summary>The fold column, markers and summaries of <paramref name="vm"/>'s view; none while the filter shows its
+    /// rows (folding is not available there) or without a tab.</summary>
+    private void ShowFolding(DocumentViewModel? vm)
+    {
+        bool shown = vm is { FilterEnabled: false };
+        TextView.FoldDepths = shown ? vm!.Depths : null;
+        TextView.FoldRows = shown ? vm!.Folding : null;
+        TextView.FoldSummaries = shown ? vm!.FoldSummaries : null;
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
@@ -424,6 +436,9 @@ public partial class DocumentView : UserControl
         else if (e.PropertyName == nameof(DocumentViewModel.Bookmarks)) TextView.Bookmarks = vm.Bookmarks;
         else if (e.PropertyName == nameof(DocumentViewModel.Colorizer)) TextView.Colorizer = vm.Colorizer;
         else if (e.PropertyName == nameof(DocumentViewModel.ErrorMarks)) TextView.ErrorMarks = vm.ErrorMarks;
+        else if (e.PropertyName is nameof(DocumentViewModel.Depths) or nameof(DocumentViewModel.Folding)
+                 or nameof(DocumentViewModel.FoldSummaries) or nameof(DocumentViewModel.FilterEnabled))
+            ShowFolding(vm);
         else if (e.PropertyName is nameof(DocumentViewModel.IsGridView) or nameof(DocumentViewModel.Grid)) ShowMode();
     }
 }

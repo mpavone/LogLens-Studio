@@ -26,9 +26,9 @@ public sealed partial class LogTextView
         set => SetValue(ErrorMarksProperty, value);
     }
 
-    private void DrawErrorMark(DrawingContext context, double y, double lineHeight, double charWidth, double gutter)
+    private void DrawErrorMark(DrawingContext context, double y, double lineHeight, double charWidth, double numbers)
     {
-        if (gutter > 0)
+        if (numbers > 0)
         {
             double size = Math.Max(2, Math.Min(charWidth * 0.7, lineHeight * 0.7));
             context.DrawRectangle(ErrorBrush, null, new Rect((charWidth - size) / 2, y + (lineHeight - size) / 2, size, size),
@@ -37,12 +37,12 @@ public sealed partial class LogTextView
         context.FillRectangle(ErrorBrush, new Rect(_textRect.X, y, 3, lineHeight));
     }
 
-    /// <summary>The message of the error mark under <paramref name="p"/> (view coordinates) when it is in the gutter;
-    /// else null.</summary>
+    /// <summary>The message of the error mark under <paramref name="p"/> (view coordinates) when it is in the line
+    /// numbers' part of the gutter (not the fold column); else null.</summary>
     internal string? ErrorMarkAt(Point p)
     {
         if (ErrorMarks is not { } marks || LineCache is not { } lines || LineHeight <= 0) return null;
-        if (p.X < 0 || p.X >= _textRect.X || p.Y < 0 || p.Y >= _textRect.Height) return null;
+        if (p.X < 0 || p.X >= _textRect.X - FoldColumnWidth || p.Y < 0 || p.Y >= _textRect.Height) return null;
         long row = Viewport.TopRow + (long)(p.Y / LineHeight);
         return row < Viewport.RowCount && lines.TryGet(row, out var line) && marks.TryGetValue(line.DocumentLine, out var message)
             ? message
