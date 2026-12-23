@@ -30,13 +30,13 @@ La fase 5 è la vista formattata, in cinque tappe (milestone):
     fanno parte del testo (non si selezionano, non si copiano, non si cercano).
   - Ricerca, vai a riga, errore successivo (F8 / `E`) e segnalibro successivo aprono i blocchi compressi che
     contengono la destinazione. Filtro e folding si escludono: con il filtro attivo si vede il filtro, quando si
-    spegne torna il folding. In Studio la copia di una riga compressa copia tutto il blocco (limite di 64 MB,
-    Export proposto); l'esportazione della vista esporta tutte le righe. Le righe nascoste lasciano un salto nei
-    numeri di riga. Il folding si azzera quando la copia formattata viene ricostruita (riavvio di JSON Lines,
+    spegne torna il folding. In Studio la copia di una riga compressa copia tutto il blocco (una selezione dentro il
+    solo testo della riga copia solo quel testo; limite di 64 MB, Export proposto); l'esportazione della vista
+    esporta tutte le righe. Le righe nascoste lasciano un salto nei numeri di riga. Il folding si azzera quando la copia formattata viene ricostruita (riavvio di JSON Lines,
     riformattazione) o il file YAML viene ricaricato o ruotato.
 - **Prestazioni del folding** (`docs/perf/phase5.md`, copia JSON da 1 GiB con 37,1 milioni di righe e JSON Lines da
   1 GiB con 42,6 milioni): comprimere la radice 7 ms alla prima riga, scansione completa 120 ms; livello 1 di JSON
-  Lines 26 ms alla prima riga, 2,1 s per l'intera scansione; memoria in più 14–23 MB (obiettivo 32 MB); riepilogo di
+  Lines 26 ms alla prima riga, 2,1 s per l'intera scansione; memoria in più 14–27 MB (obiettivo 32 MB); riepilogo di
   un nodo da 37 milioni di righe 27–35 ms. Obiettivi rispettati.
 - **Documenti**: `docs/cli.md` ("Keys" e "Formatted view"), `docs/gui.md` ("Expand and collapse"), `README.md`.
 
@@ -60,13 +60,14 @@ La fase 5 è la vista formattata, in cinque tappe (milestone):
 
 ## Limiti noti (visibili all'utente)
 
-- **Terminale**: dopo `G` mentre la formattazione è in corso, un cambio di folding (per esempio `z 1`) riporta la
-  vista alla riga 0 e `-` non dice niente; durante la ricerca di una destinazione dentro blocchi compressi non c'è
-  alcun indicatore di attesa.
-- **Studio**: il primo tasto di `Ctrl+K` resta in attesa senza scadere (un altro tasto lo annulla); un doppio clic su
-  un marcatore lo cambia due volte; mentre un salto aspetta la fine della scansione la vista mostra le righe
-  compresse dall'inizio; `Ctrl+Shift+[` e simili non controllano `IsFormattedViewEnabled` (innocuo: senza vista
-  formattata non c'è nulla da comprimere).
+- **Terminale**: dopo `G` mentre la formattazione è in corso, `-` e `+` non fanno niente e non dicono niente (la
+  riga in cima non è ancora nota); durante la ricerca di una destinazione dentro blocchi compressi non c'è alcun
+  indicatore di attesa.
+- **Studio**: il primo tasto di `Ctrl+K` resta in attesa senza scadere (un altro tasto lo annulla); mentre un salto
+  aspetta la fine della scansione la vista mostra le righe compresse dall'inizio; `Ctrl+Shift+[` e simili non
+  controllano `IsFormattedViewEnabled` (innocuo: senza vista formattata non c'è nulla da comprimere);
+  l'esportazione di una selezione in una vista con blocchi compressi viene annullata se durante l'esportazione si
+  comprime o si espande un blocco.
 - **JSON Lines compresso**: la scansione completa di un file da 1 GiB richiede circa 2,1 s (contro 0,12 s per un
   JSON) perché ogni record compresso interroga la mappa dei record; la prima schermata è comunque pronta in
   26 ms.

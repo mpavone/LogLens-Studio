@@ -263,8 +263,8 @@ formatting cannot finish (for example not enough free disk space for the copy) t
 - A collapsed line ends with a summary: `"items": [ … 1,204 items ],` for an array, `{ … 3 keys }` for an object,
   `<order id="42"> … </order>` for XML, `key: … (12 lines)` for YAML; `… 42%` while the end of a very large node
   is still being found. The summary is not part of the text: it is not searched.
-- Search (`n`, `N`), go to line, `E` (next format error) open the collapsed nodes that contain
-  the target. The filter (`&`) and folding do not mix: with the filter on, `-` `+` and `z` show
+- Search (`n`, `N`), go to line, `E` (next format error) and `Enter` in the Find all list (`L`) open the collapsed
+  nodes that contain the target. The filter (`&`) and folding do not mix: with the filter on, `-` `+` and `z` show
   `Folding is not available while the filter is on`; leaving the filter brings the folding back.
 - Hidden lines leave a gap in the line numbers. The folding is reset when the formatted copy is rebuilt (`r`, a
   JSON Lines restart) or when a YAML file is reloaded or rotated.

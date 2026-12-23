@@ -350,7 +350,8 @@ while **View › Enable Formatted View** is off.
 - **Filter and folding do not mix.** While the filtered view is on, its lines are shown and nothing is folded; when you
   turn the filter off, the folding comes back as it was.
 - **Copy** of a collapsed line copies the whole block, not only the line you see (the 64 MB copy limit applies, and
-  Export is offered when the block is bigger). **Export** of the view writes all the lines, collapsed or not.
+  Export is offered when the block is bigger); a selection inside the line's own text copies just that text.
+  **Export** of the view writes all the lines, collapsed or not.
 - Lines hidden by a collapsed block leave a **gap in the line numbers**.
 - The folding is reset when the formatted copy is rebuilt (JSON Lines restart, **View › Reformat**) or when a YAML
   file is reloaded or rotated.

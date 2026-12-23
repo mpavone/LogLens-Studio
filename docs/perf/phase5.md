@@ -8,7 +8,7 @@ are in three places:
 | Part | Where |
 |---|---|
 | Terminal formatted view and `loglens format` (first formatted screen, throughput, memory) | [phase5-terminal-format.md](phase5-terminal-format.md) |
-| Studio formatted view, YAML view, CSV grid | covered by tests with time bounds (for example the first formatted screen of a 200 MB file in at most 200 ms); no separate Studio benchmark table was recorded in phase 5. The Studio text view itself is measured in [phase3.md](phase3.md) |
+| Studio formatted view, YAML view, CSV grid | covered by tests with time bounds, not by a benchmark table: the formatting engine the Studio view runs on is a Core test (`FormattingSessionTests.Start_FirstScreenFast`: the first 50 formatted lines of a 200 MB JSON file in at most 200 ms), the Studio tests bound the YAML view's page down and the CSV grid's first screen, page down and search. No separate Studio benchmark table was recorded in phase 5. The Studio text view itself is measured in [phase3.md](phase3.md) |
 | Folding (collapse, levels, summaries) | this file, below |
 
 ## Machine
