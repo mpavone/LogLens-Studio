@@ -204,14 +204,17 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 
 ## Project status
 
+**Version 1.0.** The phases below are done; editing in LogLens Studio and log format profiles are not
+part of 1.0.
+
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Core engine: indexing, encodings, reading, search, file watching | Done |
 | 2 | Command-line tool `loglens` | Done |
-| 3 | Desktop viewer LogLens Studio | In progress |
+| 3 | Desktop viewer LogLens Studio (read-only) | Done |
 | 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
 | 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | Done |
-| 7 | Installers and self-contained executables | Planned |
+| 7 | Self-contained executables for Linux, Windows and macOS; Linux installer | Done |
 
 The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs/superpowers/specs/2026-12-09-loglens-design.md).
 
@@ -227,3 +230,8 @@ The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs
 | `tools/LogGen` | Generator of realistic test logs |
 | `tools/IconGen` | Generator of the application icons |
 | `docs/` | User guides, locking details, performance reports |
+
+## License
+
+LogLens is released under the [MIT License](LICENSE). The release archives also contain third-party
+software, each part under its own license: see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

@@ -7,7 +7,8 @@
 # RIDs default to: linux-x64 win-x64 osx-arm64 osx-x64.
 # Output: artifacts/release-VERSION/ with one archive per program and platform (.tar.gz, or .zip for
 # Windows) and SHA256SUMS.txt. The builds are self-contained single files: no .NET install needed.
-# The Linux archive of LogLens also holds install.sh, the desktop entry and the icons.
+# Every archive holds LICENSE and THIRD-PARTY-NOTICES.txt. The Linux archive of LogLens also holds
+# install.sh, the desktop entry and the icons.
 set -euo pipefail
 
 version="${1:?usage: build/package.sh VERSION [RID...]}"
@@ -28,6 +29,10 @@ publish() { # project rid output-dir [extra msbuild properties...]
     -p:PublishSingleFile=true -p:DebugType=none -p:Version="$version" "$@" \
     -o "$dir" -v quiet -nologo
   find "$dir" -name '*.pdb' -delete
+}
+
+notices() { # folder: the MIT license of LogLens and the licenses of the software inside the programs
+  install -m 644 "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.txt" "$1/"
 }
 
 archive() { # rid folder-name
@@ -56,13 +61,16 @@ for rid in "${rids[@]}"; do
     done
     install -D -m 644 "$root/assets/icon/loglens.svg" "$app/share/icons/hicolor/scalable/apps/loglens.svg"
   fi
+  notices "$app"
   archive "$rid" "loglens-$version-$rid"
 
   publish tools/LogGen "$rid" "$stage/loggen-$version-$rid"
+  notices "$stage/loggen-$version-$rid"
   archive "$rid" "loggen-$version-$rid"
 done
 
-leftovers=$(find "$stage" -mindepth 2 -maxdepth 2 -type f ! -iname 'loglens*' ! -iname 'loggen*' ! -name install.sh)
+leftovers=$(find "$stage" -mindepth 2 -maxdepth 2 -type f ! -iname 'loglens*' ! -iname 'loggen*' ! -name install.sh \\
+  ! -name LICENSE ! -name THIRD-PARTY-NOTICES.txt)
 if [ -n "$leftovers" ]; then
   echo "package.sh: unexpected files next to the programs:" >&2
   echo "$leftovers" >&2

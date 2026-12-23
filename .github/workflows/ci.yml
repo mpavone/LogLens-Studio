@@ -93,9 +93,12 @@ jobs:
           test -f "$HOME/.local/share/applications/loglens-studio.desktop"
           test -f "$HOME/.local/share/icons/hicolor/256x256/apps/loglens.png"
           grep -q "^Exec=\"$HOME/.local/bin/loglens-studio\" %F$" "$HOME/.local/share/applications/loglens-studio.desktop"
+          test -f "$HOME/.local/share/doc/loglens/LICENSE"
+          test -f "$HOME/.local/share/doc/loglens/THIRD-PARTY-NOTICES.txt"
           "$work/loglens-$version-linux-x64/install.sh" --uninstall
           test ! -e "$HOME/.local/bin/loglens"
           test ! -e "$HOME/.local/share/applications/loglens-studio.desktop"
+          test ! -e "$HOME/.local/share/doc/loglens"
 
       - name: Upload the package
         uses: actions/upload-artifact@v4
