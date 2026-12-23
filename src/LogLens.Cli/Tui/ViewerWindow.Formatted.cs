@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
+using LogLens.Core.Csv;
 using LogLens.Core.Documents;
 using LogLens.Core.Formatting;
 using LogLens.Core.Search;
 using LogLens.Core.Settings;
 using Terminal.Gui.App;
+using Terminal.Gui.Input;
 
 namespace LogLens.Cli.Tui;
 
@@ -36,9 +38,11 @@ internal sealed partial class ViewerWindow
     private long? _pendingSourceOffset;      // and the source offset (JSON, XML)
     private FormattedViewState? _lastErrorView;   // the view whose error line E visited last …
     private long _lastErrorLine = -1;             // … and that line
+    private CsvColumnModel? _columns;             // the CSV / TSV column view shown
+    private (SearchQuery? Query, bool Backward) _columnsSearch;   // the search of the last column view
 
-    /// <summary>The formatted view is shown (JSON, JSON Lines, XML over a copy; YAML in place).</summary>
-    internal bool IsFormatted => _formatted is not null;
+    /// <summary>The formatted view is shown (JSON, JSON Lines, XML over a copy; YAML in place; CSV / TSV as columns).</summary>
+    internal bool IsFormatted => _formatted is not null || _columns is not null;
 
     /// <summary>The model shown now: the source's, or the formatted view's.</summary>
     internal ViewerModel Current => _model;
@@ -46,12 +50,16 @@ internal sealed partial class ViewerWindow
     /// <summary>The formatted view's state (test seam; Tasks 5–7 build on it).</summary>
     internal FormattedViewState? Formatted => _formatted;
 
+    /// <summary>The CSV / TSV column view shown; null otherwise (test seam).</summary>
+    internal CsvColumnModel? Columns => _columns;
+
     /// <summary><c>P</c>: the formatted view of the source, or back to the source. With the feature off or a plain
     /// text file, a notice says why nothing happens.</summary>
     internal Task ToggleFormattedAsync()
     {
         if (_disposed) return Task.CompletedTask;
         if (_formatted is not null) return ShowSourceAsync(keepForReuse: true);
+        if (_columns is not null) return ShowTextFromColumns();
         if (_toggling)
         {
             CancelToggle();   // the second P of two in a row: stay on the source
@@ -76,25 +84,29 @@ internal sealed partial class ViewerWindow
         var doc = _source.Document;
         FormatDetection format;
         long offset;
+        CsvDialect? dialect;
         try
         {
-            (format, offset) = await Task.Run(() =>
+            (format, offset, dialect) = await Task.Run(() =>
             {
                 var detected = FormatDetector.Detect(doc, doc.Path);   // reads at most 64 KiB
-                long at = sourceOffset ?? (detected.Format is DocumentFormat.Json or DocumentFormat.Xml
+                bool csv = detected.Format is DocumentFormat.Csv or DocumentFormat.Tsv;
+                long at = sourceOffset ?? (detected.Format is DocumentFormat.Json or DocumentFormat.Xml || csv
                     ? FirstTokenOffset(doc, sourceLine) : 0);
-                return (detected, at);
+                // The delimiter detected, with the header choice for it (64 KiB again).
+                var found = csv ? FormatDetector.DetectCsvDialect(doc, DelimiterOf(detected)) : null;
+                return (detected, at, found);
             }).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
         {
-            (format, offset) = (new FormatDetection(DocumentFormat.Text), 0);
+            (format, offset, dialect) = (new FormatDetection(DocumentFormat.Text), 0, null);
         }
         await OnUiAsync(() =>
         {
             if (generation != _toggleGeneration || _disposed) return;
             _toggling = false;
-            Apply(format, sourceLine, offset, search);
+            Apply(format, sourceLine, offset, search, dialect);
         }).ConfigureAwait(false);
     }
 
@@ -106,7 +118,8 @@ internal sealed partial class ViewerWindow
 
     /// <summary>UI thread: shows the formatted view of <paramref name="format"/> (replacing a formatted view shown, on
     /// a reformat), or the notice why there is none.</summary>
-    private void Apply(FormatDetection format, long sourceLine, long sourceOffset, ViewerModel.SearchState? search)
+    private void Apply(FormatDetection format, long sourceLine, long sourceOffset, ViewerModel.SearchState? search,
+        CsvDialect? dialect = null)
     {
         switch (format.Format)
         {
@@ -117,20 +130,13 @@ internal sealed partial class ViewerWindow
                 ShowYaml();
                 break;
             case DocumentFormat.Csv or DocumentFormat.Tsv when _formatted is null:
-                Observe(ToggleCsvColumnViewAsync());
+                ShowColumns(dialect ?? new CsvDialect(DelimiterOf(format), '"', format.HasHeader), sourceOffset);
                 break;
             default:
                 if (_formatted is not null) Observe(ShowSourceAsync(keepForReuse: false));   // reformat: no longer formattable
                 _model.Notice = ViewerModel.NoFormatNotice;
                 break;
         }
-    }
-
-    // Task 6: the column view replaces this.
-    private Task ToggleCsvColumnViewAsync()
-    {
-        _model.Notice = ViewerModel.NoFormatNotice;
-        return Task.CompletedTask;
     }
 
     private void ShowSession(FormatDetection format, long sourceLine, long sourceOffset, ViewerModel.SearchState? search)
@@ -360,6 +366,136 @@ internal sealed partial class ViewerWindow
         Volatile.Write(ref _lastErrorLine, line);
     }
 
+    // ---- the CSV / TSV column view ----
+
+    /// <summary>Shows the records of the source as columns, the record of <paramref name="sourceOffset"/> (the top
+    /// line's) on top once indexed, with the search of the last column view.</summary>
+    private void ShowColumns(CsvDialect dialect, long sourceOffset)
+    {
+        CsvColumnModel columns;
+        try
+        {
+            columns = new CsvColumnModel(_source.Document, dialect, Math.Max(0, LogView.Viewport.Height),
+                Math.Max(0, LogView.Viewport.Width), Path.GetFileName(_source.Document.Path), sourceOffset);
+        }
+        catch (ArgumentException ex)
+        {
+            _model.Notice = "Cannot show columns: " + ex.Message;
+            return;
+        }
+        columns.RestoreSearch(_columnsSearch.Query, _columnsSearch.Backward);
+        _columns = columns;
+        _source.Notice = null;
+        columns.Changed += OnModelChanged;
+        _columnsView.Model = columns;
+        _columnsView.Visible = true;
+        LogView.Visible = false;
+        _statusText = null;
+        _status.TextFor = columns.StatusTextFor;
+        _status.SetNeedsDraw();
+    }
+
+    /// <summary>Back to the text with the top row's record's first source line on top; the column view's index is
+    /// disposed on the thread pool.</summary>
+    private Task ShowTextFromColumns()
+    {
+        if (_columns is not { } columns) return Task.CompletedTask;
+        long line = -1;   // -1: the text keeps its own place
+        try
+        {
+            long record = columns.TopRecord();
+            if (record >= 0) line = _source.Document.LineAtOffset(columns.Index.RecordStart(record));
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // Rebuilt meanwhile (a reload): the record is gone.
+        }
+        _columnsSearch = columns.SearchState;
+        columns.Changed -= OnModelChanged;
+        _columns = null;
+        _columnsView.Visible = false;
+        _columnsView.Model = null;
+        LogView.Visible = true;
+        _statusText = null;
+        _status.TextFor = null;
+        _status.SetNeedsDraw();
+        LogView.SetNeedsDraw();
+        if (line >= 0) GoToLine(line + 1);
+        return RetireColumns(columns);
+    }
+
+    private Task RetireColumns(CsvColumnModel columns)
+    {
+        var task = Task.Run(columns.Dispose);   // waits for the index run to stop
+        lock (_disposals)
+        {
+            _disposals.RemoveAll(t => t.IsCompleted);
+            _disposals.Add(task);
+        }
+        return task;
+    }
+
+    /// <summary>The keys of the column view; false for keys without a command there.</summary>
+    private bool ColumnCommand(CsvColumnModel columns, Key key, int ch, long count)
+    {
+        if (key == Key.CursorDown || key == Key.Enter) columns.ScrollRows(1);
+        else if (key == Key.CursorUp) columns.ScrollRows(-1);
+        else if (key == Key.PageDown || key == Key.Space) columns.ScrollPages(1);
+        else if (key == Key.PageUp) columns.ScrollPages(-1);
+        else if (key == Key.Home) columns.GoToStart();
+        else if (key == Key.End) columns.GoToEnd();
+        else if (key == Key.CursorLeft) columns.ScrollColumns(-1);
+        else if (key == Key.CursorRight) columns.ScrollColumns(1);
+        else if (key == Key.F1) _help.Open();
+        else if (key == Key.Esc) RequestStop();
+        else if (key.IsCtrl || key.IsAlt) return false;
+        else
+        {
+            switch (ch)
+            {
+                case 'j': columns.ScrollRows(1); break;
+                case 'k': columns.ScrollRows(-1); break;
+                case 'f': columns.ScrollPages(1); break;
+                case 'b': columns.ScrollPages(-1); break;
+                case 'd': columns.ScrollPages(0.5); break;
+                case 'u': columns.ScrollPages(-0.5); break;
+                case 'g' when count >= 0: columns.GoToRow(count); break;
+                case 'g': columns.GoToStart(); break;
+                case 'G': columns.GoToEnd(); break;
+                case ':': OpenPrompt(PromptKind.GoToLine); break;
+                case '/': OpenPrompt(PromptKind.SearchForward); break;
+                case '?': OpenPrompt(PromptKind.SearchBackward); break;
+                case '&': columns.Notice = CsvColumnModel.FilterNotice; break;
+                case 'n': Observe(columns.NextMatchAsync(reverse: false, CancellationToken.None)); break;
+                case 'N': Observe(columns.NextMatchAsync(reverse: true, CancellationToken.None)); break;
+                case 'F': columns.Follow = true; break;
+                case 'P': Observe(ToggleFormattedAsync()); break;
+                case 'h': _help.Open(); break;
+                case 'q': RequestStop(); break;
+                default: return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>A prompt submitted in the column view: <c>:N</c> goes to row N, <c>/</c> and <c>?</c> search the cells.</summary>
+    private void SubmitColumns(CsvColumnModel columns, PromptKind kind, string text, SearchOptions options)
+    {
+        switch (kind)
+        {
+            case PromptKind.GoToLine:
+                if (long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long row)) columns.GoToRow(row);
+                break;
+            case PromptKind.SearchForward or PromptKind.SearchBackward:
+                Observe(columns.SearchAsync(text, kind == PromptKind.SearchBackward, options, CancellationToken.None));
+                break;
+        }
+    }
+
+    /// <summary>The delimiter of a CSV / TSV detection (a tab for TSV, a comma when none was found).</summary>
+    private static char DelimiterOf(FormatDetection format) =>
+        format.Delimiter != '\0' ? format.Delimiter : format.Format == DocumentFormat.Tsv ? '\t' : ',';
+
     // ---- the awaited top line ----
 
     private void OnFormattedUpdated() => ContinuePendingTop(resolve: true);
@@ -448,6 +584,12 @@ internal sealed partial class ViewerWindow
         {
             _formatted = null;
             Retire(state, keepForReuse: false);
+        }
+        if (_columns is { } columns)
+        {
+            _columns = null;
+            columns.Changed -= OnModelChanged;
+            RetireColumns(columns);
         }
         Task[] pending;
         lock (_disposals) pending = [.. _disposals];

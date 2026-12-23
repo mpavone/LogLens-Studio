@@ -32,6 +32,7 @@ internal sealed partial class ViewerWindow : Runnable
     private readonly PromptLine _prompt;
     private readonly FindAllList _list;
     private readonly HelpView _help;
+    private readonly CsvColumnView _columnsView;
     private long _count = -1;                       // N typed before a command (N g); -1 when none
     private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
@@ -55,8 +56,9 @@ internal sealed partial class ViewerWindow : Runnable
         _status = new StatusLine(model) { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _list = new FindAllList(model, app) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        _columnsView = new CsvColumnView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
         _help = new HelpView(_settings.Enabled) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        Add(LogView, _status, _prompt, _list, _help);
+        Add(LogView, _columnsView, _status, _prompt, _list, _help);
         _model.Changed += OnModelChanged;
     }
 
@@ -81,6 +83,11 @@ internal sealed partial class ViewerWindow : Runnable
             var kind = _prompt.Kind;
             if (_prompt.HandleKey(key) == PromptResult.Submitted) Submit(kind, _prompt.Input, _prompt.Options);
             _status.Visible = !_prompt.IsOpen;
+            return true;
+        }
+        if (_columns is { Follow: true } following)
+        {
+            following.Follow = false;   // as below
             return true;
         }
         if (_model.Follow)
@@ -139,6 +146,7 @@ internal sealed partial class ViewerWindow : Runnable
     private bool Command(Key key, int ch, long count)
     {
         if (ch is not ('P' or 'r' or '#' or 'h') || key.IsCtrl || key.IsAlt) ClearPendingTop();   // the user moved
+        if (_columns is { } columns) return ColumnCommand(columns, key, ch, count);
         if (key == Key.CursorDown || key == Key.Enter) _model.ScrollLines(1);
         else if (key == Key.CursorUp) _model.ScrollLines(-1);
         else if (key == Key.PageDown || key == Key.Space) _model.ScrollPages(1);
@@ -194,6 +202,11 @@ internal sealed partial class ViewerWindow : Runnable
 
     private void Submit(PromptKind kind, string text, SearchOptions options)
     {
+        if (_columns is { } columns)
+        {
+            SubmitColumns(columns, kind, text, options);
+            return;
+        }
         switch (kind)
         {
             case PromptKind.GoToLine:
@@ -236,6 +249,7 @@ internal sealed partial class ViewerWindow : Runnable
     {
         _goToCts?.Cancel();
         _model.CancelSearch();
+        _columns?.CancelSearch();
     }
 
     /// <summary>Model commands report problems in the notice; a cancelled wait is expected.</summary>
@@ -267,8 +281,9 @@ internal sealed partial class ViewerWindow : Runnable
         if (_disposed) return;
         OnShownModelChanged();
         RevealMatch();
-        bool rows = LogView.IsStale();
-        if (rows) LogView.SetNeedsDraw();
+        bool rows = _columns is null ? LogView.IsStale() : _columnsView.IsStale();
+        if (rows && _columns is null) LogView.SetNeedsDraw();
+        else if (rows) _columnsView.SetNeedsDraw();
         RefreshStatus(force: rows);
         _list.Refresh();
     }
@@ -277,7 +292,9 @@ internal sealed partial class ViewerWindow : Runnable
     /// numbers changed within <see cref="StatusProgressInterval"/> of the last time; then once that has passed.</summary>
     private void RefreshStatus(bool force)
     {
-        var (text, steady) = _model.StatusLineFor(_status.Viewport.Width);
+        var (text, steady) = _columns is { } columns
+            ? columns.StatusLineFor(_status.Viewport.Width)
+            : _model.StatusLineFor(_status.Viewport.Width);
         if (text == _statusText) return;
         long now = Stopwatch.GetTimestamp();
         var since = Stopwatch.GetElapsedTime(_statusAt, now);
