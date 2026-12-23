@@ -231,6 +231,35 @@ public class FormatCommandTests : IDisposable
     }
 
     [Fact]
+    public void Format_BrokenJson_NotDetected_JsonByExtension_Exit3WithPosition()
+    {
+        var r = CliRunner.Run("format", Make("bad.json", "{\"a\":1,\"b\":}"));
+        Assert.Equal(3, r.Exit);
+        Assert.Contains("⚠ JSON error at line 1", r.Out);
+        Assert.Matches(@"^JSON error at line 1: .+\n$", r.Err);
+    }
+
+    [Theory]
+    [InlineData("bad.jsonl")]
+    [InlineData("bad.ndjson")]
+    public void Format_BrokenJsonLines_NotDetected_JsonLinesByExtension_Exit3WithPosition(string name)
+    {
+        var r = CliRunner.Run("format", Make(name, "{\"a\":1}\n{bad\n{\"b\":2}\n"));
+        Assert.Equal(3, r.Exit);
+        Assert.Contains("\"b\": 2", r.Out);   // the records after the bad line are formatted too
+        Assert.Matches(@"^JSON error at line 2: .+\n$", r.Err);
+    }
+
+    [Fact]
+    public void Format_BrokenJson_UnknownExtension_Exit1()
+    {
+        var r = CliRunner.Run("format", Make("bad.txt", "{\"a\":1,\"b\":}"));
+        Assert.Equal(1, r.Exit);
+        Assert.Equal("", r.Out);
+        Assert.Equal("No format detected; use --as json|jsonl|yaml|xml|csv|tsv\n", r.Err);
+    }
+
+    [Fact]
     public void Format_MissingFile_Exit2()
     {
         var path = Path.Combine(_dir, "nope.json");

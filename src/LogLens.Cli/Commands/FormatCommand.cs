@@ -89,9 +89,7 @@ internal static class FormatCommand
                     "tsv" => DocumentFormat.Tsv,
                     _ => DocumentFormat.Csv,
                 };
-                if (format == DocumentFormat.Tsv) delimiter = '\t';
-                else if (format == DocumentFormat.Csv && FormatDetector.DetectCsvDialect(doc, null) is { } dialect)
-                    delimiter = dialect.Delimiter;   // e.g. ';'; ',' when the file does not look like CSV
+                delimiter = ChosenDelimiter(doc, format);
             }
             else
             {
@@ -100,8 +98,15 @@ internal static class FormatCommand
                 if (detected.Delimiter != '\0') delimiter = detected.Delimiter;
                 if (format == DocumentFormat.Text)
                 {
-                    console.Error.WriteLine("No format detected; use --as json|jsonl|yaml|xml|csv|tsv");
-                    return CliApp.ExitNoMatch;
+                    // Detection needs the start to parse: a broken file of a known extension is formatted as that
+                    // format, so that its errors are reported with their positions.
+                    if (FormatOfExtension(path) is not { } named)
+                    {
+                        console.Error.WriteLine("No format detected; use --as json|jsonl|yaml|xml|csv|tsv");
+                        return CliApp.ExitNoMatch;
+                    }
+                    format = named;
+                    delimiter = ChosenDelimiter(doc, format);
                 }
             }
 
@@ -119,6 +124,28 @@ internal static class FormatCommand
             return CliApp.ExitOk;   // the reader went away: a normal end
         }
     }
+
+    /// <summary>The format a file name's extension names; null for other extensions.</summary>
+    internal static DocumentFormat? FormatOfExtension(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".json" => DocumentFormat.Json,
+            ".jsonl" or ".ndjson" => DocumentFormat.JsonLines,
+            ".xml" => DocumentFormat.Xml,
+            ".yaml" or ".yml" => DocumentFormat.Yaml,
+            ".csv" => DocumentFormat.Csv,
+            ".tsv" => DocumentFormat.Tsv,
+            _ => null,
+        };
+
+    /// <summary>The delimiter of a format chosen without detection: a tab for TSV; for CSV the one found (e.g. ';'),
+    /// ',' when the file does not look like CSV.</summary>
+    private static char ChosenDelimiter(LogDocument doc, DocumentFormat format) => format switch
+    {
+        DocumentFormat.Tsv => '\t',
+        DocumentFormat.Csv => FormatDetector.DetectCsvDialect(doc, null)?.Delimiter ?? ',',
+        _ => ',',
+    };
 
     private static async Task<int> FormatStreamAsync(CliConsole console, IStreamFormatter formatter, LogDocument doc,
         FormatOptions options, IProgress<double>? progress, CancellationToken ct)
