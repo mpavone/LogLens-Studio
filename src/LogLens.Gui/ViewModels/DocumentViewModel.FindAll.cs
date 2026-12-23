@@ -1,3 +1,4 @@
+using LogLens.Core.Folding;
 using LogLens.Core.Viewing;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -37,7 +38,7 @@ public partial class DocumentViewModel
             _filterEnabled = value;
             OnPropertyChanged();
             if (IsGridView && Grid is { } grid) grid.SetFilter(value ? FindAll.Results : null);
-            else ShowRows(value ? FilterRows(FindAll.Results!) : _documentRows);
+            else ShowRows(value ? FilterRows(FindAll.Results!) : UnfilteredRows);
             UpdateCanExport();
         }
     }
@@ -59,6 +60,9 @@ public partial class DocumentViewModel
         return FindAll.RunAsync(query, Search.Column);
     }
 
+    /// <summary>The rows shown without the filter: the folded rows when something is collapsed, else all lines.</summary>
+    private IRowSource UnfilteredRows => (IRowSource?)_folding ?? _documentRows;
+
     /// <summary>Swaps the rows shown. The current line — the caret's when it is on the page, else the top row's — stays
     /// in view (centered); the selection is kept when both its ends are on shown lines, else the caret goes to the
     /// start of the current line (or the nearest shown line after it). Leaving an empty row source (a find-all that is
@@ -72,7 +76,15 @@ public partial class DocumentViewModel
 
         Rows = next;   // resets the view state; the view takes the new rows
         Release(old);
+        MoveToPlace(next, place);
+    }
 
+    /// <summary>Selects <paramref name="place"/> in <paramref name="next"/> (see <see cref="ShowRows"/>): the selection
+    /// when both its ends are shown and the caret was on the page, else the start of the current line, centered. A line
+    /// hidden by the folded rows goes to the collapsed node that holds it; otherwise to the nearest shown line after it
+    /// (the last row when none).</summary>
+    private void MoveToPlace(IRowSource next, Place place)
+    {
         var anchor = RowPosition(next, place.Anchor);
         var caret = RowPosition(next, place.Caret);
         if (place.CaretOnPage && anchor is { } a && caret is { } c)
@@ -84,6 +96,8 @@ public partial class DocumentViewModel
         if (count == 0) return;
         long row = place.Line < 0 ? 0 : next.RowOfLine(place.Line);
         if (row < 0) row = count - 1;
+        // A hidden line follows the opening line of its collapsed node, the last shown row before it.
+        else if (next is FoldingRowSource && row > 0 && next.DocumentLine(row) != place.Line) row--;
         SelectCentered(new TextPosition(row, 0), new TextPosition(row, 0));
     }
 
@@ -129,7 +143,7 @@ public partial class DocumentViewModel
             else
             {
                 var old = Rows;
-                Rows = _documentRows;
+                Rows = UnfilteredRows;
                 Release(old);
             }
         }

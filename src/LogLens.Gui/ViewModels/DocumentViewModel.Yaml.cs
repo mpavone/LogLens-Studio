@@ -1,5 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting;
 using LogLens.Core.Formatting.Syntax;
 
@@ -76,6 +77,7 @@ public partial class DocumentViewModel
         Title = _baseTitle + FormattedTitleSuffix;
         IsFormatted = true;   // View › Formatted View is checked
         StartYamlCheck();
+        StartFolding(YamlDepthIndex.Start(Document), FoldKind.Indented);
         return Task.CompletedTask;
     }
 
@@ -84,6 +86,7 @@ public partial class DocumentViewModel
     {
         if (!IsYamlView) return;
         StopYamlCheck();
+        StopFolding(showDocumentRows: true);
         IsYamlView = false;
         Colorizer = null;
         ErrorMarks = null;

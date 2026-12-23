@@ -82,6 +82,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         FindAll = new FindAllViewModel(doc, () => Rows, SelectCentered);
         Search.PropertyChanged += OnSearchPropertyChanged;
         FindAll.PropertyChanged += OnFindAllPropertyChanged;
+        Search.Reveal = RevealLineAsync;   // into collapsed nodes
+        FindAll.Reveal = RevealLineAsync;
         doc.Changed += OnDocumentChanged;
         UpdateStatus();   // after subscribing: what happened before is read here, what happens after arrives as events
         _lastRowCount = Rows.RowCount;
@@ -286,6 +288,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         CancelGoToLine();
         Document.Changed -= OnDocumentChanged;
         DetachSession();
+        StopFolding(showDocumentRows: false);
         CloseYamlView();
         await DisposeGridAsync();   // before the document: the index reads it
         _modifiedTimer.Dispose();
@@ -317,6 +320,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
     internal void OnDocumentChangedOnUi(DocumentChangedEventArgs e)
     {
         if (IsDisposed) return;
+        RefreshCopyDepths();   // the copy document grew: its depths may have too
         switch (e.Kind)
         {
             case DocumentChangeKind.IndexProgress:
@@ -328,6 +332,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 ScheduleYamlRestart();
                 break;
             case DocumentChangeKind.Reloaded:
+                ResetFoldingAfterReplace();
                 RedetectFormat();
                 ShowModified();
                 DropFindAllResults();
@@ -342,6 +347,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
                 ContentReplaced?.Invoke(this, EventArgs.Empty);
                 break;
             case DocumentChangeKind.Rotated:
+                ResetFoldingAfterReplace();
                 RedetectFormat();
                 DropFindAllResults();
                 _rowsVersion = Rows.Version;
