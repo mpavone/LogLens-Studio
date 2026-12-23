@@ -33,7 +33,7 @@ public class TuiColourTests
             Ui.Begin(Window);
             Window.LogView.Depth = depth;
             if (!none) Window.LogView.Colorizer = colorizer ?? new JsonColorizer();
-            Ui.WaitUntil(() => Ui.Row(1).StartsWith("  ", StringComparison.Ordinal), "the rows");
+            Ui.WaitUntil(() => Ui.Row(1).TrimStart().Length > 0 && Ui.Row(1)[0] == ' ' && Ui.Row(3).Trim().Length > 0, "the rows");
             Ui.Pump();
         }
 
