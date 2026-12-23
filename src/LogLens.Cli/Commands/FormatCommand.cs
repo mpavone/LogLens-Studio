@@ -15,6 +15,7 @@ internal static class FormatCommand
     private const int LineMaxBytes = 64 << 20;   // the payload scan covers PayloadFormatter.MaxScanChars chars
     private const int ChunkBytes = 64 * 1024;
     private const int MaxRecordBytes = 16 << 20;   // the record scanner's own limit
+    private const int SampleCellChars = CsvColumns.MaxWidth;   // the widest a width sample can make a column
 
     public static Command Build(CliConsole console, CommonOptions common)
     {
@@ -235,14 +236,17 @@ internal static class FormatCommand
         using var index = CsvRecordIndex.Start(doc, new CsvDialect(delimiter, '"'));
         var complete = index.WaitForCompleteAsync(ct);
 
-        CsvRecord Read(long i) => CsvRecordReader.Read(doc, index, i, maxCellChars: int.MaxValue, maxRecordBytes: MaxRecordBytes);
+        CsvRecord Read(long i, int maxCellChars = int.MaxValue) =>
+            CsvRecordReader.Read(doc, index, i, maxCellChars, maxRecordBytes: MaxRecordBytes);
 
-        // The width sample: wait for 1,000 records or the end of the index.
+        // The width sample: wait for 1,000 records or the end of the index. A width never exceeds SampleCellChars, so
+        // the sample keeps no more of a cell (its records are read again, whole, to be printed).
         while (index.RecordCount < CsvColumnsWriter.SampleRecords && !complete.IsCompleted)
             await Task.Delay(1, ct).ConfigureAwait(false);
         var sample = new List<CsvRecord>();
-        for (long i = 0; i < Math.Min(index.RecordCount, CsvColumnsWriter.SampleRecords); i++) sample.Add(Read(i));
+        for (long i = 0; i < Math.Min(index.RecordCount, CsvColumnsWriter.SampleRecords); i++) sample.Add(Read(i, SampleCellChars));
         var columns = new CsvColumnsWriter(writer, CsvColumnsWriter.ChooseWidths(sample));
+        sample.Clear();
 
         var cut = new List<long>();   // start offsets of the records cut at MaxRecordBytes (each one is that long)
         long next = 0;
@@ -259,12 +263,11 @@ internal static class FormatCommand
             for (; next < count; next++)
             {
                 ct.ThrowIfCancellationRequested();
-                var record = next < sample.Count ? sample[(int)next] : Read(next);
+                var record = Read(next);
                 if (record.Truncated) cut.Add(index.RecordStart(next));
                 columns.WriteRow(record.Cells);
                 if (writer.IsStopped) return CliApp.ExitOk;
             }
-            if (next >= sample.Count && sample.Count > 0) sample.Clear();
         }
         await complete.ConfigureAwait(false);
         if (cut.Count == 0) return CliApp.ExitOk;

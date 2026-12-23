@@ -245,6 +245,22 @@ public class CsvColumnViewTests
     }
 
     [Fact]
+    public async Task Follow_SearchMatch_StopsTheDocumentFollowingToo()
+    {
+        string path = TempFile(People(20), ".csv");
+        using var v = new Viewer(path, monitor: true);
+        v.WaitForStatus("row 1 / 20");
+        v.Ui.Key(new Key('F'));
+        v.WaitForStatus("FOLLOW");
+        Assert.True(v.Doc.Follow);
+
+        await v.Columns.SearchAsync("name3", backward: false, new SearchOptions(), TestContext.Current.CancellationToken);
+
+        Assert.False(v.Columns.Follow);
+        Assert.False(v.Doc.Follow);   // as the Follow setter: the document stops following as well
+    }
+
+    [Fact]
     public void Follow_HoldsBackAPartialRecord()
     {
         string path = TempFile(People(20), ".csv");

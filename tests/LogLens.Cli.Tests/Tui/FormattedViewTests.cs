@@ -310,6 +310,24 @@ public class FormattedViewTests
     }
 
     [Fact]
+    public void Pretty_Csv_OpensColumns()
+    {
+        string path = TempFile("id,name,city\n1,ann,rome\n2,bob,oslo\n", ".csv");
+        try
+        {
+            var (exit, rows) = RunPretty(path, On, until: rows => rows[0].Contains("│name", StringComparison.Ordinal)
+                && rows[2].StartsWith("2", StringComparison.Ordinal));
+            Assert.Equal(0, exit);
+            Assert.DoesNotContain("id,name", rows[0], StringComparison.Ordinal);   // columns, not the text
+            Assert.Matches(@"^1\s*│ann\s*│rome", rows[1]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Pretty_OnText_OpensPlainWithNotice()
     {
         string path = TempFile("just a log line\nanother one\n", ".log");

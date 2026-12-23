@@ -141,12 +141,18 @@ internal sealed class CsvColumnModel : IDisposable
                 if (_follow == value || _disposed) return;
                 if (value) BeginCommand();
                 else _top = EffectiveTop();
-                _follow = value;
-                if (_doc is LogDocument log) log.Follow = value;
+                SetFollowCore(value);
                 _drawVersion++;
             }
             RaiseChanged();
         }
+    }
+
+    /// <summary>Under the gate: the view's follow and its document's.</summary>
+    private void SetFollowCore(bool value)
+    {
+        _follow = value;
+        if (_doc is LogDocument log) log.Follow = value;
     }
 
     /// <summary>Raised (any thread) when something shown may have changed.</summary>
@@ -389,7 +395,7 @@ internal sealed class CsvColumnModel : IDisposable
             else
             {
                 _match = h;
-                _follow = false;
+                if (_follow) SetFollowCore(false);   // the document stops following too
                 _top = Math.Clamp(row, 0, MaxTop());
                 RevealColumn(h.Column);
                 _notice = wrapped ? (backward ? ViewerModel.WrappedTopNotice : ViewerModel.WrappedBottomNotice) : null;

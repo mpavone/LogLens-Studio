@@ -53,7 +53,7 @@ internal static class TuiPalette
         TokenClass.String or TokenClass.AttributeValue => ColorName16.Green,
         TokenClass.Number => ColorName16.Magenta,
         TokenClass.Literal => ColorName16.Yellow,
-        TokenClass.ElementName => ColorName16.Blue,
+        TokenClass.ElementName => ColorName16.BrightBlue,   // dark blue is hard to read on a dark background
         TokenClass.Comment => ColorName16.DarkGray,
         TokenClass.Error => ColorName16.Red,
         _ => null,

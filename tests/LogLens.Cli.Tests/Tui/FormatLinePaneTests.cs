@@ -108,7 +108,7 @@ public class FormatLinePaneTests
         v.WaitForRowText(1, "<a x=\"1\">");
         v.WaitForRowText(2, "  <b>t</b>");
         v.WaitForRowText(3, "</a>");
-        Assert.Equal(new Color(ColorName16.Blue), v.Ui.At(1, 1).Foreground);   // the element name
+        Assert.Equal(new Color(ColorName16.BrightBlue), v.Ui.At(1, 1).Foreground);   // the element name
     }
 
     [Fact]

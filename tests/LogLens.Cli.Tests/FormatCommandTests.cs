@@ -160,6 +160,17 @@ public class FormatCommandTests : IDisposable
     }
 
     [Fact]
+    public void Format_Csv_LongCellInTheWidthSample_PrintedWhole_WidthCapped()
+    {
+        string longCell = new('x', 5000);
+        var r = CliRunner.Run("format", Make("a.csv", $"a,b\n{longCell},1\nshort,2\n"));
+        Assert.Equal(0, r.Exit);
+        string[] lines = r.Out.Split('\n');
+        Assert.Equal(longCell + "  1", lines[1]);   // whole, though the sample keeps only the start of a cell
+        Assert.Equal("short" + new string(' ', 40 - 5) + "  2", lines[2]);   // the column is 40 wide at most
+    }
+
+    [Fact]
     public void Format_Tsv()
     {
         var r = CliRunner.Run("format", Make("a.tsv", "a\tb\nc\td\n"));
