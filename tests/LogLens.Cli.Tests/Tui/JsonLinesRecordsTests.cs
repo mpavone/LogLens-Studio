@@ -178,6 +178,98 @@ public class JsonLinesRecordsTests
         Assert.Contains("FOLLOW", v.Status);
     }
 
+    /// <summary>Waits until the session swapped in a new copy (from <paramref name="oldCopy"/>) and the view shows a
+    /// model over it.</summary>
+    private static void WaitForRebuild(Viewer v, LogDocument oldCopy)
+    {
+        v.Ui.WaitUntil(() => !ReferenceEquals(oldCopy, v.Window.Formatted!.Session!.Copy), "the session's new copy");
+        v.Ui.WaitUntil(() => ReferenceEquals(v.Window.Current.Document, v.Window.Formatted!.Session!.Copy)
+            && ReferenceEquals(v.Window.Formatted.Shown, v.Window.Current), "the view over the new copy");
+    }
+
+    [Fact]
+    public void Follow_SourceTruncated_ShowsTheNewCopy_StillFollowing()
+    {
+        string path = TempFile(Source());
+        using var v = new Viewer(path, monitor: true);
+        v.Ui.WaitUntil(() => v.Map.Count == Records, "all records");
+        v.Ui.Key(new Key('F'));
+        v.WaitForStatus("FOLLOW");
+        var oldCopy = v.Window.Formatted!.Session!.Copy;
+
+        File.WriteAllText(path, "{\"id\":777,\"name\":\"zz\"}\n");   // copytruncate: shorter, new content
+
+        WaitForRebuild(v, oldCopy);
+        v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"id\": 777", StringComparison.Ordinal), "record 777 shown");
+        v.WaitForStatus("record 1 / 1");
+        Assert.Contains("FOLLOW", v.Status);
+        Assert.True(v.Window.Current.Follow);
+
+        // Still live: an appended record shows at the end.
+        File.AppendAllText(path, "{\"id\":778,\"name\":\"zz\"}\n");
+        v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"id\": 778", StringComparison.Ordinal), "record 778 shown");
+        v.WaitForStatus("/ 2");
+    }
+
+    [Fact]
+    public void Follow_SourceRotated_ShowsTheNewCopy_StillFollowing()
+    {
+        string path = TempFile(Source());
+        string next = path + ".new";
+        try
+        {
+            using var v = new Viewer(path, monitor: true);
+            v.Ui.WaitUntil(() => v.Map.Count == Records, "all records");
+            v.Ui.Key(new Key('F'));
+            v.WaitForStatus("FOLLOW");
+            var oldCopy = v.Window.Formatted!.Session!.Copy;
+
+            File.WriteAllText(next, "{\"id\":888,\"name\":\"zz\"}\n");
+            File.Move(next, path, overwrite: true);   // rotation: a new file under the name
+
+            WaitForRebuild(v, oldCopy);
+            Assert.True(v.Window.Current.Follow);
+            v.WaitForStatus("FOLLOW");
+            Assert.DoesNotContain("\"id\": 30,", v.Ui.Screen(), StringComparison.Ordinal);   // not the old copy's end
+        }
+        finally
+        {
+            File.Delete(next);
+        }
+    }
+
+    [Fact]
+    public void SourceReplaced_KeepsPlaceAndSearch_ErrorMarksOfTheNewCopy()
+    {
+        // Detected from its first 64 KiB (valid); a bad line after it, marked before the replace.
+        static string Padded(int i, string tag) => $"{{\"i\": {i}, \"tag\": \"{tag}\", \"pad\": \"{new string('x', 50)}\"}}\n";
+        string before = string.Concat(Enumerable.Range(0, 1200).Select(i => Padded(i, "old"))) + "{bad old\n";
+        string after = string.Concat(Enumerable.Range(0, 5).Select(i => Padded(i, "new"))) + "{bad new\n"
+            + string.Concat(Enumerable.Range(6, 1300).Select(i => Padded(i, "new")));
+        string path = TempFile(before);
+        using var v = new Viewer(path, monitor: true);
+        v.Ui.WaitUntil(() => v.Window.Formatted!.Session!.IsComplete && v.Window.Current.ErrorLines is { Count: 1 }, "the old error marked");
+        v.Ui.Type("/tag");
+        v.Ui.Key(Key.Enter);
+        v.Ui.WaitUntil(() => v.Window.Current.CurrentMatch is not null, "a match");
+        v.Ui.Type(":11");
+        v.Ui.Key(Key.Enter);
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 \{\s*$"), "source line 11 on top");
+        var oldCopy = v.Window.Formatted!.Session!.Copy;
+
+        File.WriteAllText(path, after);   // rewritten in place: longer, other content
+
+        WaitForRebuild(v, oldCopy);
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 \{\s*$"), "source line 11 still on top");
+        v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"new\"", StringComparison.Ordinal), "the new content");
+        Assert.False(v.Window.Current.Follow);
+        Assert.Equal("tag", v.Window.Current.CaptureSearchState().Query?.Pattern);
+        v.Ui.WaitUntil(() => v.Window.Formatted!.Session!.IsComplete && v.Window.Current.ErrorLines is { Count: 1 }, "the new error marked");
+        long error = v.Window.Current.ErrorLines!.Single();
+        Assert.StartsWith("⚠ ", v.Window.Current.Document.GetLine(error).Text, StringComparison.Ordinal);
+        Assert.True(error < v.Map.FirstLineOfSourceLine(6), $"error line {error}: the new copy's, after source line 5");
+    }
+
     private static (LogDocument Doc, ViewerModel Model, RecordMap Map, string Path) ModelWithRecords(bool[] ended)
     {
         string path = TempFile(string.Concat(Enumerable.Range(0, 100).Select(i => $"line {i}\n")));

@@ -160,29 +160,18 @@ internal sealed partial class ViewerWindow
         var previous = _formatted;
         if (previous is not null) Retire(previous, keepForReuse: false);   // a reformat
 
-        var model = new ViewerModel(session.Copy, Math.Max(0, LogView.Viewport.Height), Math.Max(0, LogView.Viewport.Width))
-        {
-            DisplayName = Path.GetFileName(_source.Document.Path),
-            Records = session.Records,
-            FormattingEnded = () => session.StopReason is not null || session.Completion.IsCompleted || session.IsComplete,
-        };
+        var model = CopyModel(session);
         var state = FormattedViewState.ForSession(format.Format, session, _source, model, Post);
         _formatted = state;
         state.Updated += OnFormattedUpdated;
+        state.CopyReplaced += OnFormattedCopyReplaced;
         Show(model);
         if (search is not null) Observe(model.RestoreSearchStateAsync(search));
 
         _pendingSourceLine = sourceLine;
-        var records = session.Records;
         if (format.Format == DocumentFormat.JsonLines)
         {
-            _pendingSourceOffset = null;
-            _pendingTop = () =>
-            {
-                if (records is null || sourceLine < 0) return 0;
-                long line = records.FirstLineOfSourceLine(sourceLine);
-                return line >= 0 ? line : FormattedViewState.Ended(session) ? 0 : null;
-            };
+            AwaitRecordOnTop(session, sourceLine, clamp: false);
         }
         else
         {
@@ -199,6 +188,75 @@ internal sealed partial class ViewerWindow
         _pendingLine = null;
         state.Start();
         ContinuePendingTop(resolve: true);
+    }
+
+    /// <summary>A model over <paramref name="session"/>'s copy (as it is now) at the log area's size.</summary>
+    private ViewerModel CopyModel(FormattingSession session) =>
+        new(session.Copy, Math.Max(0, LogView.Viewport.Height), Math.Max(0, LogView.Viewport.Width))
+        {
+            DisplayName = Path.GetFileName(_source.Document.Path),
+            Records = session.Records,
+            FormattingEnded = () => session.StopReason is not null || session.Completion.IsCompleted || session.IsComplete,
+        };
+
+    /// <summary>JSON Lines: the record of <paramref name="sourceLine"/> goes on top once the copy has it (line 0 if it
+    /// will not come; with <paramref name="clamp"/>, the last record when the line is past the records).</summary>
+    private void AwaitRecordOnTop(FormattingSession session, long sourceLine, bool clamp)
+    {
+        var records = session.Records;
+        _pendingSourceLine = sourceLine;
+        _pendingSourceOffset = null;
+        _pendingLine = null;
+        _pendingTop = () =>
+        {
+            if (records is null || sourceLine < 0) return 0;
+            long line = records.FirstLineOfSourceLine(sourceLine);
+            if (line >= 0) return line;
+            if (!FormattedViewState.Ended(session)) return null;
+            if (clamp && records.Count > 0)
+            {
+                long last = records.RangeOf(records.Count - 1).First;
+                if (sourceLine > records.SourceLineOf(last)) return last;
+            }
+            return 0;
+        };
+    }
+
+    /// <summary>UI thread, JSON Lines: the session restarted on a new copy (the source was reloaded, rotated or
+    /// deleted). As the Studio: a new model over it, at the record of the same source line (or following, at its end),
+    /// with the same search and filter; the old model is disposed, the session stays.</summary>
+    private void OnFormattedCopyReplaced(FormattedViewState state)
+    {
+        if (!ReferenceEquals(_formatted, state) || state.Session is not { } session) return;
+        var old = state.Shown;
+        long sourceLine = TopSourceLine(state);
+        bool follow = old.Follow;
+        var search = old.CaptureSearchState();
+        ClearPendingTop();
+        var model = CopyModel(session);
+        state.ReplaceShown(model);
+        bool shown = ReferenceEquals(_model, old);
+        if (shown) Show(model);
+        Observe(model.RestoreSearchStateAsync(search));
+        if (ReferenceEquals(_lastErrorView, state)) _lastErrorLine = -1;
+        if (follow) model.Follow = true;   // the end of the new copy
+        else
+        {
+            AwaitRecordOnTop(session, sourceLine, clamp: true);
+            ContinuePendingTop(resolve: true);
+        }
+        RetireModel(old);
+    }
+
+    /// <summary>Disposes a model over a copy the session has closed, on the thread pool.</summary>
+    private void RetireModel(ViewerModel model)
+    {
+        var task = Task.Run(model.Dispose);
+        lock (_disposals)
+        {
+            _disposals.RemoveAll(t => t.IsCompleted);
+            _disposals.Add(task);
+        }
     }
 
     private void ShowYaml()
@@ -239,6 +297,7 @@ internal sealed partial class ViewerWindow
     private Task Retire(FormattedViewState state, bool keepForReuse)
     {
         state.Updated -= OnFormattedUpdated;
+        state.CopyReplaced -= OnFormattedCopyReplaced;
         state.Detach();
         var model = state.Shown;
         var task = Task.Run(async () =>
@@ -280,7 +339,8 @@ internal sealed partial class ViewerWindow
         var shown = state.Shown;
         long top = shown.TopLine;
         if (top < 0) top = Math.Max(0, shown.Document.LineCount - 1);
-        if (state.Records?.SourceLineOf(top) is >= 0 and var record) return record;
+        // The shown model's records: after a restart the session's are of a new copy already.
+        if (shown.Records?.SourceLineOf(top) is >= 0 and var record) return record;
         long offset = state.Session!.Positions.ExactSourceOffsetOf(top);
         return Math.Max(0, _source.Document.LineAtOffset(offset));
     }

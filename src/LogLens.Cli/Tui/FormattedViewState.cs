@@ -53,6 +53,7 @@ internal sealed class FormattedViewState
     private HashSet<long> _errorLines = [];
     private long _scanFrom;
     private bool _scanning;
+    private int _scanGeneration;   // a scan of an older generation (of a replaced copy) is ignored
 
     // YAML
     private YamlValidation? _yaml;
@@ -105,8 +106,9 @@ internal sealed class FormattedViewState
     /// <summary>The source's model (the plain view).</summary>
     public ViewerModel Source { get; }
 
-    /// <summary>The model of the formatted view: over the copy, or the source model itself for YAML.</summary>
-    public ViewerModel Shown { get; }
+    /// <summary>The model of the formatted view: over the copy, or the source model itself for YAML. JSON Lines: a
+    /// new model over the session's new copy after a restart (see <see cref="CopyReplaced"/>).</summary>
+    public ViewerModel Shown { get; private set; }
 
     /// <summary>JSON, JSON Lines, XML: the session; null for YAML.</summary>
     public FormattingSession? Session { get; }
@@ -122,6 +124,30 @@ internal sealed class FormattedViewState
 
     /// <summary>Raised on the UI thread after the state was updated from the session or the check.</summary>
     public event Action? Updated;
+
+    /// <summary>JSON Lines: raised on the UI thread when the session replaced its copy (the source was reloaded,
+    /// rotated or deleted) and <see cref="Shown"/> still shows the old one. The handler builds a model over the new
+    /// copy and passes it to <see cref="ReplaceShown"/>; the old model is the handler's to dispose.</summary>
+    public event Action<FormattedViewState>? CopyReplaced;
+
+    /// <summary>UI thread: <paramref name="model"/> (over the session's new copy) is shown from now on; the error marks
+    /// are searched again from its first line.</summary>
+    public void ReplaceShown(ViewerModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        model.Colorizer = ColorizerFor(Format);
+        Shown = model;
+        ResetErrorScan();
+    }
+
+    /// <summary>The error marks belong to a copy that is gone: a running scan's result is ignored.</summary>
+    private void ResetErrorScan()
+    {
+        _scanGeneration++;
+        _scanning = false;
+        _scanFrom = 0;
+        _errorLines = [];
+    }
 
     /// <summary>Formatting ended: complete, stopped or failed.</summary>
     public static bool Ended(FormattingSession session) =>
@@ -207,9 +233,27 @@ internal sealed class FormattedViewState
     private void Update()
     {
         if (_disposed || Session is not { } session) return;
+        if (CopyIsReplaced(session))
+        {
+            CopyReplaced?.Invoke(this);
+            if (_disposed) return;
+        }
         Shown.FormattingStatus = FormattingStatus(session);
         ScanErrorLinesIfNeeded();
         Updated?.Invoke();
+    }
+
+    /// <summary>The session has a new copy that <see cref="Shown"/> does not show yet.</summary>
+    private bool CopyIsReplaced(FormattingSession session)
+    {
+        try
+        {
+            return !ReferenceEquals(session.Copy, Shown.Document);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>UI thread: searches the lines written since the last search for "⚠ " lines while the session counts
@@ -228,9 +272,11 @@ internal sealed class FormattedViewState
         {
             return;
         }
+        if (!ReferenceEquals(copy, Shown.Document)) return;   // replaced: Update rebuilds the view first
         long lines = copy.LineCount, from = _scanFrom;
         if (from >= lines) return;
         _scanning = true;
+        int generation = _scanGeneration;
         var ct = _cts.Token;
         _ = Task.Run(async () =>
         {
@@ -254,6 +300,7 @@ internal sealed class FormattedViewState
             }
             _post(() =>
             {
+                if (generation != _scanGeneration) return;   // of a replaced copy
                 _scanning = false;
                 if (_disposed) return;
                 // The last line may have been partly written: searched again next time.
