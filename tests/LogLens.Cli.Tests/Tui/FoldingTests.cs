@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using LogLens.Cli.Tests.TestSupport;
 using LogLens.Cli.Tui;
 using LogLens.Core.Documents;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting;
 using LogLens.Core.Settings;
 using Terminal.Gui.Drawing;
@@ -19,6 +21,8 @@ public class FoldingTests
     private static readonly FormattedViewSettings Off = new() { Enabled = false };
 
     private const int Records = 30;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static string Record(int i) =>
         $"{{\"id\":{i},\"name\":\"alpha{i}\",\"alias\":\"alpha{i}\",\"tags\":[\"x\",\"y\"]}}\n";
@@ -328,6 +332,7 @@ public class FoldingTests
         using var v = new Viewer(TempFile(SmallJson, ".json"), height: 32, formatted: false);
 
         v.Ui.Key(new Key('h'));
+        v.Ui.WaitUntil(() => v.Ui.Screen().Contains("LogLens viewer - Keys", StringComparison.Ordinal), "the help");
 
         string screen = v.Ui.Screen();
         Assert.Contains("-  +        Collapse / expand the node at the top (formatted view)", screen, StringComparison.Ordinal);
@@ -336,6 +341,7 @@ public class FoldingTests
 
         using var off = new Viewer(TempFile(SmallJson, ".json"), Off, height: 32, formatted: false);
         off.Ui.Key(new Key('h'));
+        off.Ui.WaitUntil(() => off.Ui.Screen().Contains("LogLens viewer - Keys", StringComparison.Ordinal), "the help");
         Assert.DoesNotContain("Collapse", off.Ui.Screen(), StringComparison.Ordinal);
     }
 
@@ -356,5 +362,90 @@ public class FoldingTests
         Assert.DoesNotContain("▸", v.Ui.Screen(), StringComparison.Ordinal);
         Assert.DoesNotContain("▾", v.Ui.Screen(), StringComparison.Ordinal);
         Assert.Equal(0, v.Window.Current.TopLine);
+    }
+
+    /// <summary>Complete depths given up front (the model-level tests below).</summary>
+    private sealed class FixedDepths(byte[] depths) : IDepthSource
+    {
+        public long Count => depths.Length;
+        public bool IsComplete => true;
+        public event EventHandler? Changed { add { } remove { } }
+
+        public int Read(long firstLine, Span<byte> into)
+        {
+            if (firstLine >= depths.Length) return 0;
+            int n = (int)Math.Min(into.Length, depths.Length - firstLine);
+            depths.AsSpan((int)firstLine, n).CopyTo(into);
+            return n;
+        }
+    }
+
+    /// <summary>YAML of <paramref name="pairs"/> keys of one child each: line 2k "kN:" (depth 0), 2k + 1 "  v: N".</summary>
+    private static string Pairs(int pairs, string key = "k") =>
+        string.Concat(Enumerable.Range(0, pairs).Select(i => $"{key}{i}:\n  v: {i}\n"));
+
+    [Fact]
+    public async Task EndMode_ThenZ1_StaysAtTheEnd()
+    {
+        const int PairCount = 500, Height = 10;
+        using var f = new TempLog(Pairs(PairCount));
+        // Indexing held back: G shows the end from bytes (end mode), as while a long formatting goes on.
+        using var doc = LogDocument.Open(f.Path, new LogDocumentOptions { MonitorChanges = false }, startIndexing: false);
+        using var model = new ViewerModel(doc, Height, 40);
+        model.GoToEnd();
+        Assert.True(model.IsEndMode);
+        var depths = new byte[2 * PairCount];
+        for (int i = 1; i < depths.Length; i += 2) depths[i] = 1;
+        model.StartFolding(new FixedDepths(depths), FoldKind.Indented);
+
+        model.CollapseToLevel(1);
+        doc.StartIndexing();
+
+        await Poll.UntilAsync(() => model.VisibleRows() is { Count: Height } rows
+            && rows[^1].Text == $"k{PairCount - 1}:", "the last key at the bottom");
+        Assert.Equal(2L * (PairCount - Height), model.TopLine);
+    }
+
+    [Fact]
+    public async Task Following_Folded_Reloaded_StaysAtTheEnd()
+    {
+        const int Height = 10;
+        using var f = new TempLog(Pairs(500));
+        using var doc = LogDocument.Open(f.Path, new LogDocumentOptions { PollInterval = TimeSpan.FromMilliseconds(20) });
+        await doc.WaitForIndexAsync(Ct);
+        using var model = new ViewerModel(doc, Height, 40);
+        model.StartFolding(YamlDepthIndex.Start(doc), FoldKind.Indented);
+        model.Follow = true;
+        model.CollapseToLevel(1);
+        await Poll.UntilAsync(() => model.VisibleRows() is { Count: Height } rows && rows[^1].Text == "k499:",
+            "the last key at the bottom");
+
+        File.WriteAllText(f.Path, Pairs(300, "n"));   // shorter: reloaded
+
+        await Poll.UntilAsync(() => model.VisibleRows() is { Count: Height } rows && rows[^1].Text == "  v: 299",
+            "the end of the new content");
+        Assert.Null(model.Folding);
+    }
+
+    [Fact]
+    public async Task AtTheEnd_Folded_Reloaded_StaysAtTheEnd()
+    {
+        const int Height = 10;
+        using var f = new TempLog(Pairs(500));
+        using var doc = LogDocument.Open(f.Path, new LogDocumentOptions { PollInterval = TimeSpan.FromMilliseconds(20) });
+        await doc.WaitForIndexAsync(Ct);
+        using var model = new ViewerModel(doc, Height, 40);
+        model.StartFolding(YamlDepthIndex.Start(doc), FoldKind.Indented);
+        model.GoToEnd();
+        model.CollapseToLevel(1);
+        await Poll.UntilAsync(() => model.VisibleRows() is { Count: Height } rows && rows[^1].Text == "k499:",
+            "the last key at the bottom");
+
+        // Shorter: reloaded. The old top line is not indexed in the new content when the folding drops: it stays the
+        // wanted top (the end), not the end of the lines indexed so far (line 0 when none are).
+        File.WriteAllText(f.Path, Pairs(300, "n"));
+
+        await Poll.UntilAsync(() => model.VisibleRows() is { Count: Height } rows && rows[^1].Text == "  v: 299",
+            "the end of the new content");
     }
 }

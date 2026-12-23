@@ -241,6 +241,11 @@ internal sealed partial class ViewerModel
         return false;
     }
 
+    /// <summary>Under _gate: a change of the rows that puts <paramref name="topLine"/> on top stays at the end instead —
+    /// when following at the end, or in end mode where the top line is not known (-1: the end shown from bytes, as
+    /// after <c>G</c> while the formatting goes on).</summary>
+    private bool StaysAtEnd(long topLine) => _follow && (_endMode || _atEnd) || _endMode && topLine < 0;
+
     /// <summary>Under _gate: the document line on top; -1 in end mode or without rows.</summary>
     private long TopLineCore() => _endMode ? -1 : _rows.DocumentLine(EffectiveTop());
 
@@ -256,8 +261,8 @@ internal sealed partial class ViewerModel
     /// <summary>Under _gate: shows <paramref name="state"/> — the first collapse makes and shows the folded rows, a
     /// later one renumbers them, an empty state shows the document rows again; while the filter is shown the folded
     /// rows change aside. With <paramref name="topLine"/> ≥ 0 that line (or the collapsed row holding it) goes on top;
-    /// following at the end stays at the end. A state that folds as the current one changes nothing. Returns the
-    /// disposal to run once the lock is released.</summary>
+    /// following at the end, or end mode without a known top line, stays at the end (<see cref="StaysAtEnd"/>). A state
+    /// that folds as the current one changes nothing. Returns the disposal to run once the lock is released.</summary>
     private Action? ApplyFoldState(FoldState state, long topLine)
     {
         if (_depths is not { } depths) return null;
@@ -265,7 +270,7 @@ internal sealed partial class ViewerModel
         if (folding is not null && FoldsAlike(state, folding.State)) return null;
         if (folding is null && state.IsEmpty) return null;
         _foldTopLine = -1;
-        bool stick = _follow && (_endMode || _atEnd);
+        bool stick = StaysAtEnd(topLine);
         if (state.IsEmpty)
         {
             _folding = null;
@@ -323,8 +328,9 @@ internal sealed partial class ViewerModel
 
     /// <summary>Under _gate: puts <paramref name="line"/> on top of the rows shown: the row showing it, or for a line
     /// inside a collapsed node the collapsed row that holds it. While the folded rows have not scanned the line yet,
-    /// the move waits for them (another command cancels it). With <paramref name="stick"/> (following at the end) the
-    /// view stays at the end; a negative line goes to the start.</summary>
+    /// the move waits for them (another command cancels it); for the document rows not indexed that far yet, the line
+    /// stays the wanted top (the end is shown until it is indexed). With <paramref name="stick"/> (following at the end)
+    /// the view stays at the end; a negative line goes to the start.</summary>
     private void PlaceTop(long line, bool stick)
     {
         _foldTopLine = -1;
@@ -346,14 +352,23 @@ internal sealed partial class ViewerModel
             SetTop(row);
             return;
         }
-        if (_rows is FoldingRowSource folding && !ScanEnded(folding))
+        if (_rows is FoldingRowSource folding)
         {
-            _foldTopLine = line;   // OnFoldRowsChanged places it once scanned
-            _foldTopStamp = _navStamp;
-            Prefetch();
+            if (!ScanEnded(folding))
+            {
+                _foldTopLine = line;   // OnFoldRowsChanged places it once scanned
+                _foldTopStamp = _navStamp;
+                Prefetch();
+                return;
+            }
+            SetTop(long.MaxValue);
             return;
         }
-        SetTop(long.MaxValue);
+        // The document rows, not indexed that far yet (a reload or rotation indexes the new content): the line stays
+        // the wanted top, shown as the end until it is indexed, as the plain view keeps its top.
+        _top = line;
+        _atEnd = _top >= MaxTop();
+        Prefetch();
     }
 
     /// <summary>The row of <paramref name="rows"/> that shows <paramref name="line"/>: its own row, or the collapsed
@@ -398,7 +413,10 @@ internal sealed partial class ViewerModel
         _folding = null;
         VisibleLineCache? old = null;
         if (folding is not null && ReferenceEquals(_rows, folding) && !_disposed)
-            old = ShowRows(_docRows, TopLineCore(), _follow && _atEnd);
+        {
+            long topLine = TopLineCore();
+            old = ShowRows(_docRows, topLine, StaysAtEnd(topLine));
+        }
         IDepthSource? depths = null;
         FoldSummaries? summaries = null;
         if (!keepDepths)
