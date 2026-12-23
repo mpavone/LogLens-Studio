@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using LogLens.Cli.Output;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
 using LogLens.Core.Text;
 
 namespace LogLens.Cli.Commands;
@@ -52,7 +53,7 @@ internal static class StatsCommand
                     watch.Stop();
                     if (!wasFirst) writer.WriteLine("");
                     if (headers) writer.WriteLine($"==> {input.Display} <==");
-                    Write(writer, input.Display, doc, watch.ElapsedMilliseconds);
+                    Write(writer, input.Display, input.Path!, doc, watch.ElapsedMilliseconds);
                 }, ct).ConfigureAwait(false);
             if (exit == CliApp.ExitCancelled) return exit;
             if (exit != CliApp.ExitOk) failed = true;
@@ -61,7 +62,7 @@ internal static class StatsCommand
         return failed ? CliApp.ExitError : CliApp.ExitOk;
     }
 
-    private static void Write(LineWriter writer, string display, LogDocument doc, long indexMs)
+    private static void Write(LineWriter writer, string display, string path, LogDocument doc, long indexMs)
     {
         var inv = CultureInfo.InvariantCulture;
         var (longestLine, longestBytes) = doc.LongestLine;
@@ -73,8 +74,20 @@ internal static class StatsCommand
         writer.WriteLine(doc.LineCount == 0
             ? "Longest line: none"
             : $"Longest line: {longestBytes.ToString(inv)} bytes (line {(longestLine + 1).ToString(inv)})");
+        writer.WriteLine($"Format: {FormatName(FormatDetector.Detect(doc, path))}");
         writer.WriteLine($"Indexing time: {indexMs.ToString(inv)} ms");
     }
+
+    internal static string FormatName(FormatDetection d) => d.Format switch
+    {
+        DocumentFormat.Json => "JSON",
+        DocumentFormat.JsonLines => "JSON Lines",
+        DocumentFormat.Yaml => "YAML",
+        DocumentFormat.Xml => "XML",
+        DocumentFormat.Csv => $"CSV ({d.Delimiter})",
+        DocumentFormat.Tsv => "TSV",
+        _ => "Text",
+    };
 
     /// <summary>1024-based units (see <see cref="SizeText.Human"/>).</summary>
     internal static string HumanSize(long bytes) => SizeText.Human(bytes);
