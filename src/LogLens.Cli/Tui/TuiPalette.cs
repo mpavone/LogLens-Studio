@@ -16,16 +16,20 @@ internal static class TuiPalette
     /// <summary>The depth for this process and <paramref name="driver"/>.</summary>
     public static ColourDepth Detect(IDriver? driver) =>
         Detect(Environment.GetEnvironmentVariable("NO_COLOR"), Environment.GetEnvironmentVariable("TERM"),
+            Environment.GetEnvironmentVariable("COLORTERM"),
             driver?.ColorCapabilities?.Capability, driver?.SupportsTrueColor ?? false);
 
     /// <summary>The depth for given environment values (<c>NO_COLOR</c>, <c>TERM</c>) and driver support: none when
-    /// <c>NO_COLOR</c> is set (non-empty) or the driver has no colours; 256 when <c>TERM</c> contains
-    /// <c>256color</c> or the driver has true colour; else 16.</summary>
-    public static ColourDepth Detect(string? noColor, string? term, ColorCapabilityLevel? driverLevel, bool trueColor)
+    /// <c>NO_COLOR</c> is set (non-empty) or the driver has no colours; "256" (RGB of the xterm indices) only when true
+    /// colour is detected (<c>COLORTERM</c> is <c>truecolor</c> / <c>24bit</c>, or the driver says so); else 16.
+    /// <paramref name="term"/> is accepted for symmetry but a bare <c>256color</c> does not enable RGB.</summary>
+    public static ColourDepth Detect(string? noColor, string? term, string? colorTerm, ColorCapabilityLevel? driverLevel, bool trueColor)
     {
         if (!string.IsNullOrEmpty(noColor) || driverLevel == ColorCapabilityLevel.NoColor) return ColourDepth.None;
-        if (trueColor || driverLevel is ColorCapabilityLevel.Colors256 or ColorCapabilityLevel.TrueColor
-            || (term?.Contains("256color", StringComparison.OrdinalIgnoreCase) ?? false))
+        // RGB is emitted only where true colour is known: a 256-colour-only terminal gets the 16-colour palette.
+        if (trueColor || driverLevel == ColorCapabilityLevel.TrueColor
+            || string.Equals(colorTerm, "truecolor", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(colorTerm, "24bit", StringComparison.OrdinalIgnoreCase))
             return ColourDepth.TwoFiftySix;
         return ColourDepth.Sixteen;
     }

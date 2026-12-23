@@ -22,7 +22,7 @@ public class TuiColourTests
         public ViewerWindow Window { get; }
         public TuiHarness Ui { get; }
 
-        public Viewer(string text, ColourDepth depth, bool colorizer = true)
+        public Viewer(string text, ColourDepth depth, ISyntaxColorizer? colorizer = null, bool none = false)
         {
             _file = new TempLog(text);
             Ui = new TuiHarness(60, 8);
@@ -32,8 +32,8 @@ public class TuiColourTests
             Window = new ViewerWindow(Model, Ui.App);
             Ui.Begin(Window);
             Window.LogView.Depth = depth;
-            if (colorizer) Window.LogView.Colorizer = new JsonColorizer();
-            Ui.WaitUntil(() => Ui.Row(1).StartsWith("  \"name\"", StringComparison.Ordinal), "the rows");
+            if (!none) Window.LogView.Colorizer = colorizer ?? new JsonColorizer();
+            Ui.WaitUntil(() => Ui.Row(1).StartsWith("  ", StringComparison.Ordinal), "the rows");
             Ui.Pump();
         }
 
@@ -74,7 +74,7 @@ public class TuiColourTests
     [Fact]
     public void NoColor_DrawsWithoutColours()
     {
-        var depth = TuiPalette.Detect("1", "xterm-256color", null, true);
+        var depth = TuiPalette.Detect("1", "xterm-256color", "truecolor", null, true);
         Assert.Equal(ColourDepth.None, depth);
         using var v = new Viewer(Json, depth);
 
@@ -84,15 +84,49 @@ public class TuiColourTests
     }
 
     [Theory]
-    [InlineData(null, "xterm", null, false, "Sixteen")]
-    [InlineData(null, "xterm-256color", null, false, "TwoFiftySix")]
-    [InlineData(null, "xterm", null, true, "TwoFiftySix")]
-    [InlineData("", "xterm-256color", null, false, "TwoFiftySix")]
-    [InlineData("1", "xterm-256color", null, true, "None")]
-    [InlineData(null, "xterm", ColorCapabilityLevel.NoColor, false, "None")]
-    public void Detect_FromEnvironmentAndDriver(string? noColor, string? term, ColorCapabilityLevel? level, bool trueColor,
-        string expected) =>
-        Assert.Equal(expected, TuiPalette.Detect(noColor, term, level, trueColor).ToString());
+    [InlineData(null, "xterm", null, null, false, "Sixteen")]
+    [InlineData(null, "xterm-256color", null, null, false, "Sixteen")]
+    [InlineData(null, "xterm-256color", "", null, false, "Sixteen")]
+    [InlineData(null, "xterm-256color", "truecolor", null, false, "TwoFiftySix")]
+    [InlineData(null, "xterm-256color", "24bit", null, false, "TwoFiftySix")]
+    [InlineData(null, "xterm", null, null, true, "TwoFiftySix")]
+    [InlineData(null, "xterm", null, ColorCapabilityLevel.Colors256, false, "Sixteen")]
+    [InlineData("1", "xterm-256color", "truecolor", null, true, "None")]
+    [InlineData(null, "xterm", null, ColorCapabilityLevel.NoColor, false, "None")]
+    public void Detect_FromEnvironmentAndDriver(string? noColor, string? term, string? colorTerm,
+        ColorCapabilityLevel? level, bool trueColor, string expected) =>
+        Assert.Equal(expected, TuiPalette.Detect(noColor, term, colorTerm, level, trueColor).ToString());
+
+    private static string LongComment()
+    {
+        var sb = new System.Text.StringBuilder("<root>\n  <!--\n");
+        for (int i = 0; i < 30; i++) sb.Append("  comment ").Append(i).Append('\n');
+        return sb.Append("  -->\n  <a/>\n</root>\n").ToString();
+    }
+
+    private static readonly Color CommentColour = new(ColorName16.DarkGray);
+
+    [Fact]
+    public void Scroll_IntoMultiLineComment_TopRowStillComment()
+    {
+        using var v = new Viewer(LongComment(), ColourDepth.Sixteen, new XmlColorizer());
+        v.Model.ScrollLines(10);   // not a page: the top row (line 10) is inside the comment, far from its start
+        v.Ui.WaitUntil(() => v.Ui.Row(0).Contains("comment 8", StringComparison.Ordinal), "scrolled");
+        v.Ui.Pump();
+        Assert.Equal(CommentColour, v.Ui.At(0, 4).Foreground);
+        Assert.Equal(CommentColour, v.Ui.At(3, 4).Foreground);
+    }
+
+    [Fact]
+    public void PageDown_InsideMultiLineComment_StaysComment()
+    {
+        using var v = new Viewer(LongComment(), ColourDepth.Sixteen, new XmlColorizer());
+        v.Ui.Key(Key.PageDown);   // contiguous with the previous draw: the end state is carried
+        v.Ui.WaitUntil(() => v.Ui.Row(0).Contains("comment 5", StringComparison.Ordinal), "paged");
+        v.Ui.Pump();
+        Assert.Equal(CommentColour, v.Ui.At(0, 4).Foreground);
+        Assert.Equal(CommentColour, v.Ui.At(5, 4).Foreground);
+    }
 
     [Fact]
     public void Matches_StayVisibleOverColours()
@@ -113,7 +147,7 @@ public class TuiColourTests
     [Fact]
     public void PlainView_Uncoloured()
     {
-        using var v = new Viewer(Json, ColourDepth.TwoFiftySix, colorizer: false);
+        using var v = new Viewer(Json, ColourDepth.TwoFiftySix, none: true);
 
         for (int row = 0; row < 4; row++)
             for (int col = 0; col < 20; col++)
