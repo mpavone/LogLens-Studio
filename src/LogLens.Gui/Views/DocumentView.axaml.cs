@@ -409,7 +409,12 @@ public partial class DocumentView : UserControl
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not DocumentViewModel vm || !ReferenceEquals(vm, _vm)) return;
-        if (e.PropertyName == nameof(DocumentViewModel.Rows)) TextView.Rows = vm.Rows;
+        if (e.PropertyName == nameof(DocumentViewModel.Rows))
+        {
+            // The same rows renumbered (a fold change): synced at once, before the selection that follows.
+            if (ReferenceEquals(TextView.Rows, vm.Rows)) TextView.SyncRowsNow();
+            else TextView.Rows = vm.Rows;
+        }
         else if (e.PropertyName == nameof(DocumentViewModel.Bookmarks)) TextView.Bookmarks = vm.Bookmarks;
         else if (e.PropertyName == nameof(DocumentViewModel.Colorizer)) TextView.Colorizer = vm.Colorizer;
         else if (e.PropertyName == nameof(DocumentViewModel.ErrorMarks)) TextView.ErrorMarks = vm.ErrorMarks;

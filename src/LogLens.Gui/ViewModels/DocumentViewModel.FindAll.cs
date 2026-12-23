@@ -82,9 +82,11 @@ public partial class DocumentViewModel
     /// <summary>Selects <paramref name="place"/> in <paramref name="next"/> (see <see cref="ShowRows"/>): the selection
     /// when both its ends are shown and the caret was on the page, else the start of the current line, centered. A line
     /// hidden by the folded rows goes to the collapsed node that holds it; otherwise to the nearest shown line after it
-    /// (the last row when none).</summary>
+    /// (the last row when none). Folded rows that have not scanned the line yet are waited for (see
+    /// <see cref="DeferMoveUntilScanned"/>).</summary>
     private void MoveToPlace(IRowSource next, Place place)
     {
+        if (next is FoldingRowSource folding && DeferMoveUntilScanned(folding, place)) return;   // not scanned yet
         var anchor = RowPosition(next, place.Anchor);
         var caret = RowPosition(next, place.Caret);
         if (place.CaretOnPage && anchor is { } a && caret is { } c)

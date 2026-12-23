@@ -30,6 +30,11 @@
     <!-- Fold: Ctrl+Shift+[ and Ctrl+Shift+]; the Ctrl+K, digit chord is handled in MainWindow.axaml.cs (FoldChord). -->
     <KeyBinding Gesture="Ctrl+Shift+OemOpenBrackets" Command="{Binding SelectedTab.CollapseNodeCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+Shift+OemCloseBrackets" Command="{Binding SelectedTab.ExpandNodeCommand, FallbackValue={x:Null}}" />
+    <!-- Alternatives for layouts without the bracket keys (Italian): - and +, on the main row and the keypad. -->
+    <KeyBinding Gesture="Ctrl+Shift+OemMinus" Command="{Binding SelectedTab.CollapseNodeCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Ctrl+Shift+Subtract" Command="{Binding SelectedTab.CollapseNodeCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Ctrl+Shift+OemPlus" Command="{Binding SelectedTab.ExpandNodeCommand, FallbackValue={x:Null}}" />
+    <KeyBinding Gesture="Ctrl+Shift+Add" Command="{Binding SelectedTab.ExpandNodeCommand, FallbackValue={x:Null}}" />
   </Window.KeyBindings>
   <DockPanel>
     <Menu DockPanel.Dock="Top">

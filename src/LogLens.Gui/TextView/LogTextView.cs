@@ -475,6 +475,16 @@ public sealed partial class LogTextView : Control
         LinesRefreshed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>The row source renumbered itself in place (the same <see cref="Rows"/>, a new
+    /// <see cref="IRowSource.Version"/>: a fold change): takes the new numbering now rather than on the posted refresh,
+    /// so that a selection set right after is in the numbering the view uses (the refresh would reset it).</summary>
+    internal void SyncRowsNow()
+    {
+        if (_lines is null) return;
+        if (SyncRows()) Prefetch();
+        InvalidateVisual();
+    }
+
     /// <summary>Raised on the UI thread after lines fetched in the background (or new rows) were taken in.</summary>
     public event EventHandler? LinesRefreshed;
 

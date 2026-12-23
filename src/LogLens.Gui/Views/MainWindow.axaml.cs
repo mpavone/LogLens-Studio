@@ -111,8 +111,8 @@ public partial class MainWindow : Window
     {
         string command = PlatformGestures.CommandModifiers == KeyModifiers.Meta ? "Cmd" : "Ctrl";
         var items = FoldMenu.Items;
-        items.Add(FoldItem("_Collapse", $"{command}+Shift+[", () => _vm?.SelectedTab?.CollapseNodeCommand.Execute(null)));
-        items.Add(FoldItem("_Expand", $"{command}+Shift+]", () => _vm?.SelectedTab?.ExpandNodeCommand.Execute(null)));
+        items.Add(FoldItem("_Collapse", $"{command}+Shift+[ or {command}+Shift+-", () => _vm?.SelectedTab?.CollapseNodeCommand.Execute(null)));
+        items.Add(FoldItem("_Expand", $"{command}+Shift+] or {command}+Shift++", () => _vm?.SelectedTab?.ExpandNodeCommand.Execute(null)));
         items.Add(new Separator());
         for (int level = 1; level <= 9; level++)
         {

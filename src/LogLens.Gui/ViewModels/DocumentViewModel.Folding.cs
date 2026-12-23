@@ -129,7 +129,7 @@ public partial class DocumentViewModel
                 if (cts.IsCancellationRequested || !ReferenceEquals(_folding, folding) || !ReferenceEquals(Rows, folding))
                     return null;
                 if (!ReferenceEquals(folding.State, before)) continue;   // folded meanwhile: walk the new state
-                ApplyFoldState(state);
+                ApplyFoldState(state, keepPlace: false);   // the caller selects the line
                 break;
             }
             if (Rows is FoldingRowSource rows) await WaitShownAsync(rows, line, cts.Token);
@@ -147,9 +147,15 @@ public partial class DocumentViewModel
 
     /// <summary>Waits until <paramref name="rows"/> show <paramref name="line"/>, or until their scan reached the end of
     /// complete depths (the line then stays as it is).</summary>
-    private async Task WaitShownAsync(FoldingRowSource rows, long line, CancellationToken ct)
+    private Task WaitShownAsync(FoldingRowSource rows, long line, CancellationToken ct) =>
+        WaitForRowsAsync(rows, () => IsShown(rows, line), ct);
+
+    /// <summary>Waits, on the UI thread and without blocking it, until <paramref name="done"/> holds or the scan of
+    /// <paramref name="rows"/> reached the end of complete depths; looks again on each change of the rows or the depths.
+    /// Returns early when <paramref name="rows"/> are no longer shown.</summary>
+    private async Task WaitForRowsAsync(FoldingRowSource rows, Func<bool> done, CancellationToken ct)
     {
-        while (!IsShown(rows, line) && !(rows.ScanProgress >= 1 && _depths is { IsComplete: true }))
+        while (!done() && !(rows.ScanProgress >= 1 && _depths is { IsComplete: true }))
         {
             var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnChanged(object? sender, EventArgs e) => changed.TrySetResult();
@@ -158,7 +164,7 @@ public partial class DocumentViewModel
             if (depths is not null) depths.Changed += OnChanged;
             try
             {
-                if (IsShown(rows, line)) return;   // shown before the subscription
+                if (done()) return;   // before the subscription
                 // A change, or a look again now and then (a change raised between the check and the subscription).
                 await Task.WhenAny(changed.Task, Task.Delay(WaitShownPoll, ct));
                 ct.ThrowIfCancellationRequested();
@@ -244,11 +250,17 @@ public partial class DocumentViewModel
 
     /// <summary>Shows <paramref name="state"/>: the first collapse makes and shows <see cref="Folding"/>, a later one
     /// renumbers it, and an empty state shows the document rows again. The current line stays in view (see
-    /// <see cref="ShowRows"/>); a hidden caret line goes to the collapsed node that holds it.</summary>
-    private void ApplyFoldState(FoldState state)
+    /// <see cref="ShowRows"/>); a hidden caret line goes to the collapsed node that holds it. A state that is the current
+    /// one changes nothing.</summary>
+    /// <param name="state">What is collapsed from now on.</param>
+    /// <param name="keepPlace">Select the current line again in the new numbering; false when the caller selects a line
+    /// itself (a reveal).</param>
+    private void ApplyFoldState(FoldState state, bool keepPlace = true)
     {
         if (_depths is not { } depths) return;
         var folding = _folding;
+        if (folding is not null && FoldsAlike(state, folding.State)) return;   // e.g. the same level again
+        CancelPlaceMove();
         if (state.IsEmpty)
         {
             if (folding is null) return;
@@ -274,8 +286,58 @@ public partial class DocumentViewModel
         var place = PlaceIn(folding);
         folding.SetState(state);
         OnRowsChanged(folding);   // a new numbering of the same rows
-        OnPropertyChanged(nameof(Rows));
-        MoveToPlace(folding, place);
+        OnPropertyChanged(nameof(Rows));   // the view takes it now, before the selection below
+        if (keepPlace) MoveToPlace(folding, place);
+    }
+
+    /// <summary>Both states collapse the same nodes: the same level and the same toggled lines (compared by content:
+    /// a state's set compares by reference).</summary>
+    private static bool FoldsAlike(FoldState a, FoldState b) =>
+        ReferenceEquals(a, b) || (a.Level == b.Level && a.Toggled.Count == b.Toggled.Count && a.Toggled.SetEquals(b.Toggled));
+
+    private CancellationTokenSource? _placeCts;   // a move to the current line waiting for the scan to reach it
+
+    /// <summary>The folded rows have not scanned the current line yet (the scan of a large view goes on in the
+    /// background): the move waits until they have, instead of going to the last row scanned. A newer fold change,
+    /// scrolling or another move cancels it.</summary>
+    private bool DeferMoveUntilScanned(FoldingRowSource rows, Place place)
+    {
+        if (place.Line < 0 || IsScanned(rows, place.Line) || rows.ScanProgress >= 1) return false;
+        CancelPlaceMove();
+        var cts = new CancellationTokenSource();
+        _placeCts = cts;
+        _ = MoveWhenScannedAsync(rows, place, cts);
+        return true;
+    }
+
+    /// <summary>The folded rows have scanned <paramref name="line"/>: it has a row, or is hidden.</summary>
+    private static bool IsScanned(FoldingRowSource rows, long line) => rows.RowOfLine(line) >= 0 || rows.IsHidden(line);
+
+    private async Task MoveWhenScannedAsync(FoldingRowSource rows, Place place, CancellationTokenSource cts)
+    {
+        try
+        {
+            await WaitForRowsAsync(rows, () => IsScanned(rows, place.Line), cts.Token);
+            if (cts.IsCancellationRequested || IsDisposed || !ReferenceEquals(Rows, rows)) return;
+            if (ReferenceEquals(_placeCts, cts)) _placeCts = null;
+            MoveToPlace(rows, place);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_placeCts, cts)) _placeCts = null;
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>Cancels a move waiting for the scan, if any.</summary>
+    private void CancelPlaceMove()
+    {
+        var cts = _placeCts;
+        _placeCts = null;
+        cts?.Cancel();
     }
 
     /// <summary>JSON Lines: the separator test of the folded rows, from the record map (no document text): a line
@@ -325,6 +387,7 @@ public partial class DocumentViewModel
     /// <summary>Cancels the running collapse or reveal, if any.</summary>
     private void CancelFold()
     {
+        CancelPlaceMove();
         var cts = _foldCts;
         _foldCts = null;
         cts?.Cancel();

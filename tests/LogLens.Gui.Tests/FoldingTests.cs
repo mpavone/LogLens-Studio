@@ -377,6 +377,42 @@ public sealed class FoldingTests : IDisposable
     });
 
     [Fact]
+    public void LevelChange_LargeView_KeepsACaretLineNotScannedYet() => HeadlessApp.RunAsync(async () =>
+    {
+        // 25,000 records of 4 lines: 100,000 lines, more than the one block scanned on the UI thread.
+        var (main, _) = await OpenAsync(NewFile("big.jsonl", Records(25_000, i => $"{{\"i\":{i}}}")));
+        var tab = await ToggleOnAsync(main);
+        long line = tab.CopyRecords!.RangeOf(24_000).First + 1;   // inside record 24,000
+        Caret(tab, line);
+
+        tab.CollapseToLevelCommand.Execute(1);
+        await Poll.UntilAsync(() => tab.Rows.RowCount > 0 && CaretLine(tab) == line - 1, "the caret on record 24,000");
+        Assert.Equal(24_000, tab.SelectionCaret.Row);
+
+        tab.CollapseToLevelCommand.Execute(0);   // back to the document rows: the line itself
+        Assert.Equal(line - 1, CaretLine(tab));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void SameState_ChangesNothing() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, _) = await OpenAsync(NewFile("x.json", "{\"a\":[1,2],\"b\":[3,4],\"c\":5}\n"));
+        var tab = await ToggleOnAsync(main);
+        tab.CollapseToLevelCommand.Execute(2);
+        long version = tab.Rows.Version;
+        Caret(tab, 3);   // line 9 "  \"c\": 5"
+        int requests = 0;
+        tab.SelectionRequested += (_, _) => requests++;
+
+        tab.CollapseToLevelCommand.Execute(2);   // the same level again: nothing to do
+        Assert.Equal(version, tab.Rows.Version);
+        Assert.Equal(0, requests);
+        Assert.Equal(new TextPosition(3, 0), tab.SelectionCaret);
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Chord_CtrlK_ThenDigit_CollapsesToLevel_OtherKeyCancels()
     {
         var chord = new FoldChord();

@@ -148,6 +148,7 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         if (!_gridPositionToGrid) CancelGridPosition();   // the text's place to come: the reader moved on
         ClearPendingTop();   // the formatted view's position to come: the reader moved on
         CancelRecordGoTo();
+        CancelPlaceMove();   // the place a fold change still awaits: the reader moved on
     }
 
     /// <summary>The rows shown: all lines, or the find-all results when <see cref="FilterEnabled"/>.</summary>
