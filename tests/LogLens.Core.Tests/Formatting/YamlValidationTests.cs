@@ -151,6 +151,43 @@ public sealed class YamlValidationTests
     }
 
     [Theory]
+    [InlineData("b: [1, 2")]
+    [InlineData("b: [1, 2\n")]
+    [InlineData("a: {x: 1")]
+    [InlineData("a: {x: 1\n")]
+    [InlineData("\"unterminated")]
+    [InlineData("\"unterminated\n")]
+    [InlineData("x: 0\nb: [1, 2")]
+    [InlineData("x: 0\nb: [1, 2\n")]
+    // The flow runs on over later lines at column 0: YamlDotNet throws InvalidOperationException, not YamlException.
+    [InlineData("a: 1\nb: [1, 2\nc: 3\n")]
+    [InlineData("a: 1\nb: [1, 2\nc: 3")]
+    [InlineData("b: [1, 2\nc\n")]
+    [InlineData("b: {x: 1\nc: 3\n")]
+    public async Task UnclosedAtEndOfStream_OneErrorOnTheLastLine_Complete(string text)
+    {
+        var r = await Run(text);
+        Assert.Null(r.Stop);
+        Assert.True(r.Complete);
+        YamlError e = Assert.Single(r.Errors);
+        Assert.Equal(1, r.Count);
+        Assert.Equal(text.TrimEnd('\n').Count(c => c == '\n'), e.Line);
+        Assert.True(e.Column >= 0);
+    }
+
+    [Fact]
+    public async Task FlowLineIndentedTooLittle_ErrorOnThatLine_LaterDocumentsStillChecked()
+    {
+        var r = await Run("a: 1\nb: [1, 2\nc: 3\nd: 4\n---\ne: : :\n");
+        Assert.Null(r.Stop);
+        Assert.True(r.Complete);
+        Assert.Equal(2, r.Count);
+        Assert.Equal(2, r.Errors[0].Line);
+        Assert.Equal(0, r.Errors[0].Column);
+        Assert.Equal(5, r.Errors[1].Line);
+    }
+
+    [Theory]
     [InlineData("\r")]
     [InlineData("\u0085")]
     [InlineData("\u2028")]

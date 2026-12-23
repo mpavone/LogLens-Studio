@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using LogLens.Core.Formatting;
 using LogLens.Core.Search;
 using LogLens.Core.Viewing;
 
@@ -40,10 +41,11 @@ internal sealed partial class ViewerModel
 
     /// <summary>A filter or find-all search taken out of service under the lock, with the line cache that went with
     /// it; disposed after the lock is released.</summary>
-    private readonly record struct Retired(MatchingLineSearch? Search, VisibleLineCache? Cache)
+    private readonly record struct Retired(MatchingLineSearch? Search, VisibleLineCache? Cache, RecordRowSource? Rows = null)
     {
         public void Dispose()
         {
+            Rows?.Dispose();
             Search?.Dispose();
             Cache?.Dispose();
         }
@@ -63,7 +65,9 @@ internal sealed partial class ViewerModel
     private CancellationTokenSource? _findCts;          // the running find-next
     private MatchingLineSearch? _findAll;               // the running unfiltered find all
     private FilteredRowSource? _findAllResults;         // its results (kept after it finished)
-    private MatchingLineSearch? _filter;                // the filter; its Results are _rows
+    private MatchingLineSearch? _filter;                // the filter; its Results are _rows (whole records with Records)
+    private RecordRowSource? _filterRecords;            // Records: the filter's rows
+    private RecordCollapse? _collapse;                  // Records: the find-all entries, one per record
     private string? _filterText;
     private SearchQuery? _filterQuery;
     private bool _filterRunning, _filterCapped;         // first run not finished / stopped at the cap
@@ -86,7 +90,26 @@ internal sealed partial class ViewerModel
 
     /// <summary>Rows of the find-all list: the filter's while filtered, else the last find all's (growing while it
     /// runs); null when there is none.</summary>
-    public FilteredRowSource? FindAllResults { get { lock (_gate) return _filter?.Results ?? _findAllResults; } }
+    public FilteredRowSource? FindAllResults
+    {
+        get
+        {
+            lock (_gate) return PerRecord(_filter?.Results ?? _findAllResults);
+        }
+    }
+
+    /// <summary>Under _gate: with <see cref="Records"/>, the entries of find-all <paramref name="results"/> collapsed to
+    /// one per record (kept while the results are the same); else <paramref name="results"/>.</summary>
+    private FilteredRowSource? PerRecord(FilteredRowSource? results)
+    {
+        if (results is null || Records is not { } records) return results;
+        if (_collapse?.Lines != results)
+        {
+            _collapse?.Dispose();
+            _collapse = new RecordCollapse(results, records);
+        }
+        return _collapse.Output;
+    }
 
     /// <summary><c>/</c> (forward) or <c>?</c> (backward): <paramref name="text"/> becomes the current search and the
     /// next match is selected and scrolled to. Empty text repeats the current search in that direction. Completes when
@@ -168,7 +191,7 @@ internal sealed partial class ViewerModel
         MatchingLineSearch? search = null, previous = null;
         lock (_gate)
         {
-            if (_filter is { } filter) return filter.Results;
+            if (_filter is { } filter) return PerRecord(filter.Results)!;
             if (_disposed) return new FilteredRowSource();
             BeginCommand();
             if (_query is null) _notice = NoSearchNotice;
@@ -213,8 +236,45 @@ internal sealed partial class ViewerModel
                 if (failed) _findAllResults = null;
             }
         }
+        FilteredRowSource results;
+        lock (_gate)
+        {
+            results = PerRecord(search.Results)!;
+            _collapse?.Refresh();
+        }
         RaiseChanged();
-        return search.Results;
+        return results;
+    }
+
+    /// <summary>What a view keeps of its searching across a switch to another view (spec: the search text and the
+    /// filter text are per view).</summary>
+    internal sealed record SearchState(SearchQuery? Query, bool Backward, string? FilterText, SearchQuery? FilterQuery);
+
+    /// <summary>The current search and filter of this model.</summary>
+    internal SearchState CaptureSearchState()
+    {
+        lock (_gate) return new SearchState(_query, _lastBackward, _filter is null ? null : _filterText, _filter is null ? null : _filterQuery);
+    }
+
+    /// <summary>Makes <paramref name="state"/>'s search the current one and sets its filter again (run on the thread
+    /// pool; the task completes when its first run ends).</summary>
+    internal async Task RestoreSearchStateAsync(SearchState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        MatchingLineSearch? search = null;
+        Retired retired = default;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _query = state.Query;
+            _lastBackward = state.Backward;
+            _match = null;
+            if (state.FilterText is { } text && state.FilterQuery is { } query)
+                (search, retired) = InstallFilter(text, query);
+        }
+        retired.Dispose();
+        RaiseChanged();
+        if (search is not null) await Task.Run(() => RunFilterAsync(search)).ConfigureAwait(false);
     }
 
     /// <summary>Ctrl+C: stops a running find-next and find all, and leaves a filter whose first run is still going.
@@ -492,11 +552,13 @@ internal sealed partial class ViewerModel
         _filterRunning = true;
         _filterCapped = false;
         _filterProgress = 0;
-        var cache = SwapRows(search.Results);
+        var oldRecords = _filterRecords;
+        _filterRecords = Records is { } records ? new RecordRowSource(search.Results, records) : null;
+        var cache = SwapRows(_filterRecords ?? (IRowSource)search.Results);
         _top = stick ? long.MaxValue : 0;
         _atEnd = stick;
         Prefetch();
-        return (search, new Retired(old, cache));
+        return (search, new Retired(old, cache, oldRecords));
     }
 
     /// <summary>Under _gate: back to the document rows, at the line that was on top (the one before the filter when it
@@ -512,6 +574,8 @@ internal sealed partial class ViewerModel
         _filterText = null;
         _filterQuery = null;
         _filterRunning = _filterCapped = false;
+        var records = _filterRecords;
+        _filterRecords = null;
         var cache = SwapRows(_docRows);
         if (stick) GoToEndCore();
         else
@@ -519,7 +583,7 @@ internal sealed partial class ViewerModel
             long row = line < 0 ? 0 : _docRows.RowOfLine(line);
             SetTop(row < 0 ? long.MaxValue : row);
         }
-        return new Retired(search, cache);
+        return new Retired(search, cache, records);
     }
 
     /// <summary>Under _gate: the visible rows become <paramref name="rows"/> with a new line cache; returns the old
@@ -617,7 +681,7 @@ internal sealed partial class ViewerModel
         var c = CultureInfo.InvariantCulture;
         if (_filter is { } filter)
         {
-            long n = filter.Results.RowCount;
+            long n = _rows.RowCount;
             var sb = new StringBuilder();
             sb.Append(c, $"filter: {_filterText} ({n:N0} {(n == 1 ? "line" : "lines")}");
             if (_filterRunning) sb.Append(c, $", {Math.Clamp((int)(_filterProgress * 100), 0, 100)}%");
@@ -633,6 +697,8 @@ internal sealed partial class ViewerModel
     {
         CancellationTokenSource? find;
         MatchingLineSearch? findAll, filter;
+        RecordCollapse? collapse;
+        RecordRowSource? filterRecords;
         lock (_gate)
         {
             find = _findCts;
@@ -642,7 +708,13 @@ internal sealed partial class ViewerModel
             filter = _filter;
             _filter = null;
             _filterRunning = false;
+            collapse = _collapse;
+            _collapse = null;
+            filterRecords = _filterRecords;
+            _filterRecords = null;
         }
+        collapse?.Dispose();
+        filterRecords?.Dispose();
         if (filter is not null) filter.Reset -= OnFilterReset;
         CancelQuietly(find);
         findAll?.Dispose();

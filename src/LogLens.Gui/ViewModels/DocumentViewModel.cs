@@ -173,6 +173,8 @@ public partial class DocumentViewModel : ObservableObject, IAsyncDisposable
         {
             if (Document.Follow == value) return;
             Document.Follow = value;
+            // A JSON Lines formatted tab: its source follows too, so a rotation formats the new file (not a deletion).
+            if (FollowsSource && FormattedFrom is { } source) source.Document.Follow = value || SourceOwnFollow;
             OnPropertyChanged();
             Status.FollowState = value ? "Follow: on" : "Follow: off";
             if (!value) return;

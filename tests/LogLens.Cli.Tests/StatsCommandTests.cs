@@ -34,8 +34,18 @@ public class StatsCommandTests : IDisposable
         Assert.Equal("Encoding: UTF-8", lines[3]);
         Assert.Equal("Line endings: LF", lines[4]);
         Assert.Equal("Longest line: 5 bytes (line 2)", lines[5]);
-        Assert.Matches(@"^Indexing time: \d+ ms$", lines[6]);
-        Assert.Equal(7, lines.Length);
+        Assert.Equal("Format: Text", lines[6]);
+        Assert.Matches(@"^Indexing time: \d+ ms$", lines[7]);
+        Assert.Equal(8, lines.Length);
+    }
+
+    [Fact]
+    public void Stats_ShowsFormat()
+    {
+        Assert.Equal("JSON Lines", Value(CliRunner.Run("stats", Make("a.jsonl", "{\"a\":1}\n{\"b\":2}\n")).Out, "Format"));
+        Assert.Equal("JSON", Value(CliRunner.Run("stats", Make("a.json", "{\"a\":[1,2]}")).Out, "Format"));
+        Assert.Equal("CSV (;)", Value(CliRunner.Run("stats", Make("a.csv", "a;b;c\n1;2;3\n4;5;6\n")).Out, "Format"));
+        Assert.Equal("TSV", Value(CliRunner.Run("stats", Make("a.tsv", "a\tb\n1\t2\n")).Out, "Format"));
     }
 
     [Fact]

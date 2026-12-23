@@ -1,3 +1,4 @@
+using LogLens.Core.Settings;
 using System.Diagnostics;
 using System.Text;
 using Avalonia;
@@ -272,20 +273,23 @@ public sealed class YamlViewTests : IDisposable
         await main.CloseAllAsync();
     });
 
-    [Fact]
-    public void ErrorAtEndOfStream_MarksTheLastLine() => HeadlessApp.RunAsync(async () =>
+    [Theory]
+    [InlineData("a: 1\nb: [1, 2\n", 2)]
+    [InlineData("a: 1\nb: [1, 2", 2)]
+    [InlineData("a: 1\nb: [1, 2\nc: 3\n", 3)]
+    public void ErrorAtEndOfStream_MarksTheLastLine(string text, int lines) => HeadlessApp.RunAsync(async () =>
     {
-        // The parser reports the unclosed sequence after the final LF, past the document's last line.
-        var (main, tab) = await OpenAsync(NewFile("x.yaml", "a: 1\nb: [1, 2\n"));
+        // The parser reports the unclosed sequence at (or after the final LF past) the document's last line.
+        var (main, tab) = await OpenAsync(NewFile("x.yaml", text));
         await YamlOnAsync(main, tab);
         await CheckedAsync(tab);
-        Assert.Equal(2, tab.Document.LineCount);
+        Assert.Equal(lines, tab.Document.LineCount);
 
         Assert.Equal("YAML errors (1)", tab.Status.Formatting);
-        Assert.Equal([1L], tab.ErrorMarks!.Keys);
+        Assert.Equal([lines - 1L], tab.ErrorMarks!.Keys);
         await main.NextFormatErrorCommand.ExecuteAsync(null);
-        Assert.StartsWith("YAML error at line 2, column ", tab.Status.Navigation);
-        Assert.Equal(1, tab.SelectionCaret.Row);
+        Assert.StartsWith($"YAML error at line {lines}, column ", tab.Status.Navigation);
+        Assert.Equal(lines - 1, tab.SelectionCaret.Row);
         await main.CloseAllAsync();
     });
 

@@ -1,3 +1,5 @@
+using LogLens.Core.Settings;
+
 namespace LogLens.Gui.Settings;
 
 /// <summary>User settings persisted as camelCase JSON; unknown properties are ignored.</summary>
@@ -14,15 +16,4 @@ public sealed record AppSettings
     /// <summary>Formats the user chose with View As: full path → <c>DocumentFormat</c> name. Only paths of the recent
     /// files are kept.</summary>
     public IReadOnlyDictionary<string, string> FormatOverrides { get; init; } = new Dictionary<string, string>();
-}
-
-/// <summary>The <c>formattedView</c> section of settings.json (shared with the CLI).</summary>
-public sealed record FormattedViewSettings
-{
-    /// <summary>false = the feature is off: no detection, no formatted-view menu items, labels or panels.</summary>
-    public bool Enabled { get; init; } = true;
-    /// <summary>2 or 4.</summary>
-    public int Indent { get; init; } = 2;
-    /// <summary>0 = no limit other than the free disk space.</summary>
-    public double MaxTempGiB { get; init; }
 }

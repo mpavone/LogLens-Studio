@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LogLens.Core.Settings;
 
 namespace LogLens.Gui.Settings;
 

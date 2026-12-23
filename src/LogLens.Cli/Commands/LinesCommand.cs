@@ -2,6 +2,7 @@ using System.CommandLine;
 using LogLens.Cli.Output;
 using LogLens.Cli.Tui;
 using LogLens.Core.Documents;
+using LogLens.Core.Settings;
 
 namespace LogLens.Cli.Commands;
 
@@ -61,9 +62,14 @@ internal static class LinesCommand
         {
             Description = "Show line numbers in the viewer (# toggles them).",
         };
+        var pretty = new Option<bool>("--pretty", "-P")
+        {
+            Description = "Open the formatted view (JSON, JSON Lines, XML, YAML; P toggles it).",
+        };
         var cmd = new Command("view", "View a file in the interactive viewer (prints it when output is not a terminal).");
         cmd.Arguments.Add(file);
         cmd.Options.Add(lineNumbers);
+        cmd.Options.Add(pretty);
         common.AddTo(cmd);
         cmd.SetAction((pr, ct) =>
         {
@@ -78,7 +84,9 @@ internal static class LinesCommand
             {
                 return Task.FromResult(CliApp.Report(console, ex, path));
             }
-            return Task.FromResult(TuiViewer.Run(console, options, path, pr.GetValue(lineNumbers)));
+            var formattedView = FormattedViewSettings.Read(Path.Combine(ConfigDirectory.Resolve(), "settings.json"));
+            return Task.FromResult(TuiViewer.Run(console, options, path, pr.GetValue(lineNumbers), app: null,
+                formattedView, pr.GetValue(pretty)));
         });
         return cmd;
     }

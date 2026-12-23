@@ -68,9 +68,24 @@ public partial class DocumentViewModel
     /// <summary>Raised on the UI thread after the session changed (progress, end, stop, staleness, a new copy).</summary>
     internal event EventHandler? FormattedStateChanged;
 
-    /// <summary>A formatted tab of <paramref name="source"/> over <paramref name="session"/>'s current copy.</summary>
-    internal static DocumentViewModel CreateFormatted(DocumentViewModel source, FormattingSession session) =>
-        new(session.Copy, looksBinary: false, time: null, formattedFrom: source, session: session);
+    /// <summary>A formatted tab of <paramref name="source"/> over <paramref name="session"/>'s current copy;
+    /// <paramref name="sourceOwnFollow"/> is the source tab's own Follow (see <see cref="SourceOwnFollow"/>).</summary>
+    internal static DocumentViewModel CreateFormatted(DocumentViewModel source, FormattingSession session, bool sourceOwnFollow) =>
+        new(session.Copy, looksBinary: false, time: null, formattedFrom: source, session: session)
+        {
+            SourceOwnFollow = sourceOwnFollow,
+        };
+
+    /// <summary>JSON Lines formatted tab: <see cref="Follow"/> sets the source's Follow too.</summary>
+    private bool FollowsSource => Session?.Records is not null;
+
+    /// <summary>Formatted tab: the source tab's own Follow, which its document goes back to when this tab stops following
+    /// or the source tab is shown again.</summary>
+    internal bool SourceOwnFollow { get; private init; }
+
+    /// <summary>The source tab's own Follow, as a new formatted tab in place of <paramref name="shown"/> keeps it.</summary>
+    internal static bool SourceOwnFollowOf(DocumentViewModel shown) =>
+        shown.FormattedFrom is not null ? shown.SourceOwnFollow : shown.Follow;
 
     private static readonly JsonColorizer JsonColors = new();
     private static readonly XmlColorizer XmlColors = new();

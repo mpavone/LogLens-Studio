@@ -99,13 +99,15 @@ public partial class MainWindowViewModel
             return $"Cannot format: {e.Message}";
         }
         var state = shown.FormattedFrom is not null ? shown.CaptureViewState() : source.SavedFormattedState;
-        var formatted = DocumentViewModel.CreateFormatted(source, session);
+        bool sourceFollow = DocumentViewModel.SourceOwnFollowOf(shown);
+        var formatted = DocumentViewModel.CreateFormatted(source, session, sourceFollow);
         formatted.FormattedStateChanged += OnFormattedStateChanged;
         if (!Replace(shown, formatted))
         {
             _ = DisposeFormattedAsync(formatted, keepForReuse: false);   // closed meanwhile; never throws
             return null;
         }
+        source.Follow = sourceFollow;   // a reformat of a following tab: the new one does not follow
         formatted.ShowAtTopWhenReady(top(formatted));
         if (state is not null) formatted.RestoreViewState(state);
         return null;
@@ -118,6 +120,7 @@ public partial class MainWindowViewModel
         var source = formatted.FormattedFrom!;
         long line = formatted.TopSourceLine();
         if (!Replace(formatted, source)) return;
+        source.Follow = formatted.SourceOwnFollow;   // the source tab's own choice again
         source.SavedFormattedState = formatted.CaptureViewState();
         source.ShowLineAtTop(line);
         await DisposeFormattedAsync(formatted, keepForReuse);
@@ -182,10 +185,11 @@ public partial class MainWindowViewModel
         {
             long sourceLine = formatted.TopSourceLine();
             var state = formatted.CaptureViewState();
-            var rebuilt = DocumentViewModel.CreateFormatted(source, session);
+            var rebuilt = DocumentViewModel.CreateFormatted(source, session, formatted.SourceOwnFollow);
             rebuilt.FormattedStateChanged += OnFormattedStateChanged;
             Replace(formatted, rebuilt);
-            rebuilt.ShowAtTopWhenReady(rebuilt.RecordOfSourceLine(sourceLine));
+            if (formatted.Follow) rebuilt.Follow = true;   // still following: the end of the new copy
+            else rebuilt.ShowAtTopWhenReady(rebuilt.RecordOfSourceLine(sourceLine));
             rebuilt.RestoreViewState(state);
             _ = DisposeFormattedAsync(formatted, keepForReuse: false, session: false);   // never throws
             return;

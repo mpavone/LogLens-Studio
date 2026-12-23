@@ -7,7 +7,7 @@ namespace LogLens.Cli;
 
 public static class CliApp
 {
-    public const int ExitOk = 0, ExitNoMatch = 1, ExitError = 2, ExitCancelled = 130;
+    public const int ExitOk = 0, ExitNoMatch = 1, ExitError = 2, ExitInvalidInput = 3, ExitCancelled = 130;
 
     public static async Task<int> RunAsync(string[] args, CliConsole console, CancellationToken ct)
     {
@@ -91,6 +91,7 @@ public static class CliApp
         root.Subcommands.Add(Commands.HeadTailCommand.Build(console, common, tail: true));
         root.Subcommands.Add(Commands.SearchCommand.Build(console, common));
         root.Subcommands.Add(Commands.StatsCommand.Build(console, common));
+        root.Subcommands.Add(Commands.FormatCommand.Build(console, common));
         return root;
     }
 

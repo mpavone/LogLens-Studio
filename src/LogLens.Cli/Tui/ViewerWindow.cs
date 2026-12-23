@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using LogLens.Core.Formatting;
+using LogLens.Core.Settings;
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
 using Terminal.Gui.ViewBase;
@@ -21,14 +23,18 @@ namespace LogLens.Cli.Tui;
 /// filter count) is drawn at most every <see cref="StatusProgressInterval"/>; any other status change, or one that
 /// comes with new rows, is drawn at once.</para>
 /// </summary>
-internal sealed class ViewerWindow : Runnable
+internal sealed partial class ViewerWindow : Runnable
 {
-    private readonly ViewerModel _model;
+    private ViewerModel _model;                     // the model shown (Current): the source's or the formatted view's
+    private readonly ViewerModel _source;           // the source's model (not owned)
     private readonly IApplication _app;
     private readonly StatusLine _status;
     private readonly PromptLine _prompt;
     private readonly FindAllList _list;
     private readonly HelpView _help;
+    private readonly CsvColumnView _columnsView;
+    private readonly FormatLinePane _formatLine;
+    private int _formatLineGeneration;              // a pending J of an older generation does nothing
     private long _count = -1;                       // N typed before a command (N g); -1 when none
     private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
@@ -38,18 +44,24 @@ internal sealed class ViewerWindow : Runnable
     private long _statusAt;                       // when (Stopwatch timestamp)
     private bool _statusTimer;                    // a deferred status redraw is scheduled
 
-    public ViewerWindow(ViewerModel model, IApplication app)
+    /// <param name="formattedView">The <c>formattedView</c> settings (the command reads them from the config
+    /// directory; tests pass their own); null: the defaults.</param>
+    public ViewerWindow(ViewerModel model, IApplication app, FormattedViewSettings? formattedView = null)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
+        _source = model;
         _app = app ?? throw new ArgumentNullException(nameof(app));
+        _settings = formattedView ?? new FormattedViewSettings();
         Width = Dim.Fill();
         Height = Dim.Fill();
         LogView = new LogView(model) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
         _status = new StatusLine(model) { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _list = new FindAllList(model, app) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        _help = new HelpView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        Add(LogView, _status, _prompt, _list, _help);
+        _columnsView = new CsvColumnView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
+        _formatLine = new FormatLinePane { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        _help = new HelpView(_settings.Enabled) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
+        Add(LogView, _columnsView, _status, _prompt, _list, _formatLine, _help);
         _model.Changed += OnModelChanged;
     }
 
@@ -61,11 +73,24 @@ internal sealed class ViewerWindow : Runnable
     /// <summary>The status line (test seam).</summary>
     internal StatusLine Status => _status;
 
+    /// <summary>The format line pane (test seam).</summary>
+    internal FormatLinePane FormatLine => _formatLine;
+
     protected override bool OnKeyDown(Key key)
     {
         if (_help.IsOpen)
         {
             _help.Close();   // any key
+            return true;
+        }
+        if (_formatLine.IsOpen)
+        {
+            _formatLine.HandleKey(key);   // every key: the view under it does not move
+            if (!_formatLine.IsOpen)
+            {
+                LogView.SetNeedsDraw();
+                _status.SetNeedsDraw();
+            }
             return true;
         }
         if (_list.IsOpen) return ListKey(key);
@@ -74,6 +99,11 @@ internal sealed class ViewerWindow : Runnable
             var kind = _prompt.Kind;
             if (_prompt.HandleKey(key) == PromptResult.Submitted) Submit(kind, _prompt.Input, _prompt.Options);
             _status.Visible = !_prompt.IsOpen;
+            return true;
+        }
+        if (_columns is { Follow: true } following)
+        {
+            following.Follow = false;   // as below
             return true;
         }
         if (_model.Follow)
@@ -114,7 +144,7 @@ internal sealed class ViewerWindow : Runnable
             case ListResult.Go:
                 long line = _list.SelectedLine;
                 _list.Close();
-                if (line >= 0) GoToLine(line + 1);
+                if (line >= 0) GoToDocumentLine(line);
                 break;
         }
         return true;
@@ -128,9 +158,70 @@ internal sealed class ViewerWindow : Runnable
         if (_model.FindAllResults is not null) _list.Open();
     }
 
+    /// <summary><c>J</c>: the format line pane on the current match line when it is on screen, else on the top line
+    /// (of the view shown: the source's, or the formatted copy's). The whole line (up to the payload search's
+    /// <see cref="PayloadFormatter.MaxScanChars"/>) is read and formatted on the thread pool; without a payload a
+    /// notice says so. With the feature off, the same notice as <c>P</c>.</summary>
+    private void OpenFormatLine()
+    {
+        _formatLineGeneration++;   // a J still pending is dropped, whatever this one does
+        if (!_settings.Enabled)
+        {
+            _model.Notice = ViewerModel.FormattedOffNotice;
+            return;
+        }
+        var model = _model;
+        long line = FormatLineTarget(model);
+        if (line < 0)
+        {
+            model.Notice = FormatLinePane.NothingFoundNotice;
+            return;
+        }
+        Observe(OpenFormatLineAsync(model, line, new FormatOptions(_settings.Indent), _formatLineGeneration));
+    }
+
+    private static long FormatLineTarget(ViewerModel model)
+    {
+        var rows = model.VisibleRows();
+        if (model.CurrentMatch is { Line: >= 0 } match && rows.Any(r => r.Line == match.Line)) return match.Line;
+        foreach (var row in rows)
+            if (row.Line >= 0) return row.Line;
+        return -1;
+    }
+
+    private async Task OpenFormatLineAsync(ViewerModel model, long line, FormatOptions options, int generation)
+    {
+        var doc = model.Document;
+        FormattedPayload? payload;
+        try
+        {
+            payload = await Task.Run(() => doc.TryGetLine(line, out var text, PayloadFormatter.MaxScanChars)
+                ? PayloadFormatter.TryFormat(text.Text, options) : null).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            payload = null;   // the file changed or went away
+        }
+        await OnUiAsync(() =>
+        {
+            // Dropped when a newer J came, or the view changed or something else opened meanwhile.
+            if (generation != _formatLineGeneration || !ReferenceEquals(model, _model) || _columns is not null
+                || _help.IsOpen || _list.IsOpen || _prompt.IsOpen) return;
+            if (payload is null)
+            {
+                model.Notice = FormatLinePane.NothingFoundNotice;
+                return;
+            }
+            _formatLine.Depth = LogView.Depth;
+            _formatLine.Open(model.ListLabel(line), payload);   // JSON Lines: the record's source line, as the gutter
+        }).ConfigureAwait(false);
+    }
+
     /// <summary>Runs the command of a key outside prompts; false for keys without one.</summary>
     private bool Command(Key key, int ch, long count)
     {
+        if (ch is not ('P' or 'r' or '#' or 'h' or 'J') || key.IsCtrl || key.IsAlt) ClearPendingTop();   // the user moved
+        if (_columns is { } columns) return ColumnCommand(columns, key, ch, count);
         if (key == Key.CursorDown || key == Key.Enter) _model.ScrollLines(1);
         else if (key == Key.CursorUp) _model.ScrollLines(-1);
         else if (key == Key.PageDown || key == Key.Space) _model.ScrollPages(1);
@@ -161,7 +252,12 @@ internal sealed class ViewerWindow : Runnable
                 case '&': OpenPrompt(PromptKind.Filter); break;
                 case 'n': Search(() => _model.NextAsync(reverse: false, CancellationToken.None)); break;
                 case 'N': Search(() => _model.NextAsync(reverse: true, CancellationToken.None)); break;
+                case 'F' when IsFormatted && _formatted!.Format is not (DocumentFormat.Yaml or DocumentFormat.JsonLines): break;   // no follow over a JSON / XML copy
                 case 'F': _model.Follow = true; break;
+                case 'P': Observe(ToggleFormattedAsync()); break;
+                case 'E': Observe(NextFormatErrorAsync()); break;
+                case 'J': OpenFormatLine(); break;
+                case 'r': Reformat(); break;
                 case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
                 case 'L': OpenList(); break;
                 case 'h': _help.Open(); break;
@@ -182,6 +278,11 @@ internal sealed class ViewerWindow : Runnable
 
     private void Submit(PromptKind kind, string text, SearchOptions options)
     {
+        if (_columns is { } columns)
+        {
+            SubmitColumns(columns, kind, text, options);
+            return;
+        }
         switch (kind)
         {
             case PromptKind.GoToLine:
@@ -204,6 +305,14 @@ internal sealed class ViewerWindow : Runnable
         Observe(_model.GoToLineAsync(oneBased, _goToCts.Token));
     }
 
+    private void GoToDocumentLine(long line)
+    {
+        _goToCts?.Cancel();
+        _goToCts?.Dispose();
+        _goToCts = new CancellationTokenSource();
+        Observe(_model.GoToDocumentLineAsync(line, _goToCts.Token));
+    }
+
     /// <summary>A find-next started: its match is scrolled into view once found, even if it is the same as before.</summary>
     private void Search(Func<Task> search)
     {
@@ -216,6 +325,7 @@ internal sealed class ViewerWindow : Runnable
     {
         _goToCts?.Cancel();
         _model.CancelSearch();
+        _columns?.CancelSearch();
     }
 
     /// <summary>Model commands report problems in the notice; a cancelled wait is expected.</summary>
@@ -245,9 +355,11 @@ internal sealed class ViewerWindow : Runnable
     {
         Volatile.Write(ref _redrawQueued, 0);
         if (_disposed) return;
+        OnShownModelChanged();
         RevealMatch();
-        bool rows = LogView.IsStale();
-        if (rows) LogView.SetNeedsDraw();
+        bool rows = _columns is null ? LogView.IsStale() : _columnsView.IsStale();
+        if (rows && _columns is null) LogView.SetNeedsDraw();
+        else if (rows) _columnsView.SetNeedsDraw();
         RefreshStatus(force: rows);
         _list.Refresh();
     }
@@ -256,7 +368,9 @@ internal sealed class ViewerWindow : Runnable
     /// numbers changed within <see cref="StatusProgressInterval"/> of the last time; then once that has passed.</summary>
     private void RefreshStatus(bool force)
     {
-        var (text, steady) = _model.StatusLineFor(_status.Viewport.Width);
+        var (text, steady) = _columns is { } columns
+            ? columns.StatusLineFor(_status.Viewport.Width)
+            : _model.StatusLineFor(_status.Viewport.Width);
         if (text == _statusText) return;
         long now = Stopwatch.GetTimestamp();
         var since = Stopwatch.GetElapsedTime(_statusAt, now);
@@ -307,6 +421,7 @@ internal sealed class ViewerWindow : Runnable
             _model.Changed -= OnModelChanged;
             _goToCts?.Cancel();
             _goToCts?.Dispose();
+            DisposeFormatted();
         }
         base.Dispose(disposing);
     }

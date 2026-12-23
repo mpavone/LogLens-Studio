@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using LogLens.Core.Documents;
+using LogLens.Core.Formatting;
+using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.IO;
 using LogLens.Core.Viewing;
 
@@ -37,6 +39,21 @@ internal sealed partial class ViewerModel : IDisposable
     /// <summary>Start of the notice when the end of the file could not be read (followed by the error).</summary>
     public const string ReadFailedNotice = "Read failed: ";
 
+    /// <summary><c>P</c> (and <c>-P</c>, <c>J</c>) with <c>formattedView.enabled</c> false.</summary>
+    public const string FormattedOffNotice = "Formatted view is off (settings: formattedView.enabled)";
+
+    /// <summary><c>P</c> (and <c>-P</c>) on a file whose format is plain text.</summary>
+    public const string NoFormatNotice = "No format detected";
+
+    /// <summary><c>E</c> on a JSON, JSON Lines or XML format error: its (formatted) line, 1-based.</summary>
+    public const string FormatErrorAtFormat = "Format error at line {0:N0}";
+
+    /// <summary><c>E</c> without format errors.</summary>
+    public const string NoFormatErrorsNotice = "No format errors";
+
+    /// <summary>The formatting status of a JSON / XML formatted view whose source changed since (<c>r</c> rebuilds).</summary>
+    public const string SourceChangedNotice = "Source changed — reformat";
+
     /// <summary>A page of end mode: rows read from bytes at <paramref name="Offsets"/> (line starts) of one document
     /// generation; <paramref name="EndOffset"/> is where the page ends; <paramref name="AtEnd"/> when it shows the
     /// last line of the file.</summary>
@@ -57,7 +74,10 @@ internal sealed partial class ViewerModel : IDisposable
     private bool _atEnd;        // row mode: the last command left the view on the last page
     private bool _follow, _lineNumbers, _disposed, _waitingGoTo;
     private string? _notice;
-    private long _navStamp;     // incremented by every command: a waiting go-to that was superseded does not move
+    private string? _formattingStatus;
+    private ISyntaxColorizer? _colorizer;
+    private IReadOnlySet<long>? _errorLines;
+    private long _navStamp;    // incremented by every command: a waiting go-to that was superseded does not move
     private TaskCompletionSource _docSignal = NewSignal();
 
     private bool _endMode, _endRunning;
@@ -84,6 +104,27 @@ internal sealed partial class ViewerModel : IDisposable
 
     /// <summary>Test seam: runs on the end-page worker before each read (a test makes the read fail).</summary>
     internal Action? BeforeEndPageRead { get; init; }
+
+    /// <summary>JSON Lines formatted view: the records of the copy (gutter labels, <c>record N / M</c>, go to source
+    /// line, record filter, find all per record); null in every other view.</summary>
+    internal RecordMap? Records { get; init; }
+
+    /// <summary>The gutter text of document line <paramref name="line"/>: its number, or with <see cref="Records"/> the
+    /// source line number on a record's first line and <c>│</c> on a continuation.</summary>
+    internal string GutterLabel(long line) =>
+        Records is { } records ? records.Label(line) ?? "│" : (line + 1).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Digits of the widest gutter text among <paramref name="rows"/> (the last record's label with records).</summary>
+    internal int GutterDigits(IReadOnlyList<ViewerRow> rows)
+    {
+        if (Records is { } records) return records.LastLabel?.Length ?? 1;
+        long max = rows.Count == 0 ? 0 : rows.Max(r => r.Line + 1);
+        return max.ToString(CultureInfo.InvariantCulture).Length;
+    }
+
+    /// <summary>The label of a find-all entry: the line number, or with <see cref="Records"/> its record's source line.</summary>
+    internal string ListLabel(long line) =>
+        (Records is { } records ? Math.Max(0, records.SourceLineOf(line)) + 1 : line + 1).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The viewed document (the find-all list reads its previews from it).</summary>
     internal LogDocument Document => _doc;
@@ -127,6 +168,55 @@ internal sealed partial class ViewerModel : IDisposable
         }
     }
 
+    /// <summary>The name in the status line; by default the document's file name (a formatted view shows its
+    /// source's).</summary>
+    internal string? DisplayName { get; init; }
+
+    /// <summary>The syntax colouring of the rows (the formatted view's); null: uncoloured. The window gives it to the
+    /// <see cref="LogView"/> when it shows this model.</summary>
+    internal ISyntaxColorizer? Colorizer
+    {
+        get { lock (_gate) return _colorizer; }
+        set
+        {
+            lock (_gate) _colorizer = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>Document lines (0-based) with a format error: a red <c>!</c> in the line-number column, or the row
+    /// reversed when line numbers are off. Null outside the formatted view. Replaced whole, never changed in place.</summary>
+    internal IReadOnlySet<long>? ErrorLines
+    {
+        get { lock (_gate) return _errorLines; }
+        set
+        {
+            lock (_gate) _errorLines = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The formatting state in the status line (<c>Formatting 42%</c>, <c>Format errors (3)</c>,
+    /// <see cref="SourceChangedNotice"/>, <c>Checking YAML 42%</c>…); null: none. Stays until replaced.</summary>
+    internal string? FormattingStatus
+    {
+        get { lock (_gate) return _formattingStatus; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_formattingStatus == value) return;
+                _formattingStatus = value;
+            }
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The source of a JSON Lines formatted view, whose <see cref="LogDocument.Follow"/> mirrors
+    /// <see cref="Follow"/>: a rotation of the source is followed (with the new file formatted into a new copy)
+    /// instead of counting as deletion.</summary>
+    public LogDocument? FollowsWith { get; init; }
+
     /// <summary>Tail mode: on sets <see cref="LogDocument.Follow"/> and goes to the end; the view then sticks to the
     /// end while it is there. Off freezes the view where it is.</summary>
     public bool Follow
@@ -140,6 +230,7 @@ internal sealed partial class ViewerModel : IDisposable
                 if (!value && !_endMode) _top = EffectiveTop();
                 _follow = value;
                 _doc.Follow = value;
+                if (FollowsWith is { } source) source.Follow = value;
                 if (value)
                 {
                     BeginCommand();
@@ -244,7 +335,20 @@ internal sealed partial class ViewerModel : IDisposable
     /// another command supersedes it (the task completes without moving).</summary>
     public async Task GoToLineAsync(long oneBased, CancellationToken ct)
     {
-        long line = Math.Max(0, oneBased - 1), stamp;
+        long line = Math.Max(0, oneBased - 1);
+        if (Records is { } records)
+        {
+            await GoToRecordAsync(records, line, ct).ConfigureAwait(false);
+            return;
+        }
+        await GoToDocumentLineAsync(line, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Like <see cref="GoToLineAsync"/> for 0-based document line <paramref name="line"/> itself (with
+    /// <see cref="Records"/>, a line of the copy, not a source line).</summary>
+    public async Task GoToDocumentLineAsync(long line, CancellationToken ct)
+    {
+        long stamp;
         lock (_gate)
         {
             BeginCommand();
@@ -287,6 +391,104 @@ internal sealed partial class ViewerModel : IDisposable
         }
     }
 
+    /// <summary>Notice-like status while a go-to waits for the formatter to reach its source line.</summary>
+    public const string WaitingForFormattingNotice = "Waiting for formatting… (Ctrl+C to cancel)";
+
+    /// <summary>JSON Lines: formatting has ended (or its first pass: only appended lines can still come), so a source
+    /// line not among the records will not become one. Set with <see cref="Records"/>.</summary>
+    internal Func<bool>? FormattingEnded { get; init; }
+
+    private bool _waitingFormat;
+
+    /// <summary>JSON Lines: the first formatted line of source line <paramref name="line"/>. Found: true. Known not to
+    /// be a record (blank, between records): false with <paramref name="notARecord"/>. Not formatted yet: false.
+    /// After formatting ended, a line past the last record goes to the last record.</summary>
+    private bool TryRecordLine(RecordMap records, long line, out long first, out bool notARecord)
+    {
+        notARecord = false;
+        first = records.FirstLineOfSourceLine(line);
+        if (first >= 0) return true;
+        long count = records.Count;
+        long last = count > 0 ? records.RangeOf(count - 1).First : -1;
+        if (count > 0 && line < records.SourceLineOf(last))
+        {
+            notARecord = true;   // records come in source order
+            return false;
+        }
+        if (FormattingEnded?.Invoke() ?? true)
+        {
+            if (count > 0 && records.SourceLineOf(last) is >= 0 && line > records.SourceLineOf(last))
+            {
+                first = last;
+                return true;
+            }
+            notARecord = true;
+        }
+        return false;
+    }
+
+    /// <summary>JSON Lines go-to: waits (status "Waiting for formatting…") until the formatter reaches the source line,
+    /// then goes to its first formatted line. Another command or <paramref name="ct"/> ends the wait.</summary>
+    private async Task GoToRecordAsync(RecordMap records, long sourceLine, CancellationToken ct)
+    {
+        long stamp;
+        lock (_gate)
+        {
+            BeginCommand();
+            stamp = _navStamp;
+        }
+        bool waiting = false;
+        try
+        {
+            while (true)
+            {
+                if (TryRecordLine(records, sourceLine, out long first, out bool notARecord))
+                {
+                    lock (_gate)
+                    {
+                        if (stamp != _navStamp || _disposed) return;
+                        _waitingFormat = false;
+                    }
+                    await GoToDocumentLineAsync(first, ct).ConfigureAwait(false);
+                    return;
+                }
+                Task signal;
+                lock (_gate)
+                {
+                    if (stamp != _navStamp || _disposed) return;
+                    if (notARecord)
+                    {
+                        _waitingFormat = false;
+                        _notice = string.Create(CultureInfo.InvariantCulture, $"Line {sourceLine + 1:N0} is not a record");
+                        break;
+                    }
+                    if (!waiting)
+                    {
+                        waiting = _waitingFormat = true;
+                    }
+                    signal = _docSignal.Task;
+                }
+                if (waiting) RaiseChanged();
+                try
+                {
+                    await signal.WaitAsync(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Poll: the formatter's progress does not signal the document until the copy is read.
+                }
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (stamp == _navStamp) _waitingFormat = false;
+            }
+            RaiseChanged();
+        }
+    }
+
     /// <summary>File name, position (<c>line N / M (P%)</c>, or <c>line ? / ?  (P%)</c> by bytes in end mode),
     /// filter, search, indexing progress or go-to wait, FOLLOW, read mode, deleted state and the notice — all of
     /// them, whatever the width (see <see cref="StatusTextFor"/>).</summary>
@@ -317,8 +519,8 @@ internal sealed partial class ViewerModel : IDisposable
     }
 
     // Status priorities: lower is kept first when the line is narrow.
-    private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, SearchingPriority = 3,
-        IndexingPriority = 4, ReadModePriority = 5, DeletedPriority = 6, PositionPriority = 7;
+    private const int NoticePriority = 0, FollowPriority = 1, FilterPriority = 2, FormattingPriority = 3,
+        SearchingPriority = 4, IndexingPriority = 5, ReadModePriority = 6, DeletedPriority = 7, PositionPriority = 8;
 
     private (string Name, List<StatusSegment> Segments) StatusParts()
     {
@@ -336,19 +538,29 @@ internal sealed partial class ViewerModel : IDisposable
                 long count = _rows.RowCount, top = EffectiveTop();
                 long shown = Math.Clamp(count - top, 0, Math.Max(1, _height));
                 long line = count == 0 ? 0 : _rows.DocumentLine(top) + 1;
-                segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({Percent(top + shown, count, 100)}%)"),
-                    PositionPriority, true));
+                int percent = Percent(top + shown, count, 100);
+                if (Records is { } records)
+                {
+                    long source = count == 0 ? -1 : records.SourceLineOf(line - 1);
+                    segments.Add(new(string.Create(c, $"record {(source < 0 ? 0 : source + 1):N0} / {records.Count:N0}  ({percent}%)"),
+                        PositionPriority, true));
+                }
+                else
+                    segments.Add(new(string.Create(c, $"line {line:N0} / {_doc.LineCount:N0}  ({percent}%)"), PositionPriority, true));
             }
             AddSearchStatus(segments);
             int indexed = Percent(_doc.IndexedBytes, _doc.ByteLength, 99);
             if (_waitingGoTo) segments.Add(new(string.Create(c, $"Waiting for indexing… {indexed}%"), IndexingPriority, true));
             else if (!_doc.IsIndexComplete) segments.Add(new(string.Create(c, $"indexing {indexed}%"), IndexingPriority, true));
+            if (_waitingFormat) segments.Add(new(WaitingForFormattingNotice, IndexingPriority, true));
             if (_follow) segments.Add(new("FOLLOW", FollowPriority));
             if (_doc.LockMode == LockMode.Detached) segments.Add(new("[Detached]", ReadModePriority));
             if (_doc.IsDeleted) segments.Add(new("file deleted", DeletedPriority));
+            // Its numbers (percent, error count) change by themselves: a progress part.
+            if (_formattingStatus is not null) segments.Add(new(_formattingStatus, FormattingPriority, true));
             if (_notice is not null) segments.Add(new(_notice, NoticePriority));
         }
-        return (Path.GetFileName(_doc.Path), segments);
+        return (DisplayName ?? Path.GetFileName(_doc.Path), segments);
     }
 
     public void Dispose()
@@ -413,6 +625,7 @@ internal sealed partial class ViewerModel : IDisposable
     {
         _navStamp++;
         _waitingGoTo = false;
+        _waitingFormat = false;
         _notice = null;
     }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LogLens.Core.Documents;
+using LogLens.Core.Settings;
 using Terminal.Gui.App;
 
 namespace LogLens.Cli.Tui;
@@ -20,8 +21,12 @@ internal static class TuiViewer
 {
     /// <param name="app">The application to run on (tests: a headless one, already initialized); null for the
     /// terminal. It is disposed before this returns, except when the file cannot be opened.</param>
+    /// <param name="formattedView">The <c>formattedView</c> settings (the command reads them from the config directory;
+    /// tests pass their own); null: the defaults.</param>
+    /// <param name="pretty"><c>-P</c>: opens the formatted view when a format is detected (else the plain view with
+    /// the notice why).</param>
     public static int Run(CliConsole console, LogDocumentOptions options, string path, bool lineNumbers,
-        IApplication? app = null)
+        IApplication? app = null, FormattedViewSettings? formattedView = null, bool pretty = false)
     {
         LogDocument doc;
         try
@@ -45,7 +50,7 @@ internal static class TuiViewer
                 () =>
                 {
                     if (!application.Initialized) application.Init();
-                    if (!signals.Requested) RunWindow(application, doc, lineNumbers);
+                    if (!signals.Requested) RunWindow(application, doc, lineNumbers, formattedView, pretty);
                 },
                 application.Dispose,   // restores the terminal (raw mode, alternate screen, mouse, cursor)
                 signals.Dispose);
@@ -89,11 +94,15 @@ internal static class TuiViewer
         return failure;
     }
 
-    private static void RunWindow(IApplication app, LogDocument doc, bool lineNumbers)
+    private static void RunWindow(IApplication app, LogDocument doc, bool lineNumbers,
+        FormattedViewSettings? formattedView, bool pretty)
     {
         var screen = app.Screen;
         using var model = new ViewerModel(doc, Math.Max(0, screen.Height - 1), screen.Width) { ShowLineNumbers = lineNumbers };
-        using var window = new ViewerWindow(model, app);
+        using var window = new ViewerWindow(model, app, formattedView);
+        if (pretty)
+            window.ToggleFormattedAsync().ContinueWith(t => Trace.WriteLine($"TuiViewer: -P failed: {t.Exception}"),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         app.Run(window);
     }
 

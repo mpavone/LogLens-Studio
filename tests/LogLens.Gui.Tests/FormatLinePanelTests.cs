@@ -1,3 +1,4 @@
+using LogLens.Core.Settings;
 using System.Diagnostics;
 using System.Text;
 using Avalonia.Controls;
