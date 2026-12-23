@@ -213,8 +213,8 @@ public sealed partial class LogTextView
         return width;
     }
 
-    /// <summary>A left click on a marker in the fold column raises <see cref="FoldToggleRequested"/>; true when it did
-    /// (the click is handled and does not reach the caret).</summary>
+    /// <summary>A left click on a marker in the fold column raises <see cref="FoldToggleRequested"/> (a double click
+    /// raises it once); true when the press was on a marker (it is handled and does not reach the caret).</summary>
     private bool HandleFoldClick(PointerPressedEventArgs e)
     {
         if (FoldDepths is null || Rows is not { } rows || LineHeight <= 0) return false;
@@ -227,7 +227,8 @@ public sealed partial class LogTextView
         if (row >= Viewport.RowCount) return false;
         long line = rows.DocumentLine(row);
         if (line < 0 || FoldMarkerOf(line) == FoldMarker.None) return false;
-        RaiseEvent(new FoldToggleRequestedEventArgs(line));
+        // The second press of a double click (or a later one) is swallowed: one click, one toggle.
+        if (e.ClickCount <= 1) RaiseEvent(new FoldToggleRequestedEventArgs(line));
         e.Handled = true;
         return true;
     }

@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         column.MinWidth = open ? 180 : 0;
     }
 
-    /// <summary>File › Open Recent: one item per recent file (its path), or a disabled "(none)".</summary>
+    /// <summary>The pending Ctrl+K of the Collapse to Level chord; cancelled when the window loses focus.</summary>
     private readonly FoldChord _foldChord = new();
 
     /// <summary>Tunnelling, before the focused control: the Ctrl+K, digit chord of View › Fold › Collapse to Level.</summary>
@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         return item;
     }
 
+    /// <summary>File › Open Recent: one item per recent file (its path), or a disabled "(none)".</summary>
     private void BuildRecentMenu()
     {
         var items = new List<MenuItem>();

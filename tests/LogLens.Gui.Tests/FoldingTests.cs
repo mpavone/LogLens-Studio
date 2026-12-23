@@ -292,6 +292,32 @@ public sealed class FoldingTests : IDisposable
     });
 
     [Fact]
+    public void Copy_PartOfACollapsedLine_CopiesJustThatText() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, _) = await OpenAsync(NewFile("x.json", Nested));
+        var tab = await ToggleOnAsync(main);
+        tab.ToggleFold(1);   // row 1: "  \"a\": [" and its summary
+        var rows = tab.Rows;
+
+        var result = await Task.Run(() => SelectionText.Build(tab.Document, rows, rows.Version, new TextPosition(1, 2),
+            new TextPosition(1, 5), SelectionText.MaxClipboardChars, null, Ct), Ct);
+        Assert.Equal("\"a\"", result.Text);
+
+        // Up to the end of the line's text: the whole node, from the start of the selection.
+        result = await Task.Run(() => SelectionText.Build(tab.Document, rows, rows.Version, new TextPosition(1, 2),
+            new TextPosition(1, 8), SelectionText.MaxClipboardChars, null, Ct), Ct);
+        Assert.Equal("\"a\": [\n    1,\n    2\n  ],", result.Text);
+
+        // Export of a selection takes the same path.
+        string target = Path.Combine(_dir, "part.txt");
+        tab.ReportSelection(new TextPosition(1, 2), new TextPosition(1, 5));
+        var range = tab.ExportRange()!.Value;
+        Assert.Equal(1, await tab.ExportAsync(range.Start, range.End, range.Version, target));
+        Assert.Equal("\"a\"\n", File.ReadAllText(target));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void Export_FormattedView_ExportsAllLines() => HeadlessApp.RunAsync(async () =>
     {
         var (main, _) = await OpenAsync(NewFile("x.json", Nested));

@@ -73,7 +73,7 @@ public static class ExportService
     {
         Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
         long gen = generation();
-        rows = SelectionText.Unfold(rows, ref start, ref end);   // folded rows: the lines they stand for, as copy
+        rows = SelectionText.Unfold(doc, rows, ref start, ref end);   // folded rows: the lines they stand for, as copy
         if (rows.Version != version) throw new ExportException(ChangedMessage);
         var (temp, stream) = CreateTemp(target);
         try

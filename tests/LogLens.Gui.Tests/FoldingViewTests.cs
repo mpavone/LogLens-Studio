@@ -140,6 +140,29 @@ public sealed class FoldingViewTests : IDisposable
     });
 
     [Fact]
+    public void DoubleClick_OnMarker_TogglesOnce() => HeadlessApp.RunAsync(async () =>
+    {
+        var (window, main, tab, view) = await OpenAsync("x.json", TwoArrays);
+        await RenderUntilAsync(window, () => AllRowsDrawn(view) && view.DrawnFolds.Count > 0, "the rows and markers");
+        var raised = new List<long>();
+        view.FoldToggleRequested += (_, e) => raised.Add(e.Line);
+        var caret = view.Selection.Caret;
+
+        double foldX = view.GutterWidth - view.FoldColumnWidth + view.FoldColumnWidth / 2;
+        var p = ViewPoint(window, view, foldX, 1);
+        window.MouseDown(p, MouseButton.Left);
+        window.MouseUp(p, MouseButton.Left);
+        window.MouseDown(p, MouseButton.Left);   // the second press of a double click
+        window.MouseUp(p, MouseButton.Left);
+
+        Assert.Equal([1L], raised);
+        Assert.Equal(FoldMarker.Collapsed, tab.Folding?.MarkerOf(1));
+        Assert.Equal(caret, view.Selection.Caret);   // nor does the second press reach the text
+        Assert.True(view.Selection.IsEmpty);
+        await CloseAsync(window, main);
+    });
+
+    [Fact]
     public void Suffix_IsNotSelectable() => HeadlessApp.RunAsync(async () =>
     {
         var (window, main, tab, view) = await OpenAsync("x.json", TwoArrays);
