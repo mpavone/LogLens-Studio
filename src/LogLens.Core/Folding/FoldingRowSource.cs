@@ -181,6 +181,12 @@ public sealed class FoldingRowSource : IRowSource, IDisposable
         Kick();
     }
 
+    /// <summary>The depths this source folds.</summary>
+    internal IDepthSource Depths => _depths;
+
+    /// <summary>How a node of this source ends.</summary>
+    internal FoldKind Kind => _kind;
+
     /// <summary>What is collapsed now.</summary>
     public FoldState State => Volatile.Read(ref _gen).State;
 
