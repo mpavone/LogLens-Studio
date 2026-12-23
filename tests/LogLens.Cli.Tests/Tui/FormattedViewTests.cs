@@ -333,7 +333,9 @@ public class FormattedViewTests
         string path = TempFile("just a log line\nanother one\n", ".log");
         try
         {
-            var (exit, rows) = RunPretty(path, On, until: rows => rows[^1].Contains(ViewerModel.NoFormatNotice, StringComparison.Ordinal));
+            // The notice can be drawn before the first lines arrive: wait for both.
+            var (exit, rows) = RunPretty(path, On, until: rows => rows[^1].Contains(ViewerModel.NoFormatNotice, StringComparison.Ordinal)
+                && rows[0].StartsWith("just a log line", StringComparison.Ordinal));
             Assert.Equal(0, exit);
             Assert.StartsWith("just a log line", rows[0], StringComparison.Ordinal);
 
