@@ -203,6 +203,7 @@ public class CsvColumnViewTests
 
         v.WaitForStatus("row 150 / 200");
         v.Ui.WaitUntil(() => v.Row(0).Contains("col15", StringComparison.Ordinal), "column 15 shown");
+        v.WaitForRow(1, r => r.Contains("a-needle!", StringComparison.Ordinal), "row 150's cells drawn");   // read in the background
         string row = v.Row(1);
         int at = row.IndexOf("a-needle!", StringComparison.Ordinal);
         Assert.True(at >= 0, row);
@@ -239,6 +240,38 @@ public class CsvColumnViewTests
 
         v.Ui.WaitUntil(() => !v.Status.Contains("FOLLOW", StringComparison.Ordinal), "follow off");
         Assert.True(v.Window.IsFormatted);
+    }
+
+    [Fact]
+    public void Follow_HoldsBackAPartialRecord()
+    {
+        string path = TempFile(People(20), ".csv");
+        using var v = new Viewer(path, monitor: true);
+        v.Ui.Key(new Key('F'));
+        v.WaitForRow(8, r => r.StartsWith("20  │", StringComparison.Ordinal), "the last record at the bottom");
+
+        File.AppendAllText(path, "21,name21,ci");   // no line break yet
+        long length = new FileInfo(path).Length;
+        v.Ui.WaitUntil(() => v.Columns.Index is { IsComplete: true } index && index.IndexedBytes == length
+            && index.RecordCount == 22, "the partial record indexed");
+        v.Ui.Pump();
+
+        Assert.StartsWith("20  │", v.Row(8), StringComparison.Ordinal);   // not shown while it may still change
+        v.WaitForStatus("row 13 / 20");
+
+        File.AppendAllText(path, "ty21\n");
+
+        v.WaitForRow(8, r => r == "21  │name…│city…", "the completed record");
+        v.WaitForStatus("/ 21");
+    }
+
+    [Fact]
+    public void LastLineWithoutLineBreak_Shown()
+    {
+        using var v = new Viewer(TempFile("id,name\n1,alpha\n2,beta", ".csv"));
+
+        v.WaitForRow(2, "2   │beta");   // a static file's last record needs no line break
+        v.WaitForStatus("row 1 / 2");
     }
 
     [Fact]

@@ -187,7 +187,7 @@ internal sealed class CsvColumnModel : IDisposable
         lock (_gate)
         {
             if (_disposed) return result;
-            long count = _rows.RowCount, top = EffectiveTop();
+            long count = RowCountCore(), top = EffectiveTop();
             for (long row = top; row < count && row < top + _height; row++)
             {
                 long record = _rows.DocumentLine(row);
@@ -256,7 +256,7 @@ internal sealed class CsvColumnModel : IDisposable
     {
         lock (_gate)
         {
-            long count = _rows.RowCount;
+            long count = RowCountCore();
             if (_pendingOffset >= 0) return -1;
             return count == 0 ? -1 : _rows.DocumentLine(EffectiveTop());
         }
@@ -336,7 +336,7 @@ internal sealed class CsvColumnModel : IDisposable
             old = _findCts;
             cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _findCts = cts;
-            long count = _rows.RowCount, top = EffectiveTop();
+            long count = RowCountCore(), top = EffectiveTop();
             if (_match is { } m && OnScreen(m.Record))
                 (fromRecord, fromColumn, fromChar) = (m.Record, m.Column, backward ? m.Start : m.Start + 1);
             else if (count == 0)
@@ -456,7 +456,7 @@ internal sealed class CsvColumnModel : IDisposable
         var segments = new List<StatusSegment>(4);
         lock (_gate)
         {
-            long count = _rows.RowCount;
+            long count = RowCountCore();
             long row = count == 0 ? 0 : EffectiveTop() + 1;
             segments.Add(new(string.Create(c, $"row {row:N0} / {count:N0}"), 8, true));
             if (!Index.IsComplete)
@@ -478,36 +478,42 @@ internal sealed class CsvColumnModel : IDisposable
     /// first screen was read whole.</summary>
     private void Read(List<long> records, bool header, long version)
     {
-        var read = new Dictionary<long, string[]>(records.Count);
-        string[]? names = null;
+        bool changed = false;
         try
         {
-            if (header) names = Cells(0);
+            var read = new Dictionary<long, string[]>(records.Count);
+            string[]? names = header ? Cells(0) : null;
             foreach (long record in records) read[record] = Cells(record);
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (version == Index.Version)
+                {
+                    if (_cellsVersion != version) _cells = [];
+                    _cellsVersion = version;
+                    foreach (var (record, cells) in read) _cells[record] = cells;
+                    if (names is not null) _header = names;
+                    Prune();
+                    if (!_widthsFixed) EstimateWidths();
+                }
+                _drawVersion++;
+                changed = true;
+            }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or ArgumentOutOfRangeException or UnauthorizedAccessException)
         {
             // Rebuilt, closed or unreadable meanwhile: the next change of the index or of the place reads again.
             Trace.WriteLine($"CsvColumnModel: read failed: {e.Message}");
-            lock (_gate) _reading = false;
-            return;
         }
-        lock (_gate)
+        catch (Exception e)
         {
-            _reading = false;
-            if (_disposed) return;
-            if (version == Index.Version)
-            {
-                if (_cellsVersion != version) _cells = [];
-                _cellsVersion = version;
-                foreach (var (record, cells) in read) _cells[record] = cells;
-                if (names is not null) _header = names;
-                Prune();
-                if (!_widthsFixed) EstimateWidths();
-            }
-            _drawVersion++;
+            Trace.WriteLine($"CsvColumnModel: read failed: {e}");
         }
-        RaiseChanged();   // the redraw asks for what is still missing
+        finally
+        {
+            lock (_gate) _reading = false;   // whatever happened: the next redraw may read again
+        }
+        if (changed) RaiseChanged();   // the redraw asks for what is still missing
     }
 
     private string[] Cells(long record) =>
@@ -518,7 +524,7 @@ internal sealed class CsvColumnModel : IDisposable
     private void Prune()
     {
         long top = EffectiveTop();
-        long first = _rows.DocumentLine(top), last = _rows.DocumentLine(Math.Min(_rows.RowCount - 1, top + _height - 1));
+        long first = _rows.DocumentLine(top), last = _rows.DocumentLine(Math.Min(RowCountCore() - 1, top + _height - 1));
         if (first < 0 || last < 0 || _cells.Count <= Math.Max(1, _height)) return;
         foreach (long record in _cells.Keys.ToList())
             if (record < first || record > last) _cells.Remove(record);
@@ -599,7 +605,7 @@ internal sealed class CsvColumnModel : IDisposable
     private (long Top, long Rows, int Columns) Shown()
     {
         long top = EffectiveTop();
-        return (top, Math.Clamp(_rows.RowCount - top, 0, _height), ColumnCountCore());
+        return (top, Math.Clamp(RowCountCore() - top, 0, _height), ColumnCountCore());
     }
 
     // ---- helpers (under _gate) ----
@@ -609,7 +615,16 @@ internal sealed class CsvColumnModel : IDisposable
 
     private int WidthOfCore(int column) => column < _widths.Length ? _widths[column] : CsvColumns.MinWidth;
 
-    private long MaxTop() => Math.Max(0, _rows.RowCount - Math.Max(1, _height));
+    /// <summary>Under _gate: data rows shown. While following, a last record whose end is not known yet (no line
+    /// break after it outside quotes) is held back until it is complete; otherwise every indexed record shows (as in
+    /// the Studio's grid: a static file's last line without a line break is a record).</summary>
+    private long RowCountCore()
+    {
+        long count = _rows.RowCount;
+        return _follow ? Math.Min(count, Math.Max(0, Index.ClosedRecordCount - (HasHeader ? 1 : 0))) : count;
+    }
+
+    private long MaxTop() => Math.Max(0, RowCountCore() - Math.Max(1, _height));
 
     private long EffectiveTop() => _follow ? MaxTop() : Math.Clamp(_top, 0, MaxTop());
 

@@ -111,6 +111,10 @@ public sealed class CsvRecordIndex : IDisposable
     /// <summary>Records indexed so far, the last one included even without a line break after it.</summary>
     public long RecordCount => Current.RecordCount;
 
+    /// <summary>Records whose end is known (a line break after them, outside quotes); the records after them, up to
+    /// <see cref="RecordCount"/>, were ended at the end of data and may still grow.</summary>
+    public long ClosedRecordCount => Current.Closed;
+
     /// <summary>Bytes covered by the indexed records (from 0, preamble included): the end of the last record.</summary>
     public long IndexedBytes => Current.IndexedBytes;
 
