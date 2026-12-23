@@ -1,3 +1,4 @@
+using LogLens.Core.Folding;
 using LogLens.Core.Viewing;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -183,6 +184,12 @@ public partial class SearchViewModel : ObservableObject
         HighlightColumn = null;
     }
 
+    /// <summary>Folded rows (<see cref="FoldingRowSource"/>): hidden lines are searched too, and the line of a hit is
+    /// revealed through this (its collapsed nodes expanded) before the match is selected; it returns the rows that show
+    /// the line now, or null when the reveal was cancelled. Null: hidden lines are skipped, as in the filtered view.
+    /// </summary>
+    internal Func<long, CancellationToken, Task<IRowSource?>>? Reveal { get; set; }
+
     /// <summary>Raised when the bar should take the keyboard focus (Ctrl+F).</summary>
     public event EventHandler? FocusRequested;
 
@@ -255,7 +262,18 @@ public partial class SearchViewModel : ObservableObject
             var reuse = _highlighterQuery == query ? Highlighter : null;
             // Not Task.Run(…, ct): the token source is disposed below only after the work stopped using it.
             var outcome = await Task.Run(() => SearchAsync(query, reuse, rows, fromLine, fromChar, backward, ct), CancellationToken.None);
-            if (ct.IsCancellationRequested || _rows() != rows || rows.Version != version) return;   // superseded
+            if (ct.IsCancellationRequested || _rows() != rows) return;   // superseded
+            if (rows is FoldingRowSource && Reveal is { } reveal && outcome.Hit is { } hit)
+            {
+                // Folded: the hit may be hidden, and the numbering may have changed meanwhile (line numbers did not).
+                var shown = await reveal(hit.Line, ct);
+                if (shown is null || ct.IsCancellationRequested || _rows() != shown) return;
+                long row = shown.RowOfLine(hit.Line);
+                if (row < 0 || shown.DocumentLine(row) != hit.Line) return;   // still hidden: the depths changed
+                Apply(outcome with { Row = row }, query, shown.Version);
+                return;
+            }
+            if (rows.Version != version) return;   // superseded
             Apply(outcome, query, version);
         });
     }
@@ -396,6 +414,7 @@ public partial class SearchViewModel : ObservableObject
         {
             var hit = await _engine.FindNextAsync(_doc, query, line, ch, backward, ct).ConfigureAwait(false);
             if (hit is not { } h) return null;
+            if (rows is FoldingRowSource && Reveal is not null) return (h, -1);   // revealed before it is selected
             long row = rows.RowOfLine(h.Line);
             if (row >= 0 && rows.DocumentLine(row) == h.Line) return (h, row);
             // The line is not shown: continue past it (forward: from the next line; backward: before its start).

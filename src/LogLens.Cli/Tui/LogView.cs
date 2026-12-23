@@ -1,4 +1,4 @@
-using System.Globalization;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting.Syntax;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
@@ -11,8 +11,11 @@ namespace LogLens.Cli.Tui;
 /// The log rows: draws <see cref="ViewerModel.VisibleRows"/> (never blocks; at most the display cap of each line),
 /// with the line-number gutter when <see cref="ViewerModel.ShowLineNumbers"/>, from
 /// <see cref="ViewerModel.LeftColumn"/> and cut at the right edge. The current match is drawn in reverse video, other
-/// matches of the current search underlined. Keeps the model's page size in step with its viewport; the mouse wheel
-/// scrolls. Holds no viewing state of its own.
+/// matches of the current search underlined. A view that folds (<see cref="ViewerModel.Depths"/>, the filter off) has a
+/// 2-cell marker column after the gutter (<c>▾ </c> on an expanded opening line, <c>▸ </c> on a collapsed one) and the
+/// summary of a collapsed node drawn dimmed after the line's text (<see cref="ViewerModel.FoldSuffixOf"/>; it is not
+/// part of the text). Keeps the model's page size in step with its viewport; the mouse wheel scrolls. Holds no viewing
+/// state of its own.
 /// </summary>
 internal sealed class LogView : View
 {
@@ -21,13 +24,24 @@ internal sealed class LogView : View
 
     private const int MinGutterDigits = 6;
 
+    /// <summary>Cells of the fold marker column, when the view folds.</summary>
+    public const int FoldColumnWidth = 2;
+
+    /// <summary>The fold marker and the collapsed node's summary of a drawn row.</summary>
+    private readonly record struct RowFold(FoldMarker Marker, string? Suffix);
+
     /// <summary>What a draw showed: when the model still gives the same, the view need not be drawn again.</summary>
     private sealed record Shown(IReadOnlyList<ViewerRow> Rows, int Left, (long Line, int Start, int Length)? Match, bool LineNumbers,
-        object? Query, int Width, int Height, ISyntaxColorizer? Colorizer, ColourDepth Depth, IReadOnlySet<long>? Errors)
+        object? Query, int Width, int Height, ISyntaxColorizer? Colorizer, ColourDepth Depth, IReadOnlySet<long>? Errors,
+        RowFold[]? Folds)
     {
         public bool SameAs(Shown other) =>
             Left == other.Left && Match == other.Match && LineNumbers == other.LineNumbers
-            && Equals(Query, other.Query) && ReferenceEquals(Colorizer, other.Colorizer) && Depth == other.Depth && ReferenceEquals(Errors, other.Errors) && Width == other.Width && Height == other.Height && SameRows(other.Rows);
+            && Equals(Query, other.Query) && ReferenceEquals(Colorizer, other.Colorizer) && Depth == other.Depth && ReferenceEquals(Errors, other.Errors) && Width == other.Width && Height == other.Height && SameRows(other.Rows)
+            && SameFolds(other.Folds);
+
+        private bool SameFolds(RowFold[]? folds) =>
+            Folds is null ? folds is null : folds is not null && Folds.AsSpan().SequenceEqual(folds);
 
         private bool SameRows(IReadOnlyList<ViewerRow> rows)
         {
@@ -46,6 +60,7 @@ internal sealed class LogView : View
 
     private ViewerModel _model;
     private readonly List<CellText.Glyph> _glyphs = [];
+    private readonly List<CellText.Glyph> _suffixGlyphs = [];
     private bool[] _marks = [];   // per char of the shown slice: inside a match of the current search
     private Shown? _shown;        // the last draw
     private ISyntaxColorizer? _colorizer;
@@ -97,8 +112,12 @@ internal sealed class LogView : View
         set { _depth = value; SetNeedsDraw(); }
     }
 
-    /// <summary>Columns of the text area: the viewport less the gutter.</summary>
-    public int TextWidth => Math.Max(0, Viewport.Width - GutterWidth(_model.VisibleRows()));
+    /// <summary>Columns of the text area: the viewport less the gutter and the fold marker column.</summary>
+    public int TextWidth => Math.Max(0, Viewport.Width - GutterWidth(_model.VisibleRows()) - FoldWidth());
+
+    /// <summary>The fold marker column's width: <see cref="FoldColumnWidth"/> when the view folds and the filter is off,
+    /// else 0.</summary>
+    private int FoldWidth() => _model.Depths is not null && !_model.IsFiltered ? FoldColumnWidth : 0;
 
     /// <summary>Draws so far (test seam: a status-only change must not redraw the rows).</summary>
     internal int DrawCount { get; private set; }
@@ -109,7 +128,24 @@ internal sealed class LogView : View
 
     private Shown Snapshot(IReadOnlyList<ViewerRow> rows) =>
         new(rows, _model.LeftColumn, _model.CurrentMatch, _model.ShowLineNumbers, _model.CurrentQuery,
-            Viewport.Width, Viewport.Height, _colorizer, Depth, _model.ErrorLines);
+            Viewport.Width, Viewport.Height, _colorizer, Depth, _model.ErrorLines, FoldsOf(rows));
+
+    /// <summary>The marker and summary of each row when the view folds (the filter off); null otherwise. Never blocks:
+    /// a depth read per row through the block cache, the summaries answer at once.</summary>
+    private RowFold[]? FoldsOf(IReadOnlyList<ViewerRow> rows)
+    {
+        if (FoldWidth() == 0) return null;
+        int n = Math.Min(rows.Count, Math.Max(0, Viewport.Height));
+        var folds = new RowFold[n];
+        for (int i = 0; i < n; i++)
+        {
+            long line = rows[i].Line;
+            if (line < 0) continue;
+            var marker = _model.MarkerOf(line);
+            folds[i] = new RowFold(marker, marker == FoldMarker.Collapsed ? _model.FoldSuffixOf(line) : null);
+        }
+        return folds;
+    }
 
     protected override bool OnDrawingContent(DrawContext? context)
     {
@@ -119,8 +155,11 @@ internal sealed class LogView : View
         _shown = Snapshot(rows);
         var match = _shown.Match;
         var errors = _shown.Errors;
+        var folds = _shown.Folds;
         int gutter = GutterWidth(rows), left = _shown.Left;
-        int width = Math.Max(0, Viewport.Width - gutter);
+        int textX = gutter + (folds is null ? 0 : FoldColumnWidth);   // where the text area starts
+        int width = Math.Max(0, Viewport.Width - textX);
+        var dim = DimAttribute(normal, _shown.Depth);
 
         var spans = ColourRows(rows, normal);
 
@@ -141,14 +180,25 @@ internal sealed class LogView : View
                     SetAttribute(normal);
                 }
             }
+            RowFold fold = folds is not null && y < folds.Length ? folds[y] : default;
+            if (folds is not null)
+            {
+                AddStr(gutter, y, fold.Marker switch
+                {
+                    FoldMarker.Expanded => "▾ ",
+                    FoldMarker.Collapsed => "▸ ",
+                    _ => "  ",
+                });
+            }
             // No gutter: an error line is drawn reversed (an empty one as one reversed cell).
             if (error && gutter == 0)
             {
                 SetAttribute(new Attribute(normal.Foreground, normal.Background, normal.Style | TextStyle.Reverse));
-                AddStr(0, y, " ");
+                AddStr(textX, y, " ");
             }
 
             CellText.Layout(row.Text, left, width, _glyphs);
+            if (fold.Suffix is { } suffix) DrawSuffix(row.Text, suffix, left, width, textX, y, dim);
             if (_glyphs.Count == 0) continue;
             (int Start, int Length)? currentHere = match is { } m && m.Line == row.Line && row.Line >= 0
                 ? (m.Start, m.Length) : null;
@@ -161,10 +211,29 @@ internal sealed class LogView : View
                 if (currentHere is { } c && Overlaps(g, c.Start, c.Length)) a = new Attribute(a.Foreground, a.Background, a.Style | TextStyle.Reverse);
                 else if (IsMarked(g, first)) a = new Attribute(a.Foreground, a.Background, a.Style | TextStyle.Underline);
                 SetAttribute(a);
-                AddStr(gutter + g.Column, y, g.Text);
+                AddStr(textX + g.Column, y, g.Text);
             }
         }
         return true;
+    }
+
+    /// <summary>Draws <paramref name="suffix"/> (a collapsed node's summary) right after the end of
+    /// <paramref name="text"/>, in the shown text columns <c>[left, left + width)</c> only.</summary>
+    private void DrawSuffix(string text, string suffix, int left, int width, int textX, int y, Attribute dim)
+    {
+        int start = CellText.ColumnOf(text, text.Length) - left;   // the suffix's first column, relative to the area
+        if (start >= width) return;
+        int skip = Math.Max(0, -start), at = Math.Max(0, start);
+        CellText.Layout(suffix, skip, width - at, _suffixGlyphs);
+        SetAttribute(dim);
+        foreach (var g in _suffixGlyphs) AddStr(textX + at + g.Column, y, g.Text);
+    }
+
+    /// <summary>The dimmed attribute of a summary: faint, in the comment colour when colours are on.</summary>
+    private static Attribute DimAttribute(Attribute normal, ColourDepth depth)
+    {
+        var colour = TuiPalette.For(TokenClass.Comment, depth, normal)?.Foreground ?? normal.Foreground;
+        return new Attribute(colour, normal.Background, normal.Style | TextStyle.Faint);
     }
 
     /// <summary>The attribute per visible row and span (null: no colouring): the visible rows only, in batches of

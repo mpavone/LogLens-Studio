@@ -204,9 +204,9 @@ public class FormatLinePaneTests
         using var v = new Viewer(TempFile("<r>" + items + "</r>\n", ".xml"));   // one source line
         v.Ui.Key(new Key('P'));
         v.Ui.WaitUntil(() => v.Window.IsFormatted, "the formatted view");
-        v.WaitForRowText(0, "<r>");
+        v.WaitForRowText(0, "▾ <r>");   // the fold marker column first
         v.Ui.Key(Key.CursorDown);
-        v.WaitForRow(0, r => r.StartsWith("  <i>", StringComparison.Ordinal), "the formatted line 2 on top");
+        v.WaitForRow(0, r => r.StartsWith("    <i>", StringComparison.Ordinal), "the formatted line 2 on top");
 
         v.Ui.Key(new Key('J'));
 
@@ -217,7 +217,7 @@ public class FormatLinePaneTests
 
         v.Ui.Key(Key.Esc);
 
-        v.WaitForRow(0, r => r.StartsWith("  <i>", StringComparison.Ordinal), "the formatted view again");
+        v.WaitForRow(0, r => r.StartsWith("    <i>", StringComparison.Ordinal), "the formatted view again");
         Assert.True(v.Window.IsFormatted);
     }
 
@@ -229,7 +229,7 @@ public class FormatLinePaneTests
         using var v = new Viewer(TempFile(sb.ToString(), ".jsonl"));
         v.Ui.Key(new Key('P'));
         v.Ui.WaitUntil(() => v.Window.IsFormatted, "the formatted view");
-        v.WaitForRowText(0, "{");
+        v.WaitForRowText(0, "▾ {");   // the fold marker column first
         v.Ui.Type("/<a>3<");
         v.Ui.Key(Key.Enter);
         v.Ui.WaitUntil(() => v.Window.Current.CurrentMatch is { } m && m.Line > 2, "the match in record 3");

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using LogLens.Core.Documents;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting;
 using LogLens.Core.Formatting.Syntax;
 using LogLens.Core.IO;
@@ -349,14 +350,20 @@ internal sealed partial class ViewerModel : IDisposable
     public async Task GoToDocumentLineAsync(long line, CancellationToken ct)
     {
         long stamp;
+        bool done = false;
         lock (_gate)
         {
             BeginCommand();
             stamp = _navStamp;
-            if (IndexReaches(line)) GoToLineCore(line);
-            else _waitingGoTo = true;
+            if (!IndexReaches(line)) _waitingGoTo = true;
+            else if (!NeedsReveal(Target(line)))
+            {
+                GoToLineCore(line);
+                done = true;
+            }
         }
         RaiseChanged();
+        if (done) return;
 
         try
         {
@@ -366,15 +373,19 @@ internal sealed partial class ViewerModel : IDisposable
                 lock (_gate)
                 {
                     if (stamp != _navStamp || _disposed) return;
-                    if (IndexReaches(line))
-                    {
-                        GoToLineCore(line);
-                        break;
-                    }
+                    if (IndexReaches(line)) break;
                     signal = _docSignal.Task;
                 }
                 await signal.WaitAsync(ct).ConfigureAwait(false);
             }
+            // Folded: the collapsed nodes that hide the line are expanded first.
+            if (!await RevealLineAsync(Target(line), () => stamp == _navStamp, ct).ConfigureAwait(false)) return;
+            lock (_gate)
+            {
+                if (stamp != _navStamp || _disposed) return;
+                GoToLineCore(line);
+            }
+            RaiseChanged();
         }
         finally
         {
@@ -574,6 +585,9 @@ internal sealed partial class ViewerModel : IDisposable
             _docSignal.TrySetResult();
         }
         DisposeSearches();
+        Action? folding;
+        lock (_gate) folding = DropFolding(keepDepths: false);
+        folding?.Invoke();
         _doc.Changed -= OnDocumentChanged;
         _rows.Changed -= OnBackgroundChange;
         _cache.LinesArrived -= OnBackgroundChange;
@@ -630,6 +644,9 @@ internal sealed partial class ViewerModel : IDisposable
     }
 
     private bool IndexReaches(long line) => line < _doc.LineCount || _doc.IsIndexComplete;
+
+    /// <summary>The line a go-to <paramref name="line"/> shows: clamped to the document.</summary>
+    private long Target(long line) => Math.Max(0, Math.Min(line, _doc.LineCount - 1));
 
     private void GoToLineCore(long line)
     {
@@ -839,7 +856,8 @@ internal sealed partial class ViewerModel : IDisposable
 
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
     {
-        Action? afterLock = null;
+        Action? afterLock = null, afterFolding = null;
+        IDepthSource? depths;
         lock (_gate)
         {
             if (_disposed) return;
@@ -847,6 +865,7 @@ internal sealed partial class ViewerModel : IDisposable
             {
                 case DocumentChangeKind.Reloaded or DocumentChangeKind.Rotated:
                     _notice = e.Kind == DocumentChangeKind.Reloaded ? ReloadedNotice : RotatedNotice;
+                    afterFolding = FoldingOnContentReplaced();
                     _carry = null;
                     afterLock = SearchesOnContentReplaced();
                     if (_endMode) GoToEndCore();
@@ -859,12 +878,23 @@ internal sealed partial class ViewerModel : IDisposable
             var signal = _docSignal;
             _docSignal = NewSignal();
             signal.TrySetResult();
+            depths = _depths;
         }
+        afterFolding?.Invoke();
         afterLock?.Invoke();
+        (depths as CopyDepthSource)?.Refresh();   // the copy grew: its depths may have too
         RaiseChanged();
     }
 
-    private void OnBackgroundChange(object? sender, EventArgs e) => RaiseChanged();
+    private void OnBackgroundChange(object? sender, EventArgs e)
+    {
+        if (sender is FoldingRowSource)
+        {
+            if (_gate.IsHeldByCurrentThread) return;   // a fold change under the lock: its command raises Changed
+            OnFoldRowsChanged();
+        }
+        RaiseChanged();
+    }
 
     private void RaiseChanged()
     {

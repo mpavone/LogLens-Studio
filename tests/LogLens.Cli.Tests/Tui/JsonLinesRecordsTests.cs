@@ -84,14 +84,14 @@ public class JsonLinesRecordsTests
     public void Gutter_SourceLineOnFirstRow_MarkerOnContinuation()
     {
         using var v = new Viewer(TempFile(Source()));
-        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*1 \{\s*$"), "source line 1 on the first row");
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*1 ▾ \{\s*$"), "source line 1 on the first row");
         v.WaitForRow(1, r => Regex.IsMatch(r, @"^\s*│ +""id"": 1,\s*$"), "a marker on the continuation row");
         // The next record's first row shows its source line.
         long next = v.Map.RangeOf(1).First;
         v.Ui.Key(new Key('j'));
         v.Ui.WaitUntil(() => v.Window.Current.TopLine == 1, "scrolled one row");
         Assert.True(next > 1);
-        v.Ui.WaitUntil(() => Enumerable.Range(0, 10).Any(r => Regex.IsMatch(v.Ui.Row(r), @"^\s*2 \{\s*$")), "source line 2 on a record's first row");
+        v.Ui.WaitUntil(() => Enumerable.Range(0, 10).Any(r => Regex.IsMatch(v.Ui.Row(r), @"^\s*2 ▾ \{\s*$")), "source line 2 on a record's first row");
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public class JsonLinesRecordsTests
         long expected = v.Map.FirstLineOfSourceLine(11);
         Assert.True(expected > 11);   // formatted lines, not source lines
         v.Ui.WaitUntil(() => v.Window.Current.TopLine == expected, "source line 12's record on top");
-        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*12 \{\s*$"), "label 12 on the first row");
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*12 ▾ \{\s*$"), "label 12 on the first row");
     }
 
     [Fact]
@@ -269,13 +269,13 @@ public class JsonLinesRecordsTests
         v.Ui.WaitUntil(() => v.Window.Current.CurrentMatch is not null, "a match");
         v.Ui.Type(":11");
         v.Ui.Key(Key.Enter);
-        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 \{\s*$"), "source line 11 on top");
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 ▾ \{\s*$"), "source line 11 on top");
         var oldCopy = v.Window.Formatted!.Session!.Copy;
 
         File.WriteAllText(path, after);   // rewritten in place: longer, other content
 
         WaitForRebuild(v, oldCopy);
-        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 \{\s*$"), "source line 11 still on top");
+        v.WaitForRow(0, r => Regex.IsMatch(r, @"^\s*11 ▾ \{\s*$"), "source line 11 still on top");
         v.Ui.WaitUntil(() => v.Ui.Screen().Contains("\"new\"", StringComparison.Ordinal), "the new content");
         Assert.False(v.Window.Current.Follow);
         Assert.Equal("tag", v.Window.Current.CaptureSearchState().Query?.Pattern);

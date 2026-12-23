@@ -15,7 +15,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        BuildFoldMenu();
         PlatformGestures.Apply(this, PlatformGestures.CommandModifiers);
+        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);   // the Ctrl+K, digit chord
+        Deactivated += (_, _) => _foldChord.Cancel();
         // Middle click on a tab header closes it.
         Tabs.AddHandler(PointerReleasedEvent, OnTabsPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
         ExitItem.Click += (_, _) => Close();
@@ -87,6 +90,46 @@ public partial class MainWindow : Window
         if (!open && column.Width.IsAbsolute && column.Width.Value > 0) _sidebarWidth = column.Width.Value;
         column.Width = new GridLength(open ? _sidebarWidth : 0);
         column.MinWidth = open ? 180 : 0;
+    }
+
+    /// <summary>The pending Ctrl+K of the Collapse to Level chord; cancelled when the window loses focus.</summary>
+    private readonly FoldChord _foldChord = new();
+
+    /// <summary>Tunnelling, before the focused control: the Ctrl+K, digit chord of View › Fold › Collapse to Level.</summary>
+    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        var tab = _vm?.SelectedTab;
+        bool canFold = _vm is { IsFormattedViewEnabled: true } && tab is { CanFold: true };
+        if (_foldChord.OnKeyDown(e.Key, e.KeyModifiers, PlatformGestures.CommandModifiers, canFold,
+                digit => tab!.CollapseToLevelCommand.Execute(digit)))
+            e.Handled = true;
+    }
+
+    /// <summary>View › Fold: Collapse, Expand, Collapse to Level 1–9 and Expand All, run on the selected tab. Their
+    /// gesture texts are shown in the headers: "Ctrl+K, 1" is a chord, and the bracket keys would read "Oem4".</summary>
+    private void BuildFoldMenu()
+    {
+        string command = PlatformGestures.CommandModifiers == KeyModifiers.Meta ? "Cmd" : "Ctrl";
+        var items = FoldMenu.Items;
+        items.Add(FoldItem("_Collapse", $"{command}+Shift+[ or {command}+Shift+-", () => _vm?.SelectedTab?.CollapseNodeCommand.Execute(null)));
+        items.Add(FoldItem("_Expand", $"{command}+Shift+] or {command}+Shift++", () => _vm?.SelectedTab?.ExpandNodeCommand.Execute(null)));
+        items.Add(new Separator());
+        for (int level = 1; level <= 9; level++)
+        {
+            int digit = level;
+            items.Add(FoldItem($"Collapse to Level _{digit}", $"{command}+K, {digit}",
+                () => _vm?.SelectedTab?.CollapseToLevelCommand.Execute(digit)));
+        }
+        items.Add(FoldItem("Expand _All", $"{command}+K, 0", () => _vm?.SelectedTab?.CollapseToLevelCommand.Execute(0)));
+    }
+
+    private static MenuItem FoldItem(string text, string gesture, Action run)
+    {
+        var gestureText = new TextBlock { Text = gesture, Margin = new Avalonia.Thickness(24, 0, 0, 0), Opacity = 0.7 };
+        DockPanel.SetDock(gestureText, Dock.Right);
+        var item = new MenuItem { Header = new DockPanel { Children = { gestureText, new Avalonia.Controls.Primitives.AccessText { Text = text } } } };
+        item.Click += (_, _) => run();
+        return item;
     }
 
     /// <summary>File › Open Recent: one item per recent file (its path), or a disabled "(none)".</summary>

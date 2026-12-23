@@ -108,6 +108,7 @@ public partial class DocumentViewModel
         IsFormatted = true;
         session.Changed += OnSessionChanged;
         FormattedFrom.ContentReplaced += OnSourceReplaced;
+        StartCopyFolding(session);
         UpdateFormattedState();
     }
 
@@ -163,6 +164,7 @@ public partial class DocumentViewModel
     private void UpdateFormattedState()
     {
         if (Session is not { } session) return;
+        RefreshCopyDepths();   // the formatter may have ended: the depths are complete then
         Status.FormatLabel = session.HasComments ? WithCommentsLabel : StatusBarViewModel.LabelFor(Format);
         Status.Formatting = FormattingStatus(session);
         if (_recordBookmarks.Count != _bookmarks.Count) ShowRecordBookmarks();   // records formatted since

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
+using LogLens.Core.Folding;
 using LogLens.Core.Formatting;
 using LogLens.Core.Search;
 using LogLens.Core.Settings;
@@ -196,15 +197,38 @@ internal sealed partial class ViewerWindow
         ContinuePendingTop(resolve: true);
     }
 
-    /// <summary>A model over <paramref name="session"/>'s copy (as it is now) at the log area's size.</summary>
-    private ViewerModel CopyModel(FormattingSession session) =>
-        new(session.Copy, Math.Max(0, LogView.Viewport.Height), Math.Max(0, LogView.Viewport.Width))
+    /// <summary>A model over <paramref name="session"/>'s copy (as it is now) at the log area's size, folding over the
+    /// copy's ".depth" companion (nothing collapsed: a new copy starts unfolded).</summary>
+    private ViewerModel CopyModel(FormattingSession session)
+    {
+        var model = new ViewerModel(session.Copy, Math.Max(0, LogView.Viewport.Height), Math.Max(0, LogView.Viewport.Width))
         {
             DisplayName = Path.GetFileName(_source.Document.Path),
             Records = session.Records,
             FormattingEnded = () => session.StopReason is not null || session.Completion.IsCompleted || session.IsComplete,
             FollowsWith = session.Records is null ? null : _source.Document,   // JSON Lines: rotation is followed
         };
+        StartCopyFolding(model, session);
+        return model;
+    }
+
+    /// <summary>Folding of <paramref name="model"/> over its copy's ".depth" companion; none when the file cannot be
+    /// opened.</summary>
+    private static void StartCopyFolding(ViewerModel model, FormattingSession session)
+    {
+        bool follows = session.Records is not null;   // a JSON Lines session goes on following its source
+        var copy = model.Document;
+        try
+        {
+            model.StartFolding(new CopyDepthSource(copy.Path + ".depth", copy,
+                () => session.StopReason is not null || session.Completion.IsCompleted || (!follows && session.IsComplete)),
+                FoldKind.Closing);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // No depths: this view does not fold.
+        }
+    }
 
     /// <summary>JSON Lines: the record of <paramref name="sourceLine"/> goes on top once the copy has it (line 0 if it
     /// will not come; with <paramref name="clamp"/>, the last record when the line is past the records).</summary>
@@ -272,6 +296,7 @@ internal sealed partial class ViewerWindow
         _formatted = state;
         state.Updated += OnFormattedUpdated;
         LogView.Colorizer = _model.Colorizer;
+        _source.StartFolding(YamlDepthIndex.Start(_source.Document), FoldKind.Indented);
         state.Start();
     }
 
@@ -285,6 +310,7 @@ internal sealed partial class ViewerWindow
         {
             state.Updated -= OnFormattedUpdated;
             state.Detach();   // YAML: the source model loses its colours and marks
+            _source.StopFolding();   // and its folding
             _formatted = null;
             _model.Notice = null;   // e.g. the last E's error text
             LogView.Colorizer = _model.Colorizer;
@@ -583,7 +609,11 @@ internal sealed partial class ViewerWindow
 
     // ---- the awaited top line ----
 
-    private void OnFormattedUpdated() => ContinuePendingTop(resolve: true);
+    private void OnFormattedUpdated()
+    {
+        _formatted?.Shown.RefreshFoldDepths();   // the formatter may have written more depths, or ended
+        ContinuePendingTop(resolve: true);
+    }
 
     /// <summary>UI thread, on every change of the shown model: the formatted view looks for new error lines and for the
     /// awaited top line.</summary>

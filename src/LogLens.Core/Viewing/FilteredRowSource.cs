@@ -24,7 +24,11 @@ public sealed class FilteredRowSource : IRowSource
     private long _count;                        // published rows
     private long _last = -1;                    // writer only: the last appended line
 
-    public FilteredRowSource() => Version = -Interlocked.Increment(ref s_lastVersion);
+    public FilteredRowSource() => Version = NextVersion();
+
+    /// <summary>A new negative version, never handed out before, shared by the row sources that number their rows on
+    /// their own (a filter, a folding), so that a swap from one to another always changes the version.</summary>
+    internal static long NextVersion() => -Interlocked.Increment(ref s_lastVersion);
 
     /// <param name="matchingLines">0-based document lines, strictly increasing.</param>
     public FilteredRowSource(IReadOnlyList<long> matchingLines) : this()

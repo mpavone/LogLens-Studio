@@ -23,6 +23,8 @@ public sealed class ExportException(string message) : Exception(message);
 /// over the target when complete. Cancellation, an I/O error or a change of the rows (reload, rotation, another
 /// filter: <see cref="IRowSource.Version"/> or the document generation) deletes the temporary file and leaves the
 /// target untouched. The open document itself is never a valid target (compared as full paths).
+/// Folded rows are written as the contiguous lines they stand for, as copy takes them
+/// (<see cref="SelectionText.Unfold"/>): a collapsed row writes its whole node.
 /// </summary>
 public static class ExportService
 {
@@ -71,6 +73,7 @@ public static class ExportService
     {
         Func<long> generation = doc is LogDocument ld ? () => ld.Generation : static () => 0;
         long gen = generation();
+        rows = SelectionText.Unfold(doc, rows, ref start, ref end);   // folded rows: the lines they stand for, as copy
         if (rows.Version != version) throw new ExportException(ChangedMessage);
         var (temp, stream) = CreateTemp(target);
         try

@@ -327,6 +327,35 @@ reformatted: the YAML view is the **same tab and the same text**, with colours a
   the check at once. The file is never written, locked or copied.
 - With **View › Enable Formatted View** off, none of this is available.
 
+### Expand and collapse (folding)
+
+In the formatted view of JSON, JSON Lines and XML, and in the YAML view, a line that opens a block (an object, an
+array, an element, a YAML key with children) has a marker in the gutter: `▾` when the block is expanded and `▸` when it
+is collapsed. A collapsed block takes one line. There is no folding in the CSV grid or in the plain view, and none
+while **View › Enable Formatted View** is off.
+
+- **Click the marker** to collapse or expand that block.
+- **Collapse** (Ctrl+Shift+[ or Ctrl+Shift+-, also the numpad minus) collapses the block that contains the caret line;
+  **Expand** (Ctrl+Shift+] or Ctrl+Shift++, also the numpad plus) expands it. The second key of each pair is for
+  keyboard layouts where `[` and `]` need other keys (for example Italian).
+- **View › Fold** has Collapse, Expand, **Collapse to Level 1…9** (Ctrl+K, then 1…9) and **Expand All** (Ctrl+K, then 0).
+  Level 1 shows only the top level (in JSON Lines, one line per record); level 2 shows the second level as well, and
+  so on. Expand All opens everything.
+- A collapsed line ends with a **summary**: `"items": [ … 1,204 items ],` for an array, `{ … 3 keys }` for an object,
+  `<order id="42"> … </order>` for XML, `key: … (12 lines)` for YAML. While the end of a very large block is still
+  being found the summary shows its progress (`… 42%`). The summary is not part of the text: it is not selected,
+  copied or searched.
+- **Search, Go to Line, Go › Next Format Error (F8) and the next bookmark** open the collapsed blocks that contain
+  their target, so the line you asked for is always shown.
+- **Filter and folding do not mix.** While the filtered view is on, its lines are shown and nothing is folded; when you
+  turn the filter off, the folding comes back as it was.
+- **Copy** of a collapsed line copies the whole block, not only the line you see (the 64 MB copy limit applies, and
+  Export is offered when the block is bigger); a selection inside the line's own text copies just that text.
+  **Export** of the view writes all the lines, collapsed or not.
+- Lines hidden by a collapsed block leave a **gap in the line numbers**.
+- The folding is reset when the formatted copy is rebuilt (JSON Lines restart, **View › Reformat**) or when a YAML
+  file is reloaded or rotated.
+
 ### Temporary copies, space and limits
 
 - The formatted text is written to a **temporary copy** in the cache directory: `%LOCALAPPDATA%\LogLens\formatted`

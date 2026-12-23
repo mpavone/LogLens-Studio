@@ -1,3 +1,4 @@
+using LogLens.Core.Folding;
 using LogLens.Core.Viewing;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -66,7 +67,7 @@ public partial class DocumentViewModel
     private Task<bool> GoTo(long line, int matchStart, int matchLength)
     {
         CancelGoToLine();
-        if (line < Document.LineCount || IndexComplete) return Task.FromResult(GoToDocumentLine(line, matchStart, matchLength));
+        if (line < Document.LineCount || IndexComplete) return GoToShownLine(line, matchStart, matchLength);
         var pending = new PendingGoTo(line, matchStart, matchLength);
         _pendingGoTo = pending;
         Status.Navigation = WaitingForIndexNotice;
@@ -90,7 +91,29 @@ public partial class DocumentViewModel
         if (pending.RecordSourceLine >= 0 && !ContinueRecordGoTo(pending)) return;
         if (pending.Line >= Document.LineCount && (!IndexComplete || pending.AwaitCopy)) return;
         _pendingGoTo = null;
-        pending.Done.TrySetResult(GoToDocumentLine(pending.Line, pending.MatchStart, pending.MatchLength));
+        _ = CompleteGoToAsync(pending);
+    }
+
+    private async Task CompleteGoToAsync(PendingGoTo pending) =>
+        pending.Done.TrySetResult(await GoToShownLine(pending.Line, pending.MatchStart, pending.MatchLength));
+
+    /// <summary><see cref="GoToDocumentLine"/>, after revealing the line when the folded rows hide it (its collapsed
+    /// ancestors are expanded first); false when the reveal was cancelled.</summary>
+    private Task<bool> GoToShownLine(long line, int matchStart, int matchLength)
+    {
+        long lines = Document.LineCount;
+        if (Rows is FoldingRowSource folding && lines > 0)
+        {
+            long target = Math.Min(line, lines - 1);
+            if (!IsShown(folding, target)) return RevealAndGoAsync(target, line, matchStart, matchLength);
+        }
+        return Task.FromResult(GoToDocumentLine(line, matchStart, matchLength));
+    }
+
+    private async Task<bool> RevealAndGoAsync(long target, long line, int matchStart, int matchLength)
+    {
+        if (await RevealLineAsync(target, CancellationToken.None) is null || IsDisposed) return false;
+        return GoToDocumentLine(line, matchStart, matchLength);
     }
 
     private bool GoToDocumentLine(long line, int matchStart = 0, int matchLength = 0)
@@ -143,9 +166,11 @@ public partial class DocumentViewModel
         long current = BookmarkOrigin(rows.DocumentLine(SelectionCaret.Row));
         // Bookmarks are few (set by hand): a scan is fine. Only bookmarks on shown lines are visited.
         long? first = null, next = null;
+        // The folded rows: every bookmark counts, a hidden one is revealed (its collapsed nodes expanded).
+        bool folded = rows is FoldingRowSource;
         foreach (long line in forward ? _bookmarks : _bookmarks.Reverse())
         {
-            if (!IsShown(rows, line)) continue;
+            if (!folded && !IsShown(rows, line)) continue;
             first ??= line;
             if (next is null && (forward ? line > current : line < current)) next = line;
         }
@@ -155,6 +180,11 @@ public partial class DocumentViewModel
             return;
         }
         long target = next ?? first.Value;   // wraps
+        if (folded)
+        {
+            _ = GoTo(target, 0, 0);
+            return;
+        }
         long row = rows.RowOfLine(target);
         SelectCentered(new TextPosition(row, 0), new TextPosition(row, 0));
     }

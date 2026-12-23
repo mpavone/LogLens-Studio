@@ -1,5 +1,6 @@
 using LogLens.Core.Csv;
 using LogLens.Core.Documents;
+using LogLens.Core.Folding;
 using LogLens.Gui.TextView;
 
 namespace LogLens.Gui.ViewModels;
@@ -48,10 +49,17 @@ public partial class DocumentViewModel
         return a < c ? (a, c, _rowsVersion) : (c, a, _rowsVersion);
     }
 
-    /// <summary>What File › Export… writes: the selection, else (filtered view) every filtered row; null when neither.</summary>
+    /// <summary>What File › Export… writes: the selection, else (filtered view) every filtered row, else (folded view)
+    /// every line of the document, collapsed or not (numbered by the document rows); null when none of these.</summary>
     internal (TextPosition Start, TextPosition End, long Version)? ExportRange()
     {
         if (SelectionRange() is { } selection) return selection;
+        if (Rows is FoldingRowSource)
+        {
+            long lines = _documentRows.RowCount;
+            return lines == 0 ? null
+                : (new TextPosition(0, 0), new TextPosition(lines - 1, TextPosition.LineEnd), _documentRows.Version);
+        }
         if (!FilterEnabled || Rows.RowCount == 0) return null;
         return (new TextPosition(0, 0), new TextPosition(Rows.RowCount - 1, TextPosition.LineEnd), Rows.Version);
     }
@@ -90,9 +98,13 @@ public partial class DocumentViewModel
     /// to <paramref name="target"/>; throws as <see cref="ExportService"/> (an <see cref="ExportException"/> also when
     /// an export already runs).</summary>
     /// <returns>The number of lines written.</returns>
-    internal Task<long> ExportAsync(TextPosition start, TextPosition end, long version, string target) =>
-        RunExportAsync((doc, progress, ct) => ExportService.ExportAsync(doc, Rows, version, start, end, target,
+    /// <remarks>The whole folded view (<see cref="ExportRange"/>) is numbered by the document rows.</remarks>
+    internal Task<long> ExportAsync(TextPosition start, TextPosition end, long version, string target)
+    {
+        var rows = Rows is FoldingRowSource && version == _documentRows.Version ? _documentRows : Rows;
+        return RunExportAsync((doc, progress, ct) => ExportService.ExportAsync(doc, rows, version, start, end, target,
             progress, ct, wrapStream: ExportStreamWrapper));
+    }
 
     private async Task<long> RunExportAsync(Func<ITextDocument, IProgress<double>, CancellationToken, Task<long>> start)
     {

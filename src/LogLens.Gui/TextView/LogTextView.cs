@@ -184,8 +184,13 @@ public sealed partial class LogTextView : Control
     /// the widest label drawn so far (it never shrinks while scrolling).</summary>
     internal int GutterChars => LineLabels is null ? GutterDigits : Math.Max(1, _maxLabelChars);
 
-    /// <summary>Gutter width: the gutter text plus one average char of padding on each side; 0 when hidden.</summary>
-    internal double GutterWidth => ShowLineNumbers ? (GutterChars + 2) * CharWidth : 0;
+    /// <summary>Width of the line numbers: the gutter text plus one average char of padding on each side; 0 when
+    /// hidden.</summary>
+    internal double LineNumbersWidth => ShowLineNumbers ? (GutterChars + 2) * CharWidth : 0;
+
+    /// <summary>Gutter width (where the text starts): the line numbers, then the fold column
+    /// (<see cref="FoldColumnWidth"/>); 0 when both are absent.</summary>
+    internal double GutterWidth => LineNumbersWidth + FoldColumnWidth;
 
     /// <summary>First of <see cref="DefaultFontNames"/> among <paramref name="installed"/> (case-insensitive),
     /// else <c>monospace</c>.</summary>
@@ -231,6 +236,11 @@ public sealed partial class LogTextView : Control
             }
             InvalidateVisual();
         }
+        else if (change.Property == FoldDepthsProperty || change.Property == FoldRowsProperty
+                 || change.Property == FoldSummariesProperty)
+        {
+            OnFoldPropertyChanged(change);
+        }
         else if (change.Property == HighlighterProperty || change.Property == BookmarksProperty
                  || change.Property == ErrorMarksProperty)
         {
@@ -243,6 +253,7 @@ public sealed partial class LogTextView : Control
         base.OnAttachedToVisualTree(e);
         _attached = true;
         Subscribe();
+        SubscribeFolding();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -252,6 +263,8 @@ public sealed partial class LogTextView : Control
         _blinkTimer?.Stop();
         CancelCopy();
         Unsubscribe();
+        UnsubscribeFolding();
+        ClearFoldLayouts();
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -307,6 +320,9 @@ public sealed partial class LogTextView : Control
         var highlighter = Highlighter;
         var bookmarks = Bookmarks;
         var errorMarks = ErrorMarks;
+        bool folds = FoldDepths is not null;
+        double numbers = Math.Max(0, gutter - FoldColumnWidth);   // the line numbers' part of the gutter
+        BeginFoldFrame(s);
         using (context.PushClip(new Rect(0, 0, _textRect.Right, _textRect.Height)))
         {
             for (int i = 0; i < rendered; i++)
@@ -337,7 +353,6 @@ public sealed partial class LogTextView : Control
                     }
                 }
                 textRows++;
-                widest = Math.Max(widest, shaped.Width);
                 maxLine = Math.Max(maxLine, line.DocumentLine + 1);
                 maxLabel = Math.Max(maxLabel, shaped.GutterText.Length);
                 double y = i * s.LineHeight;
@@ -348,13 +363,14 @@ public sealed partial class LogTextView : Control
                     DrawSelection(context, row, shaped, y, s.LineHeight);
                     DrawText(context, row, shaped, y, s.LineHeight, highlighted);
                 }
-                if (gutter > 0)
+                widest = Math.Max(widest, folds ? DrawFold(context, s, row, line.DocumentLine, shaped, y) : shaped.Width);
+                if (numbers > 0)
                     shaped.LineNumber.Draw(context,
-                        new Point(gutter - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
+                        new Point(numbers - s.CharWidth - shaped.LineNumber.WidthIncludingTrailingWhitespace, y));
                 if (bookmarks is not null && bookmarks.Contains(line.DocumentLine))
-                    DrawBookmark(context, y, s.LineHeight, s.CharWidth, gutter);
+                    DrawBookmark(context, y, s.LineHeight, s.CharWidth, numbers);
                 if (errorMarks is not null && errorMarks.ContainsKey(line.DocumentLine))
-                    DrawErrorMark(context, y, s.LineHeight, s.CharWidth, gutter);
+                    DrawErrorMark(context, y, s.LineHeight, s.CharWidth, numbers);
             }
             using (context.PushClip(_textRect))
                 DrawCaret(context, s.Foreground);
@@ -380,6 +396,7 @@ public sealed partial class LogTextView : Control
     {
         base.OnPointerPressed(e);
         Focus();
+        if (HandleFoldClick(e)) return;   // a marker: the caret stays
         HandlePointerPressed(e);
     }
 
@@ -473,6 +490,16 @@ public sealed partial class LogTextView : Control
         RetryPendingReveal();
         InvalidateVisual();
         LinesRefreshed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The row source renumbered itself in place (the same <see cref="Rows"/>, a new
+    /// <see cref="IRowSource.Version"/>: a fold change): takes the new numbering now rather than on the posted refresh,
+    /// so that a selection set right after is in the numbering the view uses (the refresh would reset it).</summary>
+    internal void SyncRowsNow()
+    {
+        if (_lines is null) return;
+        if (SyncRows()) Prefetch();
+        InvalidateVisual();
     }
 
     /// <summary>Raised on the UI thread after lines fetched in the background (or new rows) were taken in.</summary>

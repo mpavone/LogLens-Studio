@@ -1,3 +1,4 @@
+using LogLens.Core.Folding;
 using LogLens.Core.Viewing;
 using System.Globalization;
 using Avalonia.Threading;
@@ -244,6 +245,10 @@ public partial class FindAllViewModel : ObservableObject
         Summary = summary;
     }
 
+    /// <summary>Folded rows (<see cref="FoldingRowSource"/>): reveals a line (its collapsed nodes expanded) and returns
+    /// the rows that show it now, or null when the reveal was cancelled; see <see cref="ActivateAsync"/>.</summary>
+    internal Func<long, CancellationToken, Task<IRowSource?>>? Reveal { get; set; }
+
     /// <summary>Selects the first hit of <paramref name="item"/>'s line in the main view and centers it (the line is
     /// read on the thread pool). Does nothing when the rows shown no longer contain the line.</summary>
     public async Task ActivateAsync(FindAllItem item)
@@ -268,6 +273,12 @@ public partial class FindAllViewModel : ObservableObject
         }
         if (_run != run) return;   // results replaced meanwhile
         var rows = _rows();
+        if (rows is FoldingRowSource && Reveal is { } reveal)
+        {
+            // A line inside collapsed nodes: they are expanded first.
+            if (await reveal(line, CancellationToken.None) is not { } shown || _run != run) return;
+            rows = shown;
+        }
         long row = rows.RowOfLine(line);
         if (row < 0 || rows.DocumentLine(row) != line) return;
         _select(new TextPosition(row, hit.Start), new TextPosition(row, hit.End));

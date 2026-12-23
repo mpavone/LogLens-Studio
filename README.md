@@ -79,6 +79,9 @@ start again from the new beginning of the file).
 - Copy and export (selection or filtered lines) without loading the file.
 - **Formatted view**: JSON, JSON Lines and XML shown indented and coloured, on files of any size, with
   whole records for JSON Lines and **Format Line** for a JSON or XML payload inside a log line.
+- **Expand and collapse** in the formatted and YAML views: `▾` / `▸` markers (click, or Ctrl+Shift+[ and
+  Ctrl+Shift+], View › Fold for levels 1 to 9), a summary such as `{ … 3 keys }` on a collapsed line; search, go to
+  line and F8 open the blocks they need.
 - **YAML view**: YAML files coloured in the same tab, with a background syntax check (red gutter marks, F8 to the
   next error), on files of any size.
 - **CSV grid**: CSV and TSV files as a table (dialect bar, search, filter, go to row and column, export), on files
@@ -95,7 +98,8 @@ start again from the new beginning of the file).
   `loglens <file>` still prints the file.
 - **Formatted view in the terminal** (`P` in the viewer, or `loglens view -P <file>`): JSON, JSON Lines and XML
   indented and coloured, YAML coloured and syntax-checked, on files of any size (whole records for JSON Lines),
-  CSV and TSV as a column view, and `J` to format the JSON or XML payload inside a log line.
+  CSV and TSV as a column view, and `J` to format the JSON or XML payload inside a log line. `-` and `+` collapse
+  and expand the node at the top, `z` then 1-9 collapses to a level, `z 0` expands all.
 - **`loglens format <file>`**: prints JSON, JSON Lines, YAML, XML, CSV or TSV formatted, streaming with bounded
   memory (`--as`, `--indent`, `--line N`); `loglens stats` shows the detected format.
 - Read-only: it never writes to the files it reads.
@@ -122,6 +126,10 @@ The terminal viewer (headless, 80x24 screen) draws its first screen in about 5 m
 shows the end of a 10 GiB file in 3 ms while it is still being indexed; the whole `loglens view` process
 takes about 0.33 s to show its first screen under a pseudo-terminal, most of it start-up
 ([docs/perf/phase4.md](docs/perf/phase4.md)).
+
+Collapsing the root of a 1 GiB JSON file (37 million formatted lines) shows its first row in about 7 ms and
+finds the whole node in 0.12 s with 18 MB more memory; level 1 of a 1 GiB JSON Lines file takes 26 ms to the
+first screen ([docs/perf/phase5.md](docs/perf/phase5.md)).
 
 With the command-line tool on the 50 GiB log, `loglens head` prints in 0.07 s. Commands that need
 the whole line index (`stats`, `tail`, a range deep in the file) take about 38 s. A full `search` takes
@@ -202,7 +210,7 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 | 2 | Command-line tool `loglens` | Done |
 | 3 | Desktop viewer LogLens Studio | In progress |
 | 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
-| 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | In progress |
+| 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | Done |
 | 7 | Installers and self-contained executables | Planned |
 
 The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs/superpowers/specs/2026-12-09-loglens-design.md).

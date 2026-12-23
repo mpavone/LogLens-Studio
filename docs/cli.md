@@ -201,6 +201,8 @@ line are read, so a file with a line of many MB and no line break does not slow 
 | `J` | Format line: the JSON or XML payload of the top line (or of the current match line, when it is on the screen) in a full-screen pane |
 | `E` | Formatted view: go to the next format error |
 | `r` | Formatted view: rebuild after the source changed |
+| `-`  `+` | Collapse / expand the node at the top (formatted view) |
+| `z 1-9`  `z 0` | Collapse to level / expand all |
 | `Ctrl+C` | Stop a running search (or a go-to waiting for the index or for formatting); it never quits the viewer |
 | Mouse wheel | Scroll 3 lines |
 | `h`, `F1` | Help (any key closes it) |
@@ -249,6 +251,24 @@ Format errors (JSON, JSON Lines, XML) are marked in the text and counted in the 
 (`Format errors (N)`); `E` goes to the next one (`Format error at line N`, or `No format errors`). If the
 formatting cannot finish (for example not enough free disk space for the copy) the status line says
 `Formatted view incomplete: …` and what was formatted so far is shown.
+
+**Collapse and expand (formatted view).** In the formatted view of JSON, JSON Lines and XML, and in the YAML view
+(not the column view, not the plain view), nodes can be collapsed. A line that opens a node shows `▾` (expanded) or
+`▸` (collapsed) in front of it.
+
+- `-` collapses the node the top line belongs to (the line itself when it opens one) and puts its opening line at the
+  top; `+` expands the top line when it is collapsed.
+- `z` then a digit `1`-`9` collapses to that level; `z` `0` expands all. Level 1 shows only the top level (in JSON
+  Lines, one line per record); level 2 shows the second level as well, and so on.
+- A collapsed line ends with a summary: `"items": [ … 1,204 items ],` for an array, `{ … 3 keys }` for an object,
+  `<order id="42"> … </order>` for XML, `key: … (12 lines)` for YAML; `… 42%` while the end of a very large node
+  is still being found. The summary is not part of the text: it is not searched.
+- Search (`n`, `N`), go to line, `E` (next format error) and `Enter` in the Find all list (`L`) open the collapsed
+  nodes that contain the target. The filter (`&`) and folding do not mix: with the filter on, `-` `+` and `z` show
+  `Folding is not available while the filter is on`; leaving the filter brings the folding back.
+- Hidden lines leave a gap in the line numbers. The folding is reset when the formatted copy is rebuilt (`r`, a
+  JSON Lines restart) or when a YAML file is reloaded or rotated.
+- It needs `formattedView.enabled` (below): with `false` the keys do nothing.
 
 **Column view (CSV, TSV).** The file is shown as a table with a header row, columns aligned and cut with
 `…` at 40 characters (never wrapped), and the status line shows `row N / M`. A record with line breaks inside
