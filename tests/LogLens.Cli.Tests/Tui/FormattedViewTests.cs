@@ -212,6 +212,55 @@ public class FormattedViewTests
             && v.Ui.Row((int)(errorLine - ExpectedTop())).StartsWith("⚠ ", StringComparison.Ordinal), "the error line on top");
     }
 
+    /// <summary>Presses <c>E</c> and waits for the notice naming <paramref name="notice"/>.</summary>
+    private static void PressE(Viewer v, string notice)
+    {
+        v.Ui.Key(new Key('E'));
+        v.Ui.WaitUntil(() => v.Window.Current.Notice?.StartsWith(notice, StringComparison.Ordinal) == true, notice);
+    }
+
+    [Fact]
+    public void E_JsonLines_VisitsEachErrorOnTheLastPage_ThenWraps()
+    {
+        // Bad lines after the first 64 KiB (detected as JSON Lines): one early, two within the last screen.
+        static string Record(int i) => $"{{\"i\": {i}, \"pad\": \"{new string('x', 50)}\"}}\n";
+        string text = string.Concat(Enumerable.Range(0, 1200).Select(Record)) + "{bad 1\n"
+            + string.Concat(Enumerable.Range(0, 30).Select(Record)) + "{bad 2\n" + Record(1) + "{bad 3\n";
+        using var v = new Viewer(TempFile(text, ".jsonl"), height: 14);
+        v.Ui.Key(new Key('P'));
+        v.Ui.WaitUntil(() => v.Window.Current.ErrorLines is { Count: 3 }, "three error lines");
+        long[] errors = [.. v.Window.Current.ErrorLines!.Order()];
+        Assert.True(errors[2] - errors[1] < 13 && v.Window.Current.Document.LineCount - errors[1] <= 13,
+            $"errors {string.Join(", ", errors)} of {v.Window.Current.Document.LineCount} lines: the last two must share the last page");
+        string At(long line) => string.Format(System.Globalization.CultureInfo.InvariantCulture, ViewerModel.FormatErrorAtFormat, line + 1);
+
+        PressE(v, At(errors[0]));
+        Assert.Equal(errors[0], v.Window.Current.TopLine);
+        PressE(v, At(errors[1]));
+        PressE(v, At(errors[2]));   // the top did not move (last page): still the next one
+        PressE(v, At(errors[0]));   // wrapped
+        Assert.Equal(errors[0], v.Window.Current.TopLine);
+    }
+
+    [Fact]
+    public void E_Yaml_VisitsEachErrorOnTheLastPage_ThenWraps()
+    {
+        // Errors on lines 1, 23 and 25 (0-based) of 26; the last screen (4 rows) is lines 22-25.
+        string text = "a: 1\nb: : :\n" + string.Concat(Enumerable.Range(0, 20).Select(i => $"k{i}: {i}\n"))
+            + "---\ne: : :\n---\nf: : :\n";
+        using var v = new Viewer(TempFile(text, ".yaml"), height: 5);
+        v.Ui.Key(new Key('P'));
+        v.WaitForStatus("YAML errors (3)");
+
+        PressE(v, "YAML error at line 2,");
+        Assert.Equal(1, v.Source.TopLine);
+        PressE(v, "YAML error at line 24,");
+        Assert.Equal(22, v.Source.TopLine);   // the last page
+        PressE(v, "YAML error at line 26,");
+        PressE(v, "YAML error at line 2,");   // wrapped
+        Assert.Equal(1, v.Source.TopLine);
+    }
+
     [Fact]
     public void Pretty_OpensFormatted()
     {

@@ -34,6 +34,8 @@ internal sealed partial class ViewerWindow
     private long? _pendingLine;              // what it gave, waiting for the copy to have that line
     private long _pendingSourceLine;         // the source line it stands for
     private long? _pendingSourceOffset;      // and the source offset (JSON, XML)
+    private FormattedViewState? _lastErrorView;   // the view whose error line E visited last …
+    private long _lastErrorLine = -1;             // … and that line
 
     /// <summary>The formatted view is shown (JSON, JSON Lines, XML over a copy; YAML in place).</summary>
     internal bool IsFormatted => _formatted is not null;
@@ -294,13 +296,19 @@ internal sealed partial class ViewerWindow
         Observe(ShowFormattedAsync(line, offset, state.Shown.CaptureSearchState()));
     }
 
-    /// <summary><c>E</c>: the next format error line after the top line, wrapping around (JSON and XML: the next
-    /// "⚠ " line of the copy; YAML: the next error of the check).</summary>
+    /// <summary><c>E</c>: the next format error line, wrapping around (JSON, JSON Lines and XML: the next "⚠ " line
+    /// of the copy; YAML: the next error of the check). "Next" is after the error <c>E</c> visited last while that line
+    /// is still on screen (the last page keeps its top, so several errors can share one), else after the top line. The
+    /// notice names the line.</summary>
     private async Task NextFormatErrorAsync()
     {
         if (_formatted is not { } state) return;
         var model = state.Shown;
         long top = Math.Max(0, model.TopLine);
+        long after = top;   // the next error is on a line after this one
+        if (ReferenceEquals(_lastErrorView, state) && _lastErrorLine >= top && _lastErrorLine < top + Math.Max(1, model.Height))
+            after = _lastErrorLine;
+        var c = CultureInfo.InvariantCulture;
         if (state.Session is not { } session)
         {
             var errors = state.YamlErrors;
@@ -309,9 +317,10 @@ internal sealed partial class ViewerWindow
                 model.Notice = ViewerModel.NoFormatErrorsNotice;
                 return;
             }
-            var error = errors.FirstOrDefault(e => e.Line > top, errors[0]);
+            var error = errors.FirstOrDefault(e => e.Line > after, errors[0]);
+            Visited(state, error.Line);
             await model.GoToLineAsync(error.Line + 1, CancellationToken.None).ConfigureAwait(false);
-            model.Notice = string.Create(CultureInfo.InvariantCulture,
+            model.Notice = string.Create(c,
                 $"YAML error at line {error.Line + 1:N0}, column {error.Column + 1:N0}: {error.Message}");
             return;
         }
@@ -326,7 +335,7 @@ internal sealed partial class ViewerWindow
             var engine = new SearchEngine();
             var query = new SearchQuery("^⚠ ", SearchMode.Regex);
             var ct = _formattedCts.Token;
-            hit = await engine.FindNextAsync(model.Document, query, top + 1, 0, ct: ct).ConfigureAwait(false)
+            hit = await engine.FindNextAsync(model.Document, query, after + 1, 0, ct: ct).ConfigureAwait(false)
                   ?? await engine.FindNextAsync(model.Document, query, 0, 0, ct: ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or IOException)
@@ -338,7 +347,15 @@ internal sealed partial class ViewerWindow
             model.Notice = ViewerModel.NoFormatErrorsNotice;
             return;
         }
+        Visited(state, found.Line);
         await model.GoToLineAsync(found.Line + 1, CancellationToken.None).ConfigureAwait(false);
+        model.Notice = string.Format(c, ViewerModel.FormatErrorAtFormat, found.Line + 1);
+    }
+
+    private void Visited(FormattedViewState state, long line)
+    {
+        _lastErrorView = state;
+        Volatile.Write(ref _lastErrorLine, line);
     }
 
     // ---- the awaited top line ----

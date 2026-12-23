@@ -44,6 +44,9 @@ internal sealed partial class ViewerModel : IDisposable
     /// <summary><c>P</c> (and <c>-P</c>) on a file whose format is plain text.</summary>
     public const string NoFormatNotice = "No format detected";
 
+    /// <summary><c>E</c> on a JSON, JSON Lines or XML format error: its (formatted) line, 1-based.</summary>
+    public const string FormatErrorAtFormat = "Format error at line {0:N0}";
+
     /// <summary><c>E</c> without format errors.</summary>
     public const string NoFormatErrorsNotice = "No format errors";
 
