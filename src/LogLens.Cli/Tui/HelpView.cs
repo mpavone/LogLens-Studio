@@ -37,6 +37,7 @@ internal sealed class HelpView : View
     private static readonly string[] s_formattedKeys =
     [
         "  P                  formatted view on / off (JSON, JSON Lines, XML, YAML; CSV, TSV: columns)",
+        "  J                  format line: the JSON / XML of the top line (or of the match line)",
         "  E                  next format error",
         "  r                  reformat (after the source changed)",
     ];

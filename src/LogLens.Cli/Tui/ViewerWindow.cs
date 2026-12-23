@@ -33,6 +33,8 @@ internal sealed partial class ViewerWindow : Runnable
     private readonly FindAllList _list;
     private readonly HelpView _help;
     private readonly CsvColumnView _columnsView;
+    private readonly FormatLinePane _formatLine;
+    private int _formatLineGeneration;              // a pending J of an older generation does nothing
     private long _count = -1;                       // N typed before a command (N g); -1 when none
     private CancellationTokenSource? _goToCts;      // the go-to waiting for the index (Ctrl+C cancels it)
     private (long Line, int Start, int Length)? _revealed;   // the match last scrolled into view
@@ -57,8 +59,9 @@ internal sealed partial class ViewerWindow : Runnable
         _prompt = new PromptLine { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
         _list = new FindAllList(model, app) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         _columnsView = new CsvColumnView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(1) };
+        _formatLine = new FormatLinePane { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         _help = new HelpView(_settings.Enabled) { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        Add(LogView, _columnsView, _status, _prompt, _list, _help);
+        Add(LogView, _columnsView, _status, _prompt, _list, _formatLine, _help);
         _model.Changed += OnModelChanged;
     }
 
@@ -70,11 +73,24 @@ internal sealed partial class ViewerWindow : Runnable
     /// <summary>The status line (test seam).</summary>
     internal StatusLine Status => _status;
 
+    /// <summary>The format line pane (test seam).</summary>
+    internal FormatLinePane FormatLine => _formatLine;
+
     protected override bool OnKeyDown(Key key)
     {
         if (_help.IsOpen)
         {
             _help.Close();   // any key
+            return true;
+        }
+        if (_formatLine.IsOpen)
+        {
+            _formatLine.HandleKey(key);   // every key: the view under it does not move
+            if (!_formatLine.IsOpen)
+            {
+                LogView.SetNeedsDraw();
+                _status.SetNeedsDraw();
+            }
             return true;
         }
         if (_list.IsOpen) return ListKey(key);
@@ -142,10 +158,68 @@ internal sealed partial class ViewerWindow : Runnable
         if (_model.FindAllResults is not null) _list.Open();
     }
 
+    /// <summary><c>J</c>: the format line pane on the current match line when it is on screen, else on the top line
+    /// (of the view shown: the source's, or the formatted copy's). The whole line (up to the payload search's
+    /// <see cref="PayloadFormatter.MaxScanChars"/>) is read and formatted on the thread pool; without a payload a
+    /// notice says so. With the feature off, the same notice as <c>P</c>.</summary>
+    private void OpenFormatLine()
+    {
+        if (!_settings.Enabled)
+        {
+            _model.Notice = ViewerModel.FormattedOffNotice;
+            return;
+        }
+        var model = _model;
+        long line = FormatLineTarget(model);
+        if (line < 0)
+        {
+            model.Notice = FormatLinePane.NothingFoundNotice;
+            return;
+        }
+        Observe(OpenFormatLineAsync(model, line, new FormatOptions(_settings.Indent), ++_formatLineGeneration));
+    }
+
+    private static long FormatLineTarget(ViewerModel model)
+    {
+        var rows = model.VisibleRows();
+        if (model.CurrentMatch is { Line: >= 0 } match && rows.Any(r => r.Line == match.Line)) return match.Line;
+        foreach (var row in rows)
+            if (row.Line >= 0) return row.Line;
+        return -1;
+    }
+
+    private async Task OpenFormatLineAsync(ViewerModel model, long line, FormatOptions options, int generation)
+    {
+        var doc = model.Document;
+        FormattedPayload? payload;
+        try
+        {
+            payload = await Task.Run(() => doc.TryGetLine(line, out var text, PayloadFormatter.MaxScanChars)
+                ? PayloadFormatter.TryFormat(text.Text, options) : null).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            payload = null;   // the file changed or went away
+        }
+        await OnUiAsync(() =>
+        {
+            // Dropped when a newer J came, or the view changed or something else opened meanwhile.
+            if (generation != _formatLineGeneration || !ReferenceEquals(model, _model) || _columns is not null
+                || _help.IsOpen || _list.IsOpen || _prompt.IsOpen) return;
+            if (payload is null)
+            {
+                model.Notice = FormatLinePane.NothingFoundNotice;
+                return;
+            }
+            _formatLine.Depth = LogView.Depth;
+            _formatLine.Open(line, payload);
+        }).ConfigureAwait(false);
+    }
+
     /// <summary>Runs the command of a key outside prompts; false for keys without one.</summary>
     private bool Command(Key key, int ch, long count)
     {
-        if (ch is not ('P' or 'r' or '#' or 'h') || key.IsCtrl || key.IsAlt) ClearPendingTop();   // the user moved
+        if (ch is not ('P' or 'r' or '#' or 'h' or 'J') || key.IsCtrl || key.IsAlt) ClearPendingTop();   // the user moved
         if (_columns is { } columns) return ColumnCommand(columns, key, ch, count);
         if (key == Key.CursorDown || key == Key.Enter) _model.ScrollLines(1);
         else if (key == Key.CursorUp) _model.ScrollLines(-1);
@@ -181,6 +255,7 @@ internal sealed partial class ViewerWindow : Runnable
                 case 'F': _model.Follow = true; break;
                 case 'P': Observe(ToggleFormattedAsync()); break;
                 case 'E': Observe(NextFormatErrorAsync()); break;
+                case 'J': OpenFormatLine(); break;
                 case 'r': Reformat(); break;
                 case '#': _model.ShowLineNumbers = !_model.ShowLineNumbers; break;
                 case 'L': OpenList(); break;
