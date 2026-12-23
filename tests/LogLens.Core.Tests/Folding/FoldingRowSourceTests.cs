@@ -3,8 +3,14 @@ using LogLens.Core.Tests.TestSupport;
 
 namespace LogLens.Core.Tests.Folding;
 
+/// <summary>Runs <see cref="FoldingRowSourceTests"/> alone: its large tests measure process-wide memory, so they must
+/// not run beside other tests.</summary>
+[CollectionDefinition(nameof(FoldingRowSourceTests), DisableParallelization = true)]
+public sealed class FoldingRowSourceMemoryCollection;
+
 /// <summary>The rows of a folded view: collapsed nodes and levels over per-line depths, growth, state changes, and
 /// bounded memory on a 50-million-line depth file.</summary>
+[Collection(nameof(FoldingRowSourceTests))]
 public sealed class FoldingRowSourceTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
