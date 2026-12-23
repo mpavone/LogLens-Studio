@@ -93,6 +93,11 @@ start again from the new beginning of the file).
   scroll, go to line, search forward and backward, a filtered view of the matching lines, a find-all list,
   follow (`F`), `G` to the real end of a file that is still being indexed. It works over SSH; in a pipe
   `loglens <file>` still prints the file.
+- **Formatted view in the terminal** (`P` in the viewer, or `loglens view -P <file>`): JSON, JSON Lines, XML and
+  YAML indented and coloured on files of any size (whole records for JSON Lines), CSV and TSV as a column view, and
+  `J` to format the JSON or XML payload inside a log line.
+- **`loglens format <file>`**: prints JSON, JSON Lines, YAML, XML, CSV or TSV formatted, streaming with bounded
+  memory (`--as`, `--indent`, `--line N`); `loglens stats` shows the detected format.
 - Read-only: it never writes to the files it reads.
 
 See the guides: [LogLens Studio](docs/gui.md) and [the command-line tool and terminal viewer](docs/cli.md).
@@ -197,7 +202,7 @@ and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expect
 | 2 | Command-line tool `loglens` | Done |
 | 3 | Desktop viewer LogLens Studio | In progress |
 | 4 | Interactive terminal viewer (TUI) | Done (verified on Linux only) |
-| 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | Planned |
+| 5 | Formatted view (beautify): JSON, JSON Lines, YAML, XML, CSV grid, expand/collapse | In progress |
 | 7 | Installers and self-contained executables | Planned |
 
 The full design is in [docs/superpowers/specs/2026-12-09-loglens-design.md](docs/superpowers/specs/2026-12-09-loglens-design.md).

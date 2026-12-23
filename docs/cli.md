@@ -2,7 +2,8 @@
 
 `loglens` reads log files of any size (several GB included) from the command line without loading
 them into memory: it prints line ranges, the start or end of a file, follows a growing file (`tail -f`),
-searches (literal or regular expression) and reports file statistics. It is **read-only**: it never
+searches (literal or regular expression), reports file statistics and prints or shows JSON, JSON Lines, YAML,
+XML, CSV and TSV files formatted. It is **read-only**: it never
 writes to the files it reads.
 
 Who it is for: developers analysing logs locally, support staff receiving log files from customers,
@@ -75,6 +76,7 @@ Commands:
   tail <file>              Print the last lines of a file.
   search <pattern> <file>  Print the lines of files (or standard input) that match a pattern.
   stats <file>             Print statistics (size, lines, encoding, line endings, longest line) of files.
+  format <file>            Print a JSON, JSON Lines, YAML, XML, CSV or TSV file formatted. Exit 3 when the input has format errors (the output is still produced).
 ```
 
 `loglens <command> --help` describes each command. A mistake on the command line prints the problem
@@ -133,7 +135,7 @@ loglens: invalid line range '5-3' (expected N, N-M or N-)
 ### view, or just a file name: the terminal viewer
 
 ```
-loglens view [-N] <file>
+loglens view [-N] [-P] <file>
 loglens <file>
 ```
 
@@ -164,6 +166,7 @@ Options of `view` (global options work too, `loglens --lock detached app.log`):
 | Option | Effect |
 |---|---|
 | `-N`, `--line-numbers` | Show line numbers in a left column (the `#` key switches them on and off). |
+| `-P`, `--pretty` | Open directly in the formatted view (see "Formatted view" below). On a file with no detected format the plain view opens with the notice `No format detected`. |
 | `--lock <detached\|none>` | Read mode, as for the other commands (see "Read modes" below). |
 | `--encoding <name>` | Force the text encoding (see "Encodings" below). |
 
@@ -194,7 +197,11 @@ line are read, so a file with a line of many MB and no line break does not slow 
 | `L` | Find all: a full-screen list of the matching lines of the current search (`Enter` goes to a line, `q` or `Esc` closes the list) |
 | `F` | Follow the end of the file, like `tail -f` (any key stops it) |
 | `#` | Line numbers on / off |
-| `Ctrl+C` | Stop a running search (or a go-to waiting for the index); it never quits the viewer |
+| `P` | Formatted view on / off (JSON, JSON Lines, XML, YAML; on CSV and TSV the column view). Keeps your place. See "Formatted view" below |
+| `J` | Format line: the JSON or XML payload of the top line (or of the current match line, when it is on the screen) in a full-screen pane |
+| `E` | Formatted view: go to the next format error |
+| `r` | Formatted view: rebuild after the source changed |
+| `Ctrl+C` | Stop a running search (or a go-to waiting for the index or for formatting); it never quits the viewer |
 | Mouse wheel | Scroll 3 lines |
 | `h`, `F1` | Help (any key closes it) |
 | `q`, `Esc` | Quit |
@@ -216,7 +223,67 @@ unless the text has an upper-case letter ("smart case", like `less -i`). `Esc` o
   (in most terminals) to select with the terminal's own selection and copy as usual.
 - **Colours** follow the terminal's default foreground and background. The status line is in reverse
   video, the current match in reverse video and the other matches on the screen underlined, so a 16-colour
-  terminal is enough.
+  terminal is enough. Only the formatted view and the format line add syntax colours (see below).
+
+#### Formatted view
+
+`P` (or `-P` / `--pretty` on the command line) shows the file formatted, whatever its size: the viewer
+detects the format from the file name and content, formats it in the background into a private temporary
+copy (a JSON file of many GB shows its first formatted screen at once and the status line shows
+`Formatting N%`), and everything else (scrolling, search, go to line, filter, Find all, follow) works on the
+formatted text. `P` again returns to the source. The line at the top stays at the top: it is mapped between
+the two views (for JSON Lines, the record is kept; for CSV, the record), and search and filter text are kept
+for each view. The temporary copy is kept while the viewer runs (so toggling back and forth does not format again) and deleted when it ends; `formattedView.maxTempGiB` (below) limits
+its size.
+
+| Format | In the formatted view |
+|---|---|
+| JSON | Indented (2 or 4 spaces) and coloured. There is no follow: when the source changes the status line shows `Source changed — reformat` and `r` rebuilds the view. |
+| JSON Lines | One indented block per record. The gutter (`#`) shows the source line number on the first line of a record and a thin `│` on the continuation lines; the status shows `record N / M`; go to line *N* goes to *source* line N (while the formatter has not reached it yet the status shows `Waiting for formatting… (Ctrl+C to cancel)`); the filter keeps whole records; Find all gives one entry per matching record; follow works. A line that is not valid JSON is shown unchanged after a `⚠` error line. |
+| XML | As JSON: indented and coloured; no follow, `Source changed — reformat`, `r`. |
+| YAML | Not reformatted: the file stays as it is, with colours and a background syntax check (the status shows `Checking YAML N%`, then `YAML errors (N)`). |
+| CSV, TSV | The **column view**, see below. |
+
+Format errors (JSON, JSON Lines, XML) are marked in the text and counted in the status line
+(`Format errors (N)`); `E` goes to the next one (`Format error at line N`, or `No format errors`). If the
+formatting cannot finish (for example not enough free disk space for the copy) the status line says
+`Formatted view incomplete: …` and what was formatted so far is shown.
+
+**Column view (CSV, TSV).** The file is shown as a table with a header row, columns aligned and cut with
+`…` at 40 characters (never wrapped), and the status line shows `row N / M`. A record with line breaks inside
+a quoted cell is one row; the line breaks show as `↵`. `Left` / `Right` scroll by whole columns, `/` `?`
+`n` `N` search the cells, `:` or *N* `g` goes to row *N*, `F` follows, `P` returns to the source. The
+delimiter is detected (`,` `;` tab `|`). `&` shows `Filter is not available in the column view`, and `J` is
+ignored. While following, a last record that has no end yet is held back until it is complete.
+
+**Format line (`J`).** On any line of any file, `J` looks for a JSON or XML document inside the line
+(the longest one that parses, in the first 16 MiB of the line), for example `… payload {"id":1,…} done`,
+and shows it formatted and coloured in a full-screen pane titled `Line N — JSON` (or `XML`). In the
+formatted JSON Lines view the title shows the record's source line. `q` or `Esc` closes the pane; the
+scroll keys (`j` `k` `f` `b` `d` `u` `g` `G`, arrows, `Left` / `Right`) work in it. When the line has no
+payload the status line shows `No JSON or XML found on this line`.
+
+**Colours.** The formatted view and the format line are coloured token by token (keys, strings, numbers,
+literals, element and attribute names, comments, errors), only on the lines on the screen. With a terminal
+that supports true colour (`COLORTERM=truecolor` or `24bit`) the viewer uses the Studio's dark-theme
+colours; otherwise the 16 ANSI colours. There are no colours on a monochrome terminal or when the
+`NO_COLOR` environment variable is set (to any non-empty value). The plain view is never coloured.
+
+**Settings.** The `formattedView` section of `settings.json` is shared with LogLens Studio:
+
+```
+{ "formattedView": { "enabled": true, "indent": 2, "maxTempGiB": 0 } }
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Default `true`. With `false` the feature is off in the viewer: nothing is detected, `P`, `J` and `-P` show `Formatted view is off (settings: formattedView.enabled)` and the help screen does not list them. `loglens format` ignores it. |
+| `indent` | `2` (default) or `4` spaces per level (any other value gives 2). |
+| `maxTempGiB` | Most GiB the temporary formatted copy may take; `0` (default) means only the free disk space limits it. |
+
+`settings.json` is in the per-user configuration folder: `%APPDATA%\LogLens` on Windows,
+`~/Library/Application Support/LogLens` on macOS, and `$XDG_CONFIG_HOME/loglens` (or `~/.config/loglens`
+when `XDG_CONFIG_HOME` is not set) on Linux. A missing or unreadable file gives the defaults.
 
 #### Manual checks
 
@@ -409,13 +476,48 @@ With no file and a terminal as standard input, `search` stops with
 typed input. Standard input is always decoded as UTF-8 (a UTF-8 or UTF-16 byte-order mark is honoured
 and skipped), whatever the console code page or locale; `--encoding` applies to files only.
 
+### format: print a file formatted
+
+```
+loglens format <file> [--as json|jsonl|yaml|xml|csv|tsv] [--indent 2|4] [--line N]
+```
+
+Prints a JSON, JSON Lines, YAML, XML, CSV or TSV file formatted to standard output. It streams: memory stays
+bounded whatever the size of the file (a 1 GiB file needs about 60 MB), and output starts before the input has
+been read to the end, so `loglens format big.json | head` works and ends quietly when the reader goes away.
+The file is never modified. The `formattedView.enabled` setting does not apply here: it is an explicit
+command.
+
+| Option | Effect |
+|---|---|
+| `--as <format>` | The format: `json`, `jsonl`, `yaml`, `xml`, `csv` or `tsv`. Default: detected from the file name and content. For `csv` the delimiter is the detected one (`,` when the file does not look like CSV). |
+| `--indent <2\|4>` | Spaces per indentation level (default 2). |
+| `--line <N>` | Instead of the whole file, format the JSON or XML payload found on line *N* (1-based), as `J` does in the viewer. |
+| `--lock`, `--encoding` | As for the other commands. |
+
+What is printed:
+
+- **JSON, XML:** indented. **JSON Lines:** each record indented, records separated by a blank line.
+- **YAML:** printed unchanged; the file is checked for syntax errors meanwhile.
+- **CSV, TSV:** aligned columns (widths from the first 1,000 records).
+- **`--line N`:** the payload of that line only.
+
+Exit codes of `format` (see also "Exit codes" below):
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | No format detected (a plain text file without `--as`): `No format detected; use --as json\|jsonl\|yaml\|xml\|csv\|tsv`. |
+| 2 | The file cannot be opened (the usual open errors), or `--line` is past the end of the file. |
+| 3 | The input had format errors, or `--line` found no JSON or XML on the line. The output is still produced and the errors go to standard error with their positions (`JSON error at line N: …`; at most 1,000 are listed for JSON Lines, the rest is counted: `N more errors not listed`). For CSV or TSV: a record longer than 16 MiB was cut (warning on standard error). |
+
 ### stats: file statistics
 
 ```
 loglens stats <file>...
 ```
 
-Size, line count, encoding, line endings, longest line and how long indexing took. Accepts several
+Size, line count, encoding, line endings, longest line, the detected format and how long indexing took. Accepts several
 files and globs (each block is headed `==> name <==`).
 
 ```
@@ -426,6 +528,7 @@ Lines: 91273
 Encoding: UTF-8
 Line endings: LF
 Longest line: 141 bytes (line 37)
+Format: Text
 Indexing time: 16 ms
 
 $ loglens stats 'logs/*.log'
@@ -436,6 +539,7 @@ Lines: 9137
 Encoding: UTF-8
 Line endings: LF
 Longest line: 141 bytes (line 140)
+Format: Text
 Indexing time: 13 ms
 
 ==> logs/app-2.log <==
@@ -445,6 +549,7 @@ Lines: 9052
 Encoding: UTF-8
 Line endings: CRLF
 Longest line: 142 bytes (line 102)
+Format: Text
 Indexing time: 1 ms
 
 ==> logs/app-utf16.log <==
@@ -454,20 +559,24 @@ Lines: 4559
 Encoding: UTF-16 LE
 Line endings: LF
 Longest line: 282 bytes (line 200)
+Format: Text
 Indexing time: 1 ms
 ```
 
 Sizes use 1024-based units. The longest line's length is in bytes and includes its line break; an
 empty file shows `Longest line: none`.
 Line endings are `LF`, `CRLF`, `none` (no line break at all) or `mixed (N LF, M CRLF)`.
+`Format:` is `JSON`, `JSON Lines`, `YAML`, `XML`, `CSV (,)` (with its delimiter), `TSV` or `Text` (a log file or
+anything else); it is what `P` and `format` use.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success; for `search`, at least one line matched. |
-| 1 | `search` only: no line matched. |
+| 1 | `search`: no line matched. `format`: no format detected. |
 | 2 | Error (file not found, a directory, permission denied, locked, invalid option, range or pattern, unsupported encoding, output that cannot be written such as a full disk: `loglens: write error: No space left on device`). If any file failed, the exit code is 2 even if other files matched. |
+| 3 | `format` only: the input had format errors (the output is still produced). |
 | 130 | Cancelled with Ctrl+C (also while waiting for standard input). Exception: `tail -f`, whose normal end is Ctrl+C, exits with 0. A second Ctrl+C ends the process at once. |
 
 ```
