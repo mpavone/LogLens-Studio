@@ -4,7 +4,7 @@
 #
 #   ./install.sh               for the current user, no root needed: ~/.local/bin and ~/.local/share
 #   sudo ./install.sh --system for every user: /usr/local/bin and /usr/local/share
-#   ./install.sh --prefix DIR  programs in DIR/bin, desktop entry and icons in DIR/share
+#   ./install.sh --prefix DIR  programs in DIR/bin; desktop entry, icons and license in DIR/share
 #   ./install.sh --uninstall   removes what the same command without --uninstall installed
 #                              (combine with --system or --prefix DIR)
 set -eu
@@ -51,6 +51,8 @@ programs="loglens loglens-studio"
 sizes="16 24 32 48 64 128 256 512"
 apps="$datadir/applications"
 icons="$datadir/icons/hicolor"
+docs="$datadir/doc/loglens"
+notices="LICENSE THIRD-PARTY-NOTICES.txt"
 
 refresh_caches() {
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$apps" || true; fi
@@ -61,6 +63,8 @@ if [ "$uninstall" -eq 1 ]; then
   for p in $programs; do rm -f "$bindir/$p"; done
   rm -f "$apps/loglens-studio.desktop" "$icons/scalable/apps/loglens.svg"
   for s in $sizes; do rm -f "$icons/${s}x${s}/apps/loglens.png"; done
+  for n in $notices; do rm -f "$docs/$n"; done
+  rmdir "$docs" 2>/dev/null || true
   refresh_caches
   echo "LogLens removed from $bindir and $datadir"
   exit 0
@@ -87,6 +91,12 @@ for s in $sizes; do
 done
 mkdir -p "$icons/scalable/apps"
 cp "$here/share/icons/hicolor/scalable/apps/loglens.svg" "$icons/scalable/apps/loglens.svg"
+
+# The license of LogLens and of the software inside the programs.
+mkdir -p "$docs"
+for n in $notices; do
+  if [ -f "$here/$n" ]; then cp "$here/$n" "$docs/$n" && chmod 644 "$docs/$n"; fi
+done
 
 if [ "$mode" = user ]; then
   # Entries left by earlier names of the product (MLogPad) and of the GUI executable (loglens-gui).

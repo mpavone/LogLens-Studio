@@ -29,6 +29,14 @@ built from Linux, as self-contained single files (no .NET install needed):
 | `loglens-<version>-<platform>` | `loglens` and `loglens-studio`; on Linux also `install.sh`, the desktop entry and the icons (`share/`) |
 | `loggen-<version>-<platform>` | `loggen`, the test log generator |
 
+Every archive also holds `LICENSE` (MIT) and `THIRD-PARTY-NOTICES.txt`, the licenses of the software
+inside the programs; the Linux installer copies both to `share/doc/loglens`. When a package reference or
+the .NET version changes, regenerate the notices and commit them:
+
+```
+python3 build/third-party-notices.py
+```
+
 Platforms: `linux-x64`, `win-x64` (`.zip`), `osx-arm64` and `osx-x64` (`.tar.gz`). The scripts need
 `bash`, `tar`, `zip` and `sha256sum`.
 
