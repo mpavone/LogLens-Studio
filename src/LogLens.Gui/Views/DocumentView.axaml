@@ -48,6 +48,10 @@
             <MenuItem x:Name="GridCopyWithHeaderItem" Header="Copy with _Header" InputGesture="Ctrl+Shift+C" />
             <MenuItem Header="Select _All" InputGesture="Ctrl+A" Command="{Binding SelectAllCommand}" />
             <Separator />
+            <MenuItem x:Name="GridSortAscendingItem" Header="Sort _Ascending" />
+            <MenuItem x:Name="GridSortDescendingItem" Header="Sort _Descending" />
+            <MenuItem x:Name="GridClearSortItem" Header="C_lear Sort" />
+            <Separator />
             <MenuItem x:Name="GridExportSelectionItem" Header="_Export Selection…" />
           </ContextMenu>
         </grid:CsvGridView.ContextMenu>

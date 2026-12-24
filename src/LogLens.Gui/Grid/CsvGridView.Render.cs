@@ -163,13 +163,14 @@ public sealed partial class CsvGridView
     }
 
     /// <summary>The header text of <paramref name="column"/>: its name, a letter beyond the names (dim), or a letter
-    /// when there are no names; null outside the columns.</summary>
+    /// when there are no names, after ▲ or ▼ on the sort column; null outside the columns.</summary>
     private (string Text, CellStyle Style)? HeaderText(int column)
     {
         if ((uint)column >= (uint)_layout.Count) return null;
         var names = HeaderNames;
-        if (names is null) return (CsvColumns.Name(column), CellStyle.Header);
-        return column < names.Count ? (names[column], CellStyle.Header) : (CsvColumns.Name(column), CellStyle.Dim);
+        var (text, style) = names is null ? (CsvColumns.Name(column), CellStyle.Header)
+            : column < names.Count ? (names[column], CellStyle.Header) : (CsvColumns.Name(column), CellStyle.Dim);
+        return SortColumn == column ? ((SortDescending ? "▼ " : "▲ ") + text, style) : (text, style);
     }
 
     /// <summary>Why the row of <paramref name="record"/> is marked: malformed, or a field count other than the

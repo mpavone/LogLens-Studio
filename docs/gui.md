@@ -444,6 +444,24 @@ The bar above the grid sets how the file is read; the choices apply at once and 
   nearest shown one and says so. **Go › Go to Column…** (Ctrl+Shift+G) takes a header name, a column letter or the
   start of a name; if there is none, the status bar says *"No column named {text}"*.
 
+### Sort
+
+- **A click on a column header** sorts the rows by that column: ascending (the header shows **▲**), a second click
+  descending (**▼**), a third click goes back to the file order. The context menu of the grid has the same choices for
+  the caret's column: **Sort Ascending**, **Sort Descending** and **Clear Sort**.
+- A column whose non-empty cells are all numbers (as for the right alignment) is sorted by value; any other column as
+  text, ignoring upper and lower case. Empty cells come last in both directions, and rows with equal cells keep their
+  order. The first 64 characters of a cell are compared.
+- Sorting is available once the records are indexed (until then the dialect bar says *"Sorting is available once
+  the records are indexed"*). The sort runs in the background; the status bar shows *"Sorting {p}%"*, and Esc in the grid cancels it. The selected
+  record stays selected, and the row numbers on the left are still the data row numbers of the file.
+- With the filter shown, its rows are sorted. Changing or turning off the filter, or changing the dialect, goes back
+  to the file order: sort again then.
+- At most 2,000,000 rows are sorted (the dialect bar says *"Sorting is limited to 2,000,000 rows: filter the rows
+  first"*): on a larger file, filter first.
+- The sort is a snapshot: rows added later (a file still being indexed or followed, a find all still running) are not
+  in it until you sort again. Find next / previous (F3), copy and export follow the sorted order.
+
 ### Export
 
 **File › Export…** writes the records of the selection (a single selected cell exports its row), or all records of
@@ -574,7 +592,8 @@ highlighting rules) and editing.
 Current limitations:
 
 - C1 control characters (U+0080–U+009F) are not drawn visibly (C0 characters are).
-- The filtered view is a snapshot: in follow mode, newly appended matching lines are not added to it.
+- The filtered view is a snapshot: in follow mode, newly appended matching lines are not added to it. The sorted grid
+  is a snapshot as well, of at most 2,000,000 rows.
 - Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
   open file through a link is not detected as "the open document itself".
 

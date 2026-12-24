@@ -141,6 +141,12 @@ public sealed partial class CsvGridView
             e.Handled = true;
             return;
         }
+        if (HeaderColumnAt(p) is { } headerColumn)
+        {
+            if (e.ClickCount == 1) HeaderClicked?.Invoke(this, headerColumn);   // a double-click is one click
+            e.Handled = true;
+            return;
+        }
         if (!_cellRect.Contains(p) || CellAt(p) is not { } cell) return;
         MoveCaret(cell, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         _dragging = true;
@@ -220,6 +226,15 @@ public sealed partial class CsvGridView
         long row = Viewport.TopRow + (long)Math.Floor((p.Y - _cellRect.Y) / s.RowHeight);
         int column = _layout.ColumnAt(Math.Max(0, p.X - _cellRect.X + Viewport.HorizontalOffset));
         return Clamp(new GridPosition(row, column));
+    }
+
+    /// <summary>The column whose header is under <paramref name="p"/>, if any.</summary>
+    private int? HeaderColumnAt(Point p)
+    {
+        if (_layout.Count == 0 || p.Y < 0 || p.Y >= _cellRect.Y || p.X < _cellRect.X || p.X > _cellRect.Right) return null;
+        double x = p.X - _cellRect.X + Viewport.HorizontalOffset;
+        if (x >= _layout.Right(_layout.Count - 1)) return null;   // past the last column
+        return _layout.ColumnAt(x);
     }
 
     /// <summary>The column whose right border is under <paramref name="p"/> in the header row, if any.</summary>

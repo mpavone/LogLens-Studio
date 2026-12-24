@@ -314,10 +314,11 @@ public sealed class TextCommandsTests
             menu.Open(grid);
             Dispatcher.UIThread.RunJobs();
             var items = Items(menu);
-            Assert.Equal(["_Copy", "Copy with _Header", "Select _All", "_Export Selection…"], items.Select(i => i.Header as string));
+            Assert.Equal(["_Copy", "Copy with _Header", "Select _All", "Sort _Ascending", "Sort _Descending", "C_lear Sort",
+                "_Export Selection…"], items.Select(i => i.Header as string));
             Assert.Same(tab.CopyCommand, items[0].Command);
             Assert.Same(tab.SelectAllCommand, items[2].Command);
-            Assert.Same(main.ExportCommand, items[3].Command);
+            Assert.Same(main.ExportCommand, items[6].Command);
             Assert.True(items[0].Command!.CanExecute(null));
 
             var clipboard = TopLevel.GetTopLevel(grid)!.Clipboard!;
