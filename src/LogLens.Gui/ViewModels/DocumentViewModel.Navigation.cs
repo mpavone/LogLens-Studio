@@ -10,7 +10,8 @@ namespace LogLens.Gui.ViewModels;
 /// <summary>
 /// Go to line and bookmarks of a tab. Both work on document lines: in the filtered view a go-to lands on the nearest
 /// shown line (at or after the line asked, else the last shown one) and says so; the bookmark keys visit the bookmarks
-/// whose lines are shown. Bookmarks live in memory, per tab, and are cleared by a reload or rotation. A JSON Lines
+/// whose lines are shown. Bookmarks belong to the tab and are cleared by a reload or rotation; the main window keeps
+/// those of the plain view in the settings for the next start. A JSON Lines
 /// formatted view goes to and bookmarks records (see DocumentViewModel.Records.cs).
 /// </summary>
 public partial class DocumentViewModel
@@ -193,6 +194,17 @@ public partial class DocumentViewModel
     {
         long row = rows.RowOfLine(line);
         return row >= 0 && rows.DocumentLine(row) == line;
+    }
+
+    /// <summary>Gives a plain tab without bookmarks the bookmarks saved for its file (the next start). False when the tab
+    /// is a formatted view, disposed, or got bookmarks meanwhile.</summary>
+    public bool RestoreBookmarks(IEnumerable<long> lines)
+    {
+        if (IsDisposed || FormattedFrom is not null || !_bookmarks.IsEmpty) return false;
+        var restored = ImmutableSortedSet.CreateRange(lines.Where(l => l >= 0));
+        if (restored.IsEmpty) return false;
+        SetBookmarks(restored);
+        return true;
     }
 
     /// <summary>Reload or rotation: the bookmarks' line numbers mean nothing now. True when there were some.</summary>

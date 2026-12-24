@@ -116,6 +116,7 @@ public partial class MainWindowViewModel : ObservableObject
             return null;
         }
         Tabs.Add(tab);
+        TrackBookmarks(tab, full);
         ConfigureFormat(tab);
         SelectedTab = tab;
         AddRecent(full);

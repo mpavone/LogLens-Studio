@@ -39,7 +39,7 @@ public partial class MainWindowViewModel
     /// <summary>Replaces the settings and saves them.</summary>
     private void UpdateSettings(AppSettings settings)
     {
-        settings = PruneFormatOverrides(settings);
+        settings = PruneBookmarks(PruneFormatOverrides(settings));
         _settings = settings;
         OnPropertyChanged(nameof(Settings));
         OnPropertyChanged(nameof(IsFormattedViewEnabled));

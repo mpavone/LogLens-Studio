@@ -158,8 +158,12 @@ row to open the file.
 
 - **Go › Toggle Bookmark** (Ctrl+F2) marks or unmarks the caret's line (a mark in the gutter).
 - **Go › Next Bookmark** (F2) / **Previous Bookmark** (Shift+F2) jump between them, wrapping around.
-- Bookmarks belong to the tab and live in memory only: they are lost when the tab is closed, and cleared
-  when the file is replaced or rotated (the notice says *"… — bookmarks cleared"*).
+- Bookmarks belong to the tab, and are cleared when the file is replaced or rotated (the notice says
+  *"… — bookmarks cleared"*).
+- The bookmarks of the plain view are kept for the next start, for the recent files (`bookmarks` in the
+  [settings](#settings)). When the file is opened again they come back if it is the same file, or the same file
+  grown at the end (a log still being written); a file that was replaced or got shorter loses them. The bookmarks
+  of a formatted view are lines of its formatted copy: they last while the tab is open.
 
 ## Follow (tail) and file changes
 
@@ -482,13 +486,14 @@ left in place.
 | `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
 | `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
 | `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
+| `bookmarks` | Bookmarks of the plain view: full file path → the file's length, a hash of its first 4 KiB and the bookmarked lines (0-based); kept only for the recent files | `{}` | path → bookmarks (at most 10,000 per file) |
 | `showLineNumbers` | **View › Line Numbers**: the gutter with line numbers is shown | `true` | `true`, `false` |
 | `formatLineHeight` | Height of the [Format Line](#format-line) panel in pixels, set by dragging its top edge | `220` | 80–4000 |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
-The file is written by LogLens Studio when you change the font, resize the Format Line panel or open a file (recent
-files). A missing file means defaults. An unreadable or invalid file never prevents LogLens Studio from starting or opening files: the
-invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
+The file is written by LogLens Studio when you change the font, the line numbers or the bookmarks, resize the
+Format Line panel or open a file (recent files). A missing file means defaults. An unreadable or invalid file never
+prevents LogLens Studio from starting or opening files: the invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
 to defaults: …"*). Unknown keys are ignored.
 
 ## Keyboard shortcuts
@@ -572,7 +577,6 @@ Current limitations:
 - Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
   open file through a link is not detected as "the open document itself".
 - Find next / previous shows *"Searching…"* but no percentage (find all shows its progress).
-- Bookmarks are not saved.
 
 ## Manual checks
 
