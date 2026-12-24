@@ -45,6 +45,17 @@ public partial class MainWindowViewModel
         Save(settings);
     }
 
+    /// <summary>Keeps the Format Line panel's height (dragged in a tab) for every tab and the next start: rounded to
+    /// whole pixels and clamped to <see cref="AppSettings.MinFormatLineHeight"/>–<see cref="AppSettings.MaxFormatLineHeight"/>;
+    /// not finite = ignored.</summary>
+    public void SetFormatLineHeight(double height)
+    {
+        if (!double.IsFinite(height)) return;
+        height = Math.Round(Math.Clamp(height, AppSettings.MinFormatLineHeight, AppSettings.MaxFormatLineHeight));
+        if (height == Settings.FormatLineHeight) return;
+        UpdateSettings(Settings with { FormatLineHeight = height });
+    }
+
     private void AddRecent(string fullPath) => SetRecent(RecentFileList.Add(RecentFiles, fullPath));
 
     private void RemoveRecent(string fullPath) => SetRecent(RecentFileList.Remove(RecentFiles, fullPath));

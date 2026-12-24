@@ -81,6 +81,12 @@ public sealed class SettingsStore
             s = s with { FormatOverrides = new Dictionary<string, string>() };
             fixes.Add("formatOverrides");
         }
+        if (!double.IsFinite(s.FormatLineHeight)
+            || s.FormatLineHeight is < AppSettings.MinFormatLineHeight or > AppSettings.MaxFormatLineHeight)
+        {
+            s = s with { FormatLineHeight = AppSettings.DefaultFormatLineHeight };
+            fixes.Add("formatLineHeight");
+        }
         return (s, fixes.Count == 0 ? null : "Invalid settings reset to defaults: " + string.Join(", ", fixes) + ".");
     }
 

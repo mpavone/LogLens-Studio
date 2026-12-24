@@ -58,6 +58,9 @@ public partial class DocumentView : UserControl
             _vm?.CancelGoToLine();
             _vm?.CancelExport();
         };
+        FormatLinePanel.Grip.DragDelta += OnFormatLineDragDelta;
+        FormatLinePanel.Grip.DragCompleted += (_, _) => _main?.SetFormatLineHeight(_formatLineHeight);
+        Root.SizeChanged += (_, _) => FormatLinePanel.Height = ClampFormatLineHeight(_formatLineHeight);
         CellDetails.GridView = CsvGrid;
         CsvGrid.ViewportChanged += OnGridViewportChanged;
         CsvGrid.SelectionChanged += (_, _) => _grid?.ReportSelection(CsvGrid.Selection.Anchor, CsvGrid.Selection.Caret);
@@ -83,6 +86,36 @@ public partial class DocumentView : UserControl
         CsvGrid.FontFamily = TextView.FontFamily;
         CsvGrid.FontSize = settings.FontSize;
         FormatLinePanel.ApplyFont(TextView.FontFamily ?? LogTextView.DefaultFontFamily, settings.FontSize);
+        _formatLineHeight = settings.FormatLineHeight;
+        FormatLinePanel.Height = ClampFormatLineHeight(_formatLineHeight);
+    }
+
+    /// <summary>The Format Line panel's chosen height: the window being too small for it only shrinks the panel while
+    /// it lasts.</summary>
+    private double _formatLineHeight = AppSettings.DefaultFormatLineHeight;
+
+    /// <summary>The text (or the grid) keeps at least this height when the Format Line panel is made taller.</summary>
+    internal const double MinTextAreaHeight = 80;
+
+    /// <summary>Dragging the panel's top edge up makes it taller; the panel's height follows the pointer.</summary>
+    private void OnFormatLineDragDelta(object? sender, VectorEventArgs e)
+    {
+        _formatLineHeight = ClampFormatLineHeight(FormatLinePanel.Height - e.Vector.Y);
+        FormatLinePanel.Height = _formatLineHeight;
+    }
+
+    /// <summary><paramref name="height"/> within <see cref="AppSettings.MinFormatLineHeight"/> and the height that leaves
+    /// <see cref="MinTextAreaHeight"/> to the text (before the first layout, only the minimum and the maximum apply).</summary>
+    private double ClampFormatLineHeight(double height)
+    {
+        double max = AppSettings.MaxFormatLineHeight;
+        if (Root.Bounds.Height > 0)
+        {
+            double others = Root.Children.OfType<Control>()
+                .Where(c => c.IsVisible && c != FormatLinePanel && c != TextArea).Sum(c => c.Bounds.Height);
+            max = Math.Min(max, Root.Bounds.Height - others - MinTextAreaHeight);
+        }
+        return Math.Clamp(height, AppSettings.MinFormatLineHeight, Math.Max(AppSettings.MinFormatLineHeight, max));
     }
 
     protected override void OnDataContextChanged(EventArgs e)

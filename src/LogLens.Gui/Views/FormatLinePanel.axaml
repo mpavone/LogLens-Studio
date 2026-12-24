@@ -4,7 +4,17 @@
              x:Class="LogLens.Gui.Views.FormatLinePanel"
              x:DataType="vm:DocumentViewModel"
              IsVisible="{Binding FormatLine.IsOpen}">
-  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+  <DockPanel>
+    <!-- The top edge: drag it to change the panel's height (kept in the settings, the same in every tab). -->
+    <Thumb x:Name="Grip" DockPanel.Dock="Top" Height="5" Cursor="SizeNorthSouth" Background="Transparent"
+           ToolTip.Tip="Drag to resize">
+      <Thumb.Template>
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderThickness="0,1,0,0"
+                  BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+        </ControlTemplate>
+      </Thumb.Template>
+    </Thumb>
     <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="8,4">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
@@ -21,5 +31,5 @@
       </DockPanel>
       <ListBox x:Name="LineList" ItemsSource="{Binding FormatLine.Rows}" SelectionMode="Single" />
     </DockPanel>
-  </Border>
+  </DockPanel>
 </UserControl>

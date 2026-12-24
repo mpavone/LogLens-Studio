@@ -6,7 +6,7 @@
              xmlns:grid="using:LogLens.Gui.Grid"
              x:Class="LogLens.Gui.Views.DocumentView"
              x:DataType="vm:DocumentViewModel">
-  <DockPanel>
+  <DockPanel x:Name="Root">
     <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"
             IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}">
       <DockPanel>
@@ -18,7 +18,7 @@
     <views:SearchBar x:Name="SearchBar" DockPanel.Dock="Top" DataContext="{Binding Search}" />
     <views:FindAllPanel x:Name="FindAllPanel" DockPanel.Dock="Bottom" Height="220" />
     <views:FormatLinePanel x:Name="FormatLinePanel" DockPanel.Dock="Bottom" Height="220" />
-    <Panel>
+    <Panel x:Name="TextArea">
     <tv:LogTextView x:Name="TextView">
       <!-- Read-only until editing exists (Phase 6): no Cut, Paste or Delete. -->
       <tv:LogTextView.ContextMenu>
