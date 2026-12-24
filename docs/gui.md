@@ -451,8 +451,9 @@ The bar above the grid sets how the file is read; the choices apply at once and 
   the caret's column: **Sort Ascending**, **Sort Descending** and **Clear Sort**.
 - A column whose non-empty cells are all numbers (as for the right alignment) is sorted by value; any other column as
   text, ignoring upper and lower case. Empty cells come last in both directions, and rows with equal cells keep their
-  order. The first 256 characters of a cell are compared.
-- The sort runs in the background; the status bar shows *"Sorting {p}%"*, and Esc in the grid cancels it. The selected
+  order. The first 64 characters of a cell are compared.
+- Sorting is available once the records are indexed (until then the dialect bar says *"Sorting is available once
+  the records are indexed"*). The sort runs in the background; the status bar shows *"Sorting {p}%"*, and Esc in the grid cancels it. The selected
   record stays selected, and the row numbers on the left are still the data row numbers of the file.
 - With the filter shown, its rows are sorted. Changing or turning off the filter, or changing the dialect, goes back
   to the file order: sort again then.

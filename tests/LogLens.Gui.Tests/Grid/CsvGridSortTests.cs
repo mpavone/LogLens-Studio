@@ -160,6 +160,38 @@ public sealed class CsvGridSortTests : IDisposable
     });
 
     [Fact]
+    public void Sort_KeepsTheCaretColumn() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, tab, grid) = await OpenGridAsync(NewFile(Orders));
+        var window = new Window { Width = 900, Height = 500, DataContext = main, Content = new DocumentView { DataContext = tab } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        grid.Select(new GridPosition(1, 2), ScrollAlign.Center);   // record 2, column amount
+        Dispatcher.UIThread.RunJobs();
+
+        await SortAsync(grid, 1, descending: false);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, grid.Caret.Column);
+        Assert.Equal(2, grid.Rows.DocumentLine(grid.Caret.Row));
+        var view = window.GetVisualDescendants().OfType<CsvGridView>().Single();
+        Assert.Equal(grid.Caret, view.Selection.Caret);
+        window.Close();
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
+    public void ToggleSort_WhileSorting_GoesOnFromThatSort() => HeadlessApp.RunAsync(async () =>
+    {
+        var (main, _, grid) = await OpenGridAsync(NewFile(Orders));
+        grid.ToggleSort(2);
+        Assert.True(grid.IsSorting);
+        grid.ToggleSort(2);   // before the first ended: descending
+        await grid.Sorted;
+        Assert.Equal((2, true), (grid.SortColumn, grid.SortDescending));
+        await main.CloseAllAsync();
+    });
+
+    [Fact]
     public void DialectChange_DropsTheSort() => HeadlessApp.RunAsync(async () =>
     {
         var (main, _, grid) = await OpenGridAsync(NewFile(Orders));

@@ -74,6 +74,14 @@ public class CsvSortTests
     }
 
     [Fact]
+    public async Task DecimalComma_InOneCell_MakesTheDotAThousandsSeparatorInAll()
+    {
+        // 1.234 is 1234 here, as in 1.234,50; unsorted by the invariant reading it would come first (1.234).
+        using var fx = await Open("v\n1.234\n500\n1.234,50\n", delimiter: ';');
+        Assert.Equal(new long[] { 2, 1, 3 }, await fx.Sort(0));
+    }
+
+    [Fact]
     public async Task ShortRecords_HaveAnEmptyCell()
     {
         using var fx = await Open("a,b\n1,z\n2\n3,a\n");

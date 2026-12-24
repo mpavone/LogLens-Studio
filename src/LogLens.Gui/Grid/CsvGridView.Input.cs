@@ -143,7 +143,7 @@ public sealed partial class CsvGridView
         }
         if (HeaderColumnAt(p) is { } headerColumn)
         {
-            HeaderClicked?.Invoke(this, headerColumn);
+            if (e.ClickCount == 1) HeaderClicked?.Invoke(this, headerColumn);   // a double-click is one click
             e.Handled = true;
             return;
         }

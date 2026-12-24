@@ -16,7 +16,7 @@ public static class CsvSort
     public const long MaxRows = 2_000_000;
 
     /// <summary>Chars of a cell compared.</summary>
-    public const int MaxKeyChars = 256;
+    public const int MaxKeyChars = 64;
 
     /// <summary>Bytes of a record read for its key.</summary>
     private const int MaxRecordBytes = 1 << 20;
@@ -58,12 +58,16 @@ public static class CsvSort
         }
         ct.ThrowIfCancellationRequested();
 
-        // Numbers when every non-empty cell is one.
+        // Numbers when every non-empty cell is one. With ';' a decimal comma in any cell makes '.' a thousands
+        // separator in all of them ("1.234" next to "1.234,50").
+        bool decimalComma = false;
+        if (index.Dialect.Delimiter == ';')
+            for (int i = 0; i < n && !decimalComma; i++) decimalComma = texts[i].Contains(',');
         double[]? numbers = new double[n];
         for (int i = 0; i < n && numbers is not null; i++)
         {
             if (texts[i].Length == 0) continue;
-            if (CsvColumns.ParseNumber(texts[i], index.Dialect) is { } value) numbers[i] = value;
+            if (CsvColumns.ParseNumber(texts[i], index.Dialect, decimalComma) is { } value) numbers[i] = value;
             else numbers = null;
         }
 
