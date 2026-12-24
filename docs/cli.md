@@ -316,7 +316,7 @@ and report:
   runs (the remote process must end and leave no terminal in a bad state).
 - `TERM=xterm-256color` in a real terminal emulator, and a 16-colour terminal (`TERM=xterm`, or the Linux
   console).
-- PuTTY, Windows Terminal (Windows has never been run), macOS Terminal.
+- PuTTY, Windows Terminal, macOS Terminal (macOS has not been tried).
 - Resizing the window while it runs, including very small sizes: the screen redraws and the status line
   stays in place.
 - Shift+drag selection and copy in each terminal above.

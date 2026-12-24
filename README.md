@@ -199,8 +199,9 @@ dotnet run -c Release --project tools/LogGen -- --out app.log --size 1GB --seed 
 
 ## Platforms
 
-Windows, Linux and macOS (x64 and arm64). Development and measurements so far are on Linux; Windows
-and macOS behaviour is described in [docs/locking.md](docs/locking.md) as expected, not yet verified.
+Windows, Linux and macOS (x64 and arm64). Development and measurements are on Linux. LogLens has also
+been tried by hand on Windows, where it works; macOS has not been tried yet. How files are shared with the
+program writing them on Windows and macOS is described in [docs/locking.md](docs/locking.md).
 
 ## Project status
 
