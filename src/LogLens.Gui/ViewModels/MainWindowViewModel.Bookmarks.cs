@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using LogLens.Gui.Settings;
 
 namespace LogLens.Gui.ViewModels;
@@ -18,12 +19,27 @@ public partial class MainWindowViewModel
     private void TrackBookmarks(DocumentViewModel tab, string full)
     {
         if (tab.FormattedFrom is not null) return;
-        if (FindSavedBookmarks(full) is { } saved) _bookmarkWork = RestoreBookmarksAsync(tab, full, saved);
+        if (FindSavedBookmarks(full) is { } saved) _bookmarkWork = After(_bookmarkWork, () => RestoreBookmarksAsync(tab, full, saved));
         tab.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(DocumentViewModel.Bookmarks) && !tab.IsDisposed)
-                _bookmarkWork = SaveBookmarksAsync(tab, full);
+                _bookmarkWork = After(_bookmarkWork, () => SaveBookmarksAsync(tab, full));
         };
+    }
+
+    /// <summary>UI thread: runs <paramref name="next"/> once <paramref name="previous"/> ended, so that an older save
+    /// never lands after a newer one. Never faults.</summary>
+    private static async Task After(Task previous, Func<Task> next)
+    {
+        await previous;   // never faults
+        try
+        {
+            await next();
+        }
+        catch (Exception e)
+        {
+            Trace.TraceWarning($"LogLens: keeping the bookmarks failed: {e}");
+        }
     }
 
     private SavedBookmarks? FindSavedBookmarks(string full) =>
@@ -42,7 +58,8 @@ public partial class MainWindowViewModel
 
     private async Task SaveBookmarksAsync(DocumentViewModel tab, string full)
     {
-        var lines = tab.Bookmarks.ToList();
+        if (tab.IsDisposed) return;
+        var lines = tab.Bookmarks.ToList();   // as they are now, not when the change was queued
         var saved = lines.Count == 0 ? null : await Task.Run(() => SavedBookmarks.Capture(full, lines));
         if (lines.Count > 0 && saved is null) return;   // unreadable now: the last saved ones stay
         SetSavedBookmarks(full, saved);
