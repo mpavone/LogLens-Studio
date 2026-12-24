@@ -13,8 +13,10 @@ command-line tool instead ([docs/cli.md](cli.md)).
 
 ## Install and run
 
-There is no package yet (installers and self-contained executables come with Phase 7). Run it from a
-clone of the repository with the .NET 10 SDK:
+The [release archives](https://github.com/mpavone/LogLens-Studio/releases) contain a self-contained
+`loglens-studio` for Linux x64, Windows x64 and macOS; no .NET install is needed (see "Getting started" in the
+[README](../README.md#getting-started) for the Linux installer). From a clone of the repository, with the .NET 10
+SDK:
 
 ```
 dotnet run -c Release --project src/LogLens.Gui -- [file ...]
@@ -556,9 +558,8 @@ XML files.
 
 ## Known limitations
 
-Planned for a later phase:
-
-- **Phase 7:** installers, a macOS `.app` bundle, self-contained executables.
+Not yet available: a macOS `.app` bundle and installers for Windows and macOS (on those, run the programs from the
+unpacked release archive).
 
 Not part of the first release: log format profiles (go to a time, next/previous error, filter by level,
 highlighting rules) and editing.

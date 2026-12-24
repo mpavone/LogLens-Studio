@@ -22,8 +22,10 @@ dotnet run -c Release --project tools/LogGen -- --out logs/app-utf16.log --size 
 
 ## Install and run
 
-There is no package yet (self-contained executables come with Phase 7). Until then, run it from a
-clone of the repository with the .NET 10 SDK:
+The [release archives](https://github.com/mpavone/LogLens-Studio/releases) contain a self-contained
+`loglens` for Linux x64, Windows x64 and macOS; no .NET install is needed (see "Getting started" in the
+[README](../README.md#getting-started) for the Linux installer). From a clone of the repository, with the .NET 10
+SDK:
 
 ```
 dotnet run --project src/LogLens.Cli -- <command> [arguments] [options]
@@ -690,7 +692,6 @@ itself prints its first line in under a millisecond). Files are never loaded who
 - No `filter` command, log profiles (`--profile`, `profiles list`), level or time-range filtering, and
   `stats` shows no time range or counts per level; no colours or highlighting rules. These are not part of
   the first release.
-- Not yet packaged as a self-contained executable (Phase 7): a .NET 10 runtime or SDK is needed.
 - `tail -f` checks the file by polling (about twice a second); with `--lock detached`, growth just
   before a rotation can be lost (see above).
 - Only `search` reads standard input; UTF-16 files without a BOM need `--encoding utf-16` (or `utf-16BE`).
