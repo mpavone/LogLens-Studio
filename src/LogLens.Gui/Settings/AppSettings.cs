@@ -16,6 +16,10 @@ public sealed record AppSettings
     /// <summary>Formats the user chose with View As: full path → <c>DocumentFormat</c> name. Only paths of the recent
     /// files are kept.</summary>
     public IReadOnlyDictionary<string, string> FormatOverrides { get; init; } = new Dictionary<string, string>();
+    /// <summary>Bookmarks of the plain view: full path → bookmarks. Only paths of the recent files are kept.</summary>
+    public IReadOnlyDictionary<string, SavedBookmarks> Bookmarks { get; init; } = new Dictionary<string, SavedBookmarks>();
+    /// <summary>View › Line Numbers: the gutter with line numbers is shown.</summary>
+    public bool ShowLineNumbers { get; init; } = true;
     /// <summary>The height of the Format Line panel in pixels, chosen by dragging its top edge; the same in every tab.</summary>
     public double FormatLineHeight { get; init; } = DefaultFormatLineHeight;
 

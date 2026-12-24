@@ -81,6 +81,15 @@ public sealed class SettingsStore
             s = s with { FormatOverrides = new Dictionary<string, string>() };
             fixes.Add("formatOverrides");
         }
+        if (s.Bookmarks is null || s.Bookmarks.Any(kv => kv.Value is not { IsValid: true }))
+        {
+            s = s with
+            {
+                Bookmarks = (s.Bookmarks ?? new Dictionary<string, SavedBookmarks>())
+                    .Where(kv => kv.Value is { IsValid: true }).ToDictionary(kv => kv.Key, kv => kv.Value),
+            };
+            fixes.Add("bookmarks");
+        }
         if (!double.IsFinite(s.FormatLineHeight)
             || s.FormatLineHeight is < AppSettings.MinFormatLineHeight or > AppSettings.MaxFormatLineHeight)
         {

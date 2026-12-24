@@ -597,6 +597,8 @@ public sealed class NavigationTests
             var (saved, _) = new SettingsStore(dir).Load();
             Assert.Equal(17, saved.FontSize);
             Assert.Equal("DejaVu Sans Mono", saved.FontFamily);
+            Assert.False(saved.ShowLineNumbers);   // the next start has no line numbers either
+            Assert.False(new MainWindowViewModel { Settings = saved }.ShowLineNumbers);
             window.Close();
             await Poll.UntilAsync(() => main.Tabs.Count == 0, "tabs closed");
         }

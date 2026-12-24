@@ -13,8 +13,10 @@ command-line tool instead ([docs/cli.md](cli.md)).
 
 ## Install and run
 
-There is no package yet (installers and self-contained executables come with Phase 7). Run it from a
-clone of the repository with the .NET 10 SDK:
+The [release archives](https://github.com/mpavone/LogLens-Studio/releases) contain a self-contained
+`loglens-studio` for Linux x64, Windows x64 and macOS; no .NET install is needed (see "Getting started" in the
+[README](../README.md#getting-started) for the Linux installer). From a clone of the repository, with the .NET 10
+SDK:
 
 ```
 dotnet run -c Release --project src/LogLens.Gui -- [file ...]
@@ -60,7 +62,7 @@ scroll position, selection, search, bookmarks and follow state.
 
 - Scroll with the mouse wheel (Shift+wheel scrolls sideways), the scroll bars, Page Up / Page Down and
   the arrow keys. Ctrl+Home / Ctrl+End go to the first / last line.
-- The gutter shows 1-based line numbers; **View › Line Numbers** hides or shows it.
+- The gutter shows 1-based line numbers; **View › Line Numbers** hides or shows it (the choice is kept for the next start).
 - **Go › Go to Line…** (Ctrl+G) asks for a 1-based line number; the line is shown centred with the caret
   at its start. A number past the end goes to the last line. If indexing has not reached the line yet,
   the status bar says *"Waiting for indexing… (Esc to cancel)"* and the jump happens as soon as it does.
@@ -90,7 +92,8 @@ else the system monospace font.
 - Options: **Aa** match case, **W** whole word, **.\*** regular expression (.NET syntax). An invalid
   expression, or one too slow to run, is reported in red in the bar.
 - Every match on the visible lines is highlighted; the selected match more strongly.
-- A search through a large file runs in the background (*"Searching…"*); Esc in the text cancels it.
+- A search through a large file runs in the background; the status bar shows how much of the file it has searched
+  (*"Searching… 42%"*, counting the wrap-around to the other end of the file). Esc in the text cancels it.
   Esc in the bar closes the bar.
 - A match beyond the 65,536-byte display cap of a long line cannot be shown: the bar says *"Match is
   beyond the displayed part of a long line"* and the end of the displayed part is selected.
@@ -156,8 +159,12 @@ row to open the file.
 
 - **Go › Toggle Bookmark** (Ctrl+F2) marks or unmarks the caret's line (a mark in the gutter).
 - **Go › Next Bookmark** (F2) / **Previous Bookmark** (Shift+F2) jump between them, wrapping around.
-- Bookmarks belong to the tab and live in memory only: they are lost when the tab is closed, and cleared
-  when the file is replaced or rotated (the notice says *"… — bookmarks cleared"*).
+- Bookmarks belong to the tab, and are cleared when the file is replaced or rotated (the notice says
+  *"… — bookmarks cleared"*).
+- The bookmarks of the plain view are kept for the next start, for the recent files (`bookmarks` in the
+  [settings](#settings)). When the file is opened again they come back if it is the same file, or the same file
+  grown at the end (a log still being written); a file that was replaced or got shorter loses them. The bookmarks
+  of a formatted view are lines of its formatted copy: they last while the tab is open.
 
 ## Follow (tail) and file changes
 
@@ -480,12 +487,14 @@ left in place.
 | `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
 | `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
 | `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
+| `bookmarks` | Bookmarks of the plain view: full file path → the file's length, a hash of its first 4 KiB and the bookmarked lines (0-based); kept only for the recent files | `{}` | path → bookmarks (at most 10,000 per file) |
+| `showLineNumbers` | **View › Line Numbers**: the gutter with line numbers is shown | `true` | `true`, `false` |
 | `formatLineHeight` | Height of the [Format Line](#format-line) panel in pixels, set by dragging its top edge | `220` | 80–4000 |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
-The file is written by LogLens Studio when you change the font, resize the Format Line panel or open a file (recent
-files). A missing file means defaults. An unreadable or invalid file never prevents LogLens Studio from starting or opening files: the
-invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
+The file is written by LogLens Studio when you change the font, the line numbers or the bookmarks, resize the
+Format Line panel or open a file (recent files). A missing file means defaults. An unreadable or invalid file never
+prevents LogLens Studio from starting or opening files: the invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
 to defaults: …"*). Unknown keys are ignored.
 
 ## Keyboard shortcuts
@@ -556,9 +565,8 @@ XML files.
 
 ## Known limitations
 
-Planned for a later phase:
-
-- **Phase 7:** installers, a macOS `.app` bundle, self-contained executables.
+Not yet available: a macOS `.app` bundle and installers for Windows and macOS (on those, run the programs from the
+unpacked release archive).
 
 Not part of the first release: log format profiles (go to a time, next/previous error, filter by level,
 highlighting rules) and editing.
@@ -569,9 +577,6 @@ Current limitations:
 - The filtered view is a snapshot: in follow mode, newly appended matching lines are not added to it.
 - Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
   open file through a link is not detected as "the open document itself".
-- Find next / previous shows *"Searching…"* but no percentage (find all shows its progress).
-- The View › Line Numbers choice is not saved; every start shows line numbers.
-- Bookmarks are not saved.
 
 ## Manual checks
 

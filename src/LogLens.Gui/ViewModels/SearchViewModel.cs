@@ -1,3 +1,4 @@
+using System.Globalization;
 using LogLens.Core.Folding;
 using LogLens.Core.Viewing;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -38,6 +39,17 @@ public partial class SearchViewModel : ObservableObject
 
     /// <summary>A search running longer than this shows <see cref="SearchingMessage"/>.</summary>
     internal static readonly TimeSpan SearchingDelay = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>How often the percentage of a running search is updated in the status bar.</summary>
+    internal static readonly TimeSpan SearchingRefresh = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The status of a running search: <see cref="SearchingMessage"/>, then the part of the file searched so far
+    /// (wrapping included), as "Searching… 42%".</summary>
+    internal static string SearchingText(double fraction) => fraction < 0
+        ? SearchingMessage
+        : SearchingMessage + " " + ((int)(Math.Clamp(fraction, 0, 1) * 100)).ToString(CultureInfo.InvariantCulture) + "%";
+
+    private static bool IsSearchingText(string? status) => status?.StartsWith(SearchingMessage, StringComparison.Ordinal) == true;
 
     /// <summary>Regex timeout of the highlighter: highlighting runs on the UI thread, line by line (each at most the
     /// display cap), so a pathological pattern must give up quickly there.</summary>
@@ -205,7 +217,7 @@ public partial class SearchViewModel : ObservableObject
         _cts = null;
         cts.Cancel();
         IsSearching = false;
-        if (_status.Search == SearchingMessage) _status.Search = null;
+        if (IsSearchingText(_status.Search)) _status.Search = null;
     }
 
     [RelayCommand]
@@ -251,17 +263,19 @@ public partial class SearchViewModel : ObservableObject
         var query = CurrentQuery()!;
         if (_grid is { } grid)
         {
-            await RunAsync(ct => FindInGridAsync(grid, query, backward, ct));
+            await RunAsync(null, ct => FindInGridAsync(grid, query, backward, ct));
             return;
         }
         var rows = _rows();
         long version = rows.Version;
         var (fromLine, fromChar) = StartPosition(rows, version, backward);
-        await RunAsync(async ct =>
+        var progress = new SearchProgress();
+        await RunAsync(progress, async ct =>
         {
             var reuse = _highlighterQuery == query ? Highlighter : null;
             // Not Task.Run(…, ct): the token source is disposed below only after the work stopped using it.
-            var outcome = await Task.Run(() => SearchAsync(query, reuse, rows, fromLine, fromChar, backward, ct), CancellationToken.None);
+            var outcome = await Task.Run(() => SearchAsync(query, reuse, rows, fromLine, fromChar, backward, progress, ct),
+                CancellationToken.None);
             if (ct.IsCancellationRequested || _rows() != rows) return;   // superseded
             if (rows is FoldingRowSource && Reveal is { } reveal && outcome.Hit is { } hit)
             {
@@ -281,7 +295,7 @@ public partial class SearchViewModel : ObservableObject
     /// <summary>Runs one search: <paramref name="search"/> does the work on the thread pool and applies its outcome
     /// (UI thread) unless superseded; this keeps the state (<see cref="IsSearching"/>, <see cref="SearchingMessage"/>
     /// after <see cref="SearchingDelay"/>) and turns failures into <see cref="Error"/> or <see cref="Message"/>.</summary>
-    private async Task RunAsync(Func<CancellationToken, Task> search)
+    private async Task RunAsync(SearchProgress? progress, Func<CancellationToken, Task> search)
     {
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -289,9 +303,19 @@ public partial class SearchViewModel : ObservableObject
         IsSearching = true;
         Error = null;
         Message = null;
+        DispatcherTimer? refresh = null;
         DispatcherTimer.RunOnce(() =>
         {
-            if (_cts == cts) _status.Search = SearchingMessage;
+            if (_cts != cts) return;
+            _status.Search = SearchingText(progress?.Fraction ?? -1);
+            if (progress is null) return;
+            refresh = new DispatcherTimer { Interval = SearchingRefresh };
+            refresh.Tick += (_, _) =>
+            {
+                if (_cts == cts && IsSearchingText(_status.Search)) _status.Search = SearchingText(progress.Fraction);
+                else refresh.Stop();
+            };
+            refresh.Start();
         }, SearchingDelay);
         try
         {
@@ -317,11 +341,12 @@ public partial class SearchViewModel : ObservableObject
         }
         finally
         {
+            refresh?.Stop();
             if (_cts == cts)
             {
                 _cts = null;
                 IsSearching = false;
-                if (_status.Search == SearchingMessage) _status.Search = Message;
+                if (IsSearchingText(_status.Search)) _status.Search = Message;
             }
             cts.Dispose();
         }
@@ -390,16 +415,21 @@ public partial class SearchViewModel : ObservableObject
     /// <summary>Thread pool: the next shown hit from the position, else wrapped around once; plus the displayed length
     /// of its line.</summary>
     private async Task<Outcome> SearchAsync(SearchQuery query, TextMatcher? highlighter, IRowSource rows, long fromLine,
-        int fromChar, bool backward, CancellationToken ct)
+        int fromChar, bool backward, SearchProgress progress, CancellationToken ct)
     {
         // A new query is validated here, before the engine (which compiles it again) runs.
         highlighter ??= TextMatcher.Create(query with { RegexTimeout = HighlightRegexTimeout });
+        await _doc.WaitForIndexAsync(ct).ConfigureAwait(false);   // the offsets below need the whole index
+        long size = _doc.ByteLength;
+        long start = fromLine < _doc.LineCount ? _doc.GetLine(fromLine, 1).StartOffset : size;
         bool wrapped = false;
-        var found = await NextShownAsync(query, rows, fromLine, fromChar, backward, ct).ConfigureAwait(false);
+        var found = await NextShownAsync(query, rows, fromLine, fromChar, backward, progress.Pass(start, size, backward, false), ct)
+            .ConfigureAwait(false);
         if (found is null)
         {
             wrapped = true;
-            found = await NextShownAsync(query, rows, backward ? long.MaxValue : 0, 0, backward, ct).ConfigureAwait(false);
+            found = await NextShownAsync(query, rows, backward ? long.MaxValue : 0, 0, backward,
+                progress.Pass(start, size, backward, true), ct).ConfigureAwait(false);
         }
         if (found is not { } f) return new Outcome(null, -1, wrapped, 0, false, highlighter);
         var shown = _doc.GetLine(f.Hit.Line, VisibleLineCache.MaxDisplayBytes);
@@ -408,11 +438,11 @@ public partial class SearchViewModel : ObservableObject
 
     /// <summary>The next hit on a line the rows show, with its row; hits on hidden lines are skipped.</summary>
     private async Task<(SearchHit Hit, long Row)?> NextShownAsync(SearchQuery query, IRowSource rows, long line, int ch,
-        bool backward, CancellationToken ct)
+        bool backward, IProgress<long> reached, CancellationToken ct)
     {
         while (true)
         {
-            var hit = await _engine.FindNextAsync(_doc, query, line, ch, backward, ct).ConfigureAwait(false);
+            var hit = await _engine.FindNextAsync(_doc, query, line, ch, backward, ct, reached).ConfigureAwait(false);
             if (hit is not { } h) return null;
             if (rows is FoldingRowSource && Reveal is not null) return (h, -1);   // revealed before it is selected
             long row = rows.RowOfLine(h.Line);
@@ -448,5 +478,31 @@ public partial class SearchViewModel : ObservableObject
         _select(anchor, caret);
         _last = new LastMatch(version, hit, anchor, caret);
         Message = beyond ? BeyondDisplayMessage : outcome.Wrapped ? WrappedMessage : null;
+    }
+
+    /// <summary>How much of the file a find next / previous has searched: a fraction of the file's bytes, from the start
+    /// position to the end (backward: to the start) and then, wrapped, from the other end back to the start position;
+    /// -1 until the scan of a range reports. Written on the thread pool, read on the UI thread.</summary>
+    internal sealed class SearchProgress
+    {
+        private double _fraction = -1;
+
+        public double Fraction => Volatile.Read(ref _fraction);
+
+        /// <summary>The receiver of the offsets reached by one pass: the first from <paramref name="start"/>, or the
+        /// wrapped one.</summary>
+        public IProgress<long> Pass(long start, long size, bool backward, bool wrapped) => new Reached(offset =>
+        {
+            if (size <= 0) return;
+            long done = backward
+                ? (wrapped ? start + (size - offset) : start - offset)
+                : (wrapped ? size - start + offset : offset - start);
+            Volatile.Write(ref _fraction, Math.Clamp((double)done / size, 0, 1));
+        });
+
+        private sealed class Reached(Action<long> report) : IProgress<long>
+        {
+            public void Report(long value) => report(value);
+        }
     }
 }

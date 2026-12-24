@@ -29,6 +29,7 @@ public partial class MainWindowViewModel
     {
         ArgumentNullException.ThrowIfNull(settings);
         _settings = settings;
+        ShowLineNumbers = settings.ShowLineNumbers;
         RecentFiles.Clear();
         foreach (var path in RecentFileList.Normalize(settings.RecentFiles)) RecentFiles.Add(path);
         OnPropertyChanged(nameof(Settings));
@@ -38,7 +39,7 @@ public partial class MainWindowViewModel
     /// <summary>Replaces the settings and saves them.</summary>
     private void UpdateSettings(AppSettings settings)
     {
-        settings = PruneFormatOverrides(settings);
+        settings = PruneBookmarks(PruneFormatOverrides(settings));
         _settings = settings;
         OnPropertyChanged(nameof(Settings));
         OnPropertyChanged(nameof(IsFormattedViewEnabled));

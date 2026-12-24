@@ -46,9 +46,14 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage;
 
-    /// <summary>The gutter with line numbers is shown in every tab (View › Line Numbers).</summary>
+    /// <summary>The gutter with line numbers is shown in every tab (View › Line Numbers; kept in the settings).</summary>
     [ObservableProperty]
     private bool _showLineNumbers = true;
+
+    partial void OnShowLineNumbersChanged(bool value)
+    {
+        if (value != Settings.ShowLineNumbers) UpdateSettings(Settings with { ShowLineNumbers = value });
+    }
 
     /// <summary>The read mode new tabs open with (<see cref="AppSettings.DefaultLockMode"/>; None when unknown).</summary>
     public LockMode DefaultLockMode =>
@@ -111,6 +116,7 @@ public partial class MainWindowViewModel : ObservableObject
             return null;
         }
         Tabs.Add(tab);
+        TrackBookmarks(tab, full);
         ConfigureFormat(tab);
         SelectedTab = tab;
         AddRecent(full);
