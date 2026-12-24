@@ -62,7 +62,7 @@ scroll position, selection, search, bookmarks and follow state.
 
 - Scroll with the mouse wheel (Shift+wheel scrolls sideways), the scroll bars, Page Up / Page Down and
   the arrow keys. Ctrl+Home / Ctrl+End go to the first / last line.
-- The gutter shows 1-based line numbers; **View › Line Numbers** hides or shows it.
+- The gutter shows 1-based line numbers; **View › Line Numbers** hides or shows it (the choice is kept for the next start).
 - **Go › Go to Line…** (Ctrl+G) asks for a 1-based line number; the line is shown centred with the caret
   at its start. A number past the end goes to the last line. If indexing has not reached the line yet,
   the status bar says *"Waiting for indexing… (Esc to cancel)"* and the jump happens as soon as it does.
@@ -482,6 +482,7 @@ left in place.
 | `formattedView.indent` | Indentation of the formatted text | `2` | `2`, `4` |
 | `formattedView.maxTempGiB` | Largest temporary copy allowed, in GiB; `0` = only the free space limits it | `0` | 0 or more |
 | `formatOverrides` | Formats chosen with **View › View As**: full file path → format name (`Text`, `Json`, `JsonLines`, `Xml`, …); kept only for the recent files | `{}` | path → format name |
+| `showLineNumbers` | **View › Line Numbers**: the gutter with line numbers is shown | `true` | `true`, `false` |
 | `formatLineHeight` | Height of the [Format Line](#format-line) panel in pixels, set by dragging its top edge | `220` | 80–4000 |
 | `recentFiles` | File › Open Recent, most recent first | `[]` | up to 20 paths |
 
@@ -571,7 +572,6 @@ Current limitations:
 - Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
   open file through a link is not detected as "the open document itself".
 - Find next / previous shows *"Searching…"* but no percentage (find all shows its progress).
-- The View › Line Numbers choice is not saved; every start shows line numbers.
 - Bookmarks are not saved.
 
 ## Manual checks
