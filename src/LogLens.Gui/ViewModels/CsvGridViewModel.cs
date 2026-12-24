@@ -40,6 +40,9 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     private CsvRecordIndex _index;
     private CsvRecordRowSource _rows;
     private FilteredRowSource? _filter;   // the records shown instead of _rows, if any
+    private SortedRowSource? _sorted;     // the records of _filter or _rows in a sorted order, if any
+    private CancellationTokenSource? _sortCts;
+    private double _sortProgress;
     private long _heldRecord = -1;        // the caret's record while an empty filter is shown
     private CsvDialect _dialect;
     private IReadOnlyList<string>? _headerNames;
@@ -89,7 +92,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <summary>The rows shown: the data records (the header record skipped when <see cref="CsvDialect.HasHeader"/>),
     /// or the filter's matching records (<see cref="SetFilter"/>). <see cref="IRowSource.DocumentLine"/> is a record
     /// index either way.</summary>
-    public IRowSource Rows => (IRowSource?)_filter ?? _rows;
+    public IRowSource Rows => (IRowSource?)_sorted ?? (IRowSource?)_filter ?? _rows;
 
     /// <summary>A filter is shown (<see cref="SetFilter"/>).</summary>
     public bool IsFiltered => _filter is not null;
@@ -295,9 +298,10 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasHeader));
     }
 
-    /// <summary>New data rows (a dialect change): the filter, made over the old ones, is dropped.</summary>
+    /// <summary>New data rows (a dialect change): the filter and the sort, made over the old ones, are dropped.</summary>
     private void ReplaceRows(CsvRecordRowSource rows)
     {
+        DropSort();
         _rows = rows;
         _filter = null;
         _heldRecord = -1;
@@ -318,6 +322,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
         var old = Rows;
         long count = old.RowCount;
         long record = count == 0 ? _heldRecord : old.DocumentLine(Math.Clamp(Caret.Row, 0, count - 1));
+        DropSort();   // it sorted the rows before: sort again to sort the new ones
         _filter = filter;
         var rows = Rows;
         _heldRecord = rows.RowCount == 0 ? record : -1;
@@ -378,6 +383,146 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     /// <summary>The header name of <paramref name="column"/>, or its letter without one (as the grid's header shows).</summary>
     internal string ColumnName(int column) =>
         HeaderNames is { } names && column < names.Count && names[column].Length > 0 ? names[column] : CsvColumns.Name(column);
+
+    // ---- Sort ----
+
+    /// <summary>The column the rows are sorted by; null when they are in file order.</summary>
+    public int? SortColumn { get; private set; }
+
+    /// <summary>The sort is descending (with <see cref="SortColumn"/>).</summary>
+    public bool SortDescending { get; private set; }
+
+    /// <summary>A sort is running (<see cref="StatusText"/> shows its progress; <see cref="CancelSort"/> stops it).</summary>
+    public bool IsSorting => _sortCts is not null;
+
+    /// <summary>Completes when the sort started last has ended (tests).</summary>
+    internal Task Sorted { get; private set; } = Task.CompletedTask;
+
+    /// <summary>"Sorting is limited to …": shown in <see cref="Message"/> when the rows are too many to sort.</summary>
+    internal static string TooManyRowsMessage => string.Create(CultureInfo.InvariantCulture,
+        $"Sorting is limited to {CsvSort.MaxRows:N0} rows: filter the rows first");
+
+    /// <summary>A click on a column's header: ascending, then descending, then file order again.</summary>
+    public void ToggleSort(int column)
+    {
+        if (SortColumn == column && !SortDescending) Sort(column, descending: true);
+        else if (SortColumn == column) ClearSort();
+        else Sort(column, descending: false);
+    }
+
+    /// <summary>Sorts the rows shown now (the data records, or the filter's) by <paramref name="column"/>, on the thread
+    /// pool; the caret's record stays selected. Rows added later (indexing, follow, a find all still running) are not
+    /// in the sorted rows: sort again to include them.</summary>
+    public void Sort(int column, bool descending)
+    {
+        if (IsDisposed || column < 0) return;
+        CancelSort();
+        Message = null;
+        var baseRows = (IRowSource?)_filter ?? _rows;
+        if (baseRows.RowCount > CsvSort.MaxRows)
+        {
+            Message = TooManyRowsMessage;
+            return;
+        }
+        var cts = new CancellationTokenSource();
+        _sortCts = cts;
+        _sortProgress = 0;
+        OnPropertyChanged(nameof(IsSorting));
+        RaiseStatusChanged();
+        Sorted = SortAsync(baseRows, column, descending, cts);
+    }
+
+    private async Task SortAsync(IRowSource baseRows, int column, bool descending, CancellationTokenSource cts)
+    {
+        var progress = new Progress<double>(p =>
+        {
+            if (!ReferenceEquals(_sortCts, cts)) return;
+            _sortProgress = p;
+            RaiseStatusChanged();
+        });
+        long[] records;
+        try
+        {
+            records = await CsvSort.SortAsync(Document, Index, baseRows, column, descending, progress, cts.Token);
+        }
+        catch (Exception e)
+        {
+            if (ReferenceEquals(_sortCts, cts))
+            {
+                EndSort();
+                if (e is not OperationCanceledException) Message = "Sorting failed: " + e.Message;
+            }
+            Trace.WriteLineIf(e is not OperationCanceledException, $"LogLens: CSV sort failed: {e}");
+            cts.Dispose();
+            return;
+        }
+        bool current = ReferenceEquals(_sortCts, cts) && !IsDisposed;
+        cts.Dispose();
+        if (!current) return;
+        EndSort();
+        if (!ReferenceEquals((IRowSource?)_filter ?? _rows, baseRows)) return;   // the rows changed meanwhile
+        long record = CaretRecord();
+        _sorted = new SortedRowSource(records);
+        SortColumn = column;
+        SortDescending = descending;
+        OnSortChanged(record);
+    }
+
+    /// <summary>The rows in file order again (the filter's, when one is shown); the caret's record stays selected.</summary>
+    public void ClearSort()
+    {
+        CancelSort();
+        if (_sorted is null) return;
+        long record = CaretRecord();
+        DropSort();
+        OnSortChanged(record);
+    }
+
+    /// <summary>Stops a running sort (Esc); the rows stay as they are.</summary>
+    public void CancelSort()
+    {
+        if (_sortCts is not { } cts) return;
+        EndSort();
+        cts.Cancel();
+    }
+
+    private void EndSort()
+    {
+        _sortCts = null;
+        OnPropertyChanged(nameof(IsSorting));
+        RaiseStatusChanged();
+    }
+
+    /// <summary>Forgets the sort without moving the caret (the caller replaces the rows).</summary>
+    private void DropSort()
+    {
+        CancelSort();
+        if (_sorted is null && SortColumn is null) return;
+        _sorted = null;
+        SortColumn = null;
+        SortDescending = false;
+        OnPropertyChanged(nameof(SortColumn));
+        OnPropertyChanged(nameof(SortDescending));
+    }
+
+    private long CaretRecord()
+    {
+        var rows = Rows;
+        long count = rows.RowCount;
+        return count == 0 ? -1 : rows.DocumentLine(Math.Clamp(Caret.Row, 0, count - 1));
+    }
+
+    private void OnSortChanged(long record)
+    {
+        OnPropertyChanged(nameof(SortColumn));
+        OnPropertyChanged(nameof(SortDescending));
+        OnPropertyChanged(nameof(Rows));
+        var rows = Rows;
+        long row = record < 0 ? 0 : rows.RowOfLine(record);
+        if (row < 0) row = Math.Max(0, rows.RowCount - 1);
+        TopRow = row;
+        Select(new GridPosition(row, Caret.Column), ScrollAlign.Center);
+    }
 
     // ---- Go to ----
 
@@ -498,6 +643,8 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     internal string StatusText()
     {
         var index = Index;
+        if (IsSorting)
+            return string.Create(CultureInfo.InvariantCulture, $"Sorting {(int)Math.Clamp(_sortProgress * 100, 0, 99)}%");
         if (!index.IsComplete) return IndexingText(index.IndexedBytes, Document.ByteLength);
         long rows = DataRowCount;
         long n = rows == 0 ? 0 : DataRowNumber(Math.Clamp(Caret.Row, 0, Math.Max(0, Rows.RowCount - 1)));
@@ -532,6 +679,14 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
             Volatile.Write(ref _indexEventQueued, 0);
             if (IsDisposed) return;
             bool rebuilt = Interlocked.Exchange(ref _indexRebuilt, 0) != 0;
+            if (rebuilt && (_sorted is not null || _sortCts is not null))
+            {
+                // Its record numbers may mean other records now.
+                long top = TopRecord();
+                DropSort();
+                OnPropertyChanged(nameof(Rows));
+                if (top >= 0) ShowRecordAtTop(top);
+            }
             if (rebuilt) RequestHeader();   // record 0 may be another now
             else TryReadHeader();
             RaiseStatusChanged();
@@ -583,6 +738,7 @@ public sealed class CsvGridViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _sortCts?.Cancel();
         var index = _index;
         Unsubscribe(index);
         _rows.Dispose();

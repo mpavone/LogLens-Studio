@@ -66,6 +66,14 @@ public sealed partial class CsvGridView : Control
     public static readonly StyledProperty<bool> HasHeaderProperty =
         AvaloniaProperty.Register<CsvGridView, bool>(nameof(HasHeader));
 
+    /// <summary>The column the rows are sorted by (its header starts with ▲ or ▼); null = file order.</summary>
+    public static readonly StyledProperty<int?> SortColumnProperty =
+        AvaloniaProperty.Register<CsvGridView, int?>(nameof(SortColumn));
+
+    /// <summary>The sort of <see cref="SortColumn"/> is descending (▼).</summary>
+    public static readonly StyledProperty<bool> SortDescendingProperty =
+        AvaloniaProperty.Register<CsvGridView, bool>(nameof(SortDescending));
+
     /// <summary>Records sampled for the column widths.</summary>
     internal const int SampleRecords = 1000;
 
@@ -160,6 +168,21 @@ public sealed partial class CsvGridView : Control
         get => GetValue(RowsProperty);
         set => SetValue(RowsProperty, value);
     }
+
+    public int? SortColumn
+    {
+        get => GetValue(SortColumnProperty);
+        set => SetValue(SortColumnProperty, value);
+    }
+
+    public bool SortDescending
+    {
+        get => GetValue(SortDescendingProperty);
+        set => SetValue(SortDescendingProperty, value);
+    }
+
+    /// <summary>A click on a column's header (not on its border): the column.</summary>
+    public event EventHandler<int>? HeaderClicked;
 
     public IReadOnlyList<string>? HeaderNames
     {
@@ -327,6 +350,11 @@ public sealed partial class CsvGridView : Control
         else if (change.Property == FontFamilyProperty || change.Property == FontSizeProperty)
         {
             InvalidateSettings();
+        }
+        else if (change.Property == SortColumnProperty || change.Property == SortDescendingProperty)
+        {
+            _cells.Clear();   // the header's arrow
+            InvalidateVisual();
         }
         else if (change.Property == HasHeaderProperty)
         {

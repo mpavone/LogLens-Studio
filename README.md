@@ -84,7 +84,7 @@ start again from the new beginning of the file).
   line and F8 open the blocks they need.
 - **YAML view**: YAML files coloured in the same tab, with a background syntax check (red gutter marks, F8 to the
   next error), on files of any size.
-- **CSV grid**: CSV and TSV files as a table (dialect bar, search, filter, go to row and column, export), on files
+- **CSV grid**: CSV and TSV files as a table (dialect bar, search, filter, sort by a column, go to row and column, export), on files
   of any size.
 - Full Unicode display (emoji, CJK, right-to-left), light and dark theme.
 

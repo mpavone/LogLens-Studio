@@ -49,6 +49,8 @@ internal static class CsvGridSearch
         long fromRecord, int fromColumn, bool backward, CancellationToken ct)
     {
         highlighter ??= TextMatcher.Create(query with { RegexTimeout = SearchViewModel.HighlightRegexTimeout });
+        if (scope.Rows is SortedRowSource sorted)
+            return FindInRowOrder(scope, sorted, highlighter, column, fromRecord, fromColumn, backward, ct);
         // Under a filter only the shown records are searched: one pass, not a search per hidden hit.
         var search = new CsvCellSearch(scope.Document, scope.Index, query, column, scope.HasHeader)
         {
@@ -60,6 +62,43 @@ internal static class CsvGridSearch
         return found is { } f
             ? new FindOutcome(f.Hit, f.Row, wrapped, highlighter)
             : new FindOutcome(null, -1, wrapped, highlighter);
+    }
+
+    /// <summary>Sorted rows: the next matching cell in row order (the rows are not in file order), record by record from
+    /// the row of <paramref name="fromRecord"/>, wrapping around once. The sorted rows are few enough to be read one by
+    /// one (<see cref="CsvSort.MaxRows"/>).</summary>
+    private static FindOutcome FindInRowOrder(GridScope scope, SortedRowSource rows, TextMatcher matcher, int? column,
+        long fromRecord, int fromColumn, bool backward, CancellationToken ct)
+    {
+        long count = rows.RowCount;
+        if (count == 0) return new FindOutcome(null, -1, false, matcher);
+        long fromRow = fromRecord < 0 ? -1 : rows.RowOfLine(fromRecord);
+        if (fromRow >= 0 && rows.DocumentLine(fromRow) != fromRecord) fromRow = -1;   // not shown: from an end
+        if (fromRow < 0) (fromRow, fromColumn) = backward ? (count - 1, int.MaxValue) : (0, 0);
+        int step = backward ? -1 : 1;
+        // The caret row from its column, the other rows, then (wrapped) the rest of the caret row.
+        for (long i = 0; i <= count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            long row = ((fromRow + step * i) % count + count) % count;
+            long record = rows.DocumentLine(row);
+            if (record < 0) continue;
+            bool wrapped = backward ? row > fromRow || i == count : row < fromRow || i == count;
+            var cells = CsvRecordReader.Read(scope.Document, scope.Index, record, CsvCellSearch.MaxCellChars, MaxRecordBytes);
+            var hits = CsvCellSearch.Matches(cells, matcher, column);
+            CsvCellHit? hit = null;
+            foreach (var h in hits)
+            {
+                bool wanted = i == 0 ? (backward ? h.Column < fromColumn : h.Column >= fromColumn)
+                    : i == count ? (backward ? h.Column >= fromColumn : h.Column < fromColumn)
+                    : true;
+                if (!wanted) continue;
+                if (!backward) { hit = h; break; }
+                hit = h;   // backward: the last one
+            }
+            if (hit is { } found) return new FindOutcome(found, row, wrapped && fromRecord >= 0, matcher);
+        }
+        return new FindOutcome(null, -1, fromRecord >= 0, matcher);
     }
 
     /// <summary>The next hit on a record the rows show, with its row; hits on hidden records are skipped (the search's

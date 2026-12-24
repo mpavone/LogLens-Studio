@@ -47,6 +47,17 @@ public static class CsvColumns
         return dialect.Delimiter == ';' && IsDecimalComma(s);
     }
 
+    /// <summary>The value of a cell <see cref="IsNumber"/> accepts; null for any other cell.</summary>
+    public static double? ParseNumber(string cell, CsvDialect dialect)
+    {
+        if (!IsNumber(cell, dialect)) return null;
+        var s = cell.AsSpan().Trim();
+        if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) return value;
+        // A decimal comma (delimiter ';'): "1.234,50" → 1234.50.
+        string normal = s.ToString().Replace(".", "", StringComparison.Ordinal).Replace(',', '.');
+        return double.TryParse(normal, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ? value : null;
+    }
+
     private static bool IsInvariant(ReadOnlySpan<char> s)
     {
         int i = 0, digits = 0;

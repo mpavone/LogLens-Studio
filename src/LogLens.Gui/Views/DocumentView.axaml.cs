@@ -66,13 +66,18 @@ public partial class DocumentView : UserControl
         CsvGrid.SelectionChanged += (_, _) => _grid?.ReportSelection(CsvGrid.Selection.Anchor, CsvGrid.Selection.Caret);
         CsvGrid.CopyTooLarge += OnCopyTooLarge;   // the export of the selected rows is offered
         GridCopyWithHeaderItem.Click += (_, _) => CsvGrid.CopyInBackground(withHeader: true);
+        CsvGrid.HeaderClicked += (_, column) => _grid?.ToggleSort(column);
+        GridSortAscendingItem.Click += (_, _) => _grid?.Sort(CsvGrid.Selection.Caret.Column, descending: false);
+        GridSortDescendingItem.Click += (_, _) => _grid?.Sort(CsvGrid.Selection.Caret.Column, descending: true);
+        GridClearSortItem.Click += (_, _) => _grid?.ClearSort();
         foreach (var routed in new RoutedEvent[] { PointerWheelChangedEvent, KeyDownEvent, PointerPressedEvent })
             CsvGrid.AddHandler(routed, OnGridUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
-        // Esc in the grid (not cancelling a copy) cancels a running search and a go to row waiting for the index.
+        // Esc in the grid (not cancelling a copy) cancels a running search, sort and a go to row waiting for the index.
         CsvGrid.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
             _vm?.Search.Cancel();
+            _grid?.CancelSort();
             _vm?.CancelGoToLine();
         };
     }
@@ -236,6 +241,8 @@ public partial class DocumentView : UserControl
         CsvGrid.Rows = grid?.Rows;
         CsvGrid.HeaderNames = grid?.HeaderNames;
         CsvGrid.HasHeader = grid?.Dialect.HasHeader ?? false;
+        CsvGrid.SortColumn = grid?.SortColumn;
+        CsvGrid.SortDescending = grid?.SortDescending ?? false;
         CsvGrid.Highlighter = grid is null ? null : _vm?.Search.Highlighter;
         CsvGrid.ColumnFilter = grid is null ? null : _vm?.Search.HighlightColumn;
         if (grid is null) return;
@@ -259,6 +266,8 @@ public partial class DocumentView : UserControl
             case nameof(CsvGridViewModel.Rows): CsvGrid.Rows = grid.Rows; break;
             case nameof(CsvGridViewModel.HeaderNames): CsvGrid.HeaderNames = grid.HeaderNames; break;
             case nameof(CsvGridViewModel.Dialect): CsvGrid.HasHeader = grid.Dialect.HasHeader; break;
+            case nameof(CsvGridViewModel.SortColumn): CsvGrid.SortColumn = grid.SortColumn; break;
+            case nameof(CsvGridViewModel.SortDescending): CsvGrid.SortDescending = grid.SortDescending; break;
         }
     }
 
