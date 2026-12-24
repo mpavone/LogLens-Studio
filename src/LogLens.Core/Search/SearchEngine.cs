@@ -82,9 +82,11 @@ public sealed class SearchEngine
     /// <summary>
     /// Forward: the first hit at or after (<paramref name="fromLine"/>, <paramref name="fromChar"/>);
     /// backward: the last hit starting before it. Null when there is none (no wrap-around).
+    /// <paramref name="reached"/> receives the byte offset the scan has passed (forward: up to; backward: down to), as
+    /// the chunks end, in order; it is called on the scanning thread.
     /// </summary>
     public async Task<SearchHit?> FindNextAsync(ITextDocument doc, SearchQuery query,
-        long fromLine, int fromChar, bool backward = false, CancellationToken ct = default)
+        long fromLine, int fromChar, bool backward = false, CancellationToken ct = default, IProgress<long>? reached = null)
     {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentOutOfRangeException.ThrowIfNegative(fromLine);
@@ -124,7 +126,10 @@ public sealed class SearchEngine
         // backward the last one (keep only the last matching line of each chunk).
         var chunks = PlanChunks(doc, rangeStart, rangeEnd);
         var mode = backward ? HitMode.Last : HitMode.All;
-        await foreach (var result in ScanAsync(context, chunks, backward, mode, 1, null, ct).ConfigureAwait(false))
+        long length = rangeEnd - rangeStart;
+        var progress = reached is null ? null : new InlineProgress(f =>
+            reached.Report(backward ? rangeEnd - (long)(f * length) : rangeStart + (long)(f * length)));
+        await foreach (var result in ScanAsync(context, chunks, backward, mode, 1, progress, ct).ConfigureAwait(false))
             if (result.Hits.Count > 0) return backward ? result.Hits[^1] : result.Hits[0];
         return null;
     }
@@ -538,5 +543,11 @@ public sealed class SearchEngine
         /// <summary>End of the content of the line [<paramref name="lineStart"/>, <paramref name="lf"/>]: before a CR+LF or LF.</summary>
         private int ContentEnd(ReadOnlySpan<byte> span, int lineStart, int lf) =>
             lf > lineStart && _units.IsUnit(span, lf - _unit, '\r') ? lf - _unit : lf;
+    }
+
+    /// <summary>Reports on the caller's thread (no synchronization context involved).</summary>
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
     }
 }

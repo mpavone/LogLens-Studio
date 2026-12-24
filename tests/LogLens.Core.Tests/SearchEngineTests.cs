@@ -37,6 +37,36 @@ public class SearchEngineTests
         return (thread, task!);
     }
 
+    private sealed class Offsets : IProgress<long>
+    {
+        public List<long> Values { get; } = [];
+        public void Report(long value) { lock (Values) Values.Add(value); }
+    }
+
+    [Fact]
+    public async Task FindNextAsync_ReportsTheOffsetsReached_InOrder()
+    {
+        string text = string.Concat(Enumerable.Range(0, 2000).Select(i => $"line {i}\n"));
+        using var f = TempFile.WithText(text);
+        using var doc = await OpenIndexed(f.Path);
+        var engine = new SearchEngine(maxParallelism: 2, chunkBytes: 1024);
+        long size = doc.ByteLength;
+
+        var forward = new Offsets();
+        Assert.Null(await engine.FindNextAsync(doc, new SearchQuery("zzz"), 10, 0, ct: Ct, reached: forward));
+        long line11 = doc.GetLine(11, 1).StartOffset;
+        Assert.True(forward.Values.Count > 1);
+        Assert.Equal(forward.Values.Order(), forward.Values);
+        Assert.InRange(forward.Values[0], line11 + 1, size);
+        Assert.Equal(size, forward.Values[^1]);
+
+        var backward = new Offsets();
+        Assert.Null(await engine.FindNextAsync(doc, new SearchQuery("zzz"), 1990, 0, backward: true, ct: Ct, reached: backward));
+        Assert.True(backward.Values.Count > 1);
+        Assert.Equal(backward.Values.OrderDescending(), backward.Values);
+        Assert.Equal(0, backward.Values[^1]);
+    }
+
     [Fact]
     public async Task FindAllAsync_FromLine_SkipsEarlierLines()
     {

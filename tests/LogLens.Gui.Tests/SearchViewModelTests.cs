@@ -290,6 +290,34 @@ public sealed class SearchViewModelTests
     });
 
     [Fact]
+    public void SearchingText_ShowsThePercentage()
+    {
+        Assert.Equal("Searching…", SearchViewModel.SearchingText(-1));
+        Assert.Equal("Searching… 0%", SearchViewModel.SearchingText(0));
+        Assert.Equal("Searching… 42%", SearchViewModel.SearchingText(0.429));
+        Assert.Equal("Searching… 100%", SearchViewModel.SearchingText(1.5));
+    }
+
+    [Theory]
+    // size 1000, start at 400: forward searches 400→1000, then wrapped 0→400; backward 400→0, then wrapped 1000→400.
+    [InlineData(false, false, 400, 0)]
+    [InlineData(false, false, 700, 30)]
+    [InlineData(false, false, 1000, 60)]
+    [InlineData(false, true, 200, 80)]
+    [InlineData(false, true, 400, 100)]
+    [InlineData(true, false, 100, 30)]
+    [InlineData(true, false, 0, 40)]
+    [InlineData(true, true, 700, 70)]
+    [InlineData(true, true, 400, 100)]
+    public void SearchProgress_IsThePartOfTheFileSearched_WrappingIncluded(bool backward, bool wrapped, long offset, int percent)
+    {
+        var progress = new SearchViewModel.SearchProgress();
+        Assert.Equal(-1, progress.Fraction);
+        progress.Pass(400, 1000, backward, wrapped).Report(offset);
+        Assert.Equal(percent / 100.0, progress.Fraction, 3);
+    }
+
+    [Fact]
     public void Close_CancelsAndClearsHighlights() => HeadlessApp.RunAsync(async () =>
     {
         await using var f = await Fixture.OpenAsync(ThreeLines);

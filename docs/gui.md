@@ -92,7 +92,8 @@ else the system monospace font.
 - Options: **Aa** match case, **W** whole word, **.\*** regular expression (.NET syntax). An invalid
   expression, or one too slow to run, is reported in red in the bar.
 - Every match on the visible lines is highlighted; the selected match more strongly.
-- A search through a large file runs in the background (*"Searching…"*); Esc in the text cancels it.
+- A search through a large file runs in the background; the status bar shows how much of the file it has searched
+  (*"Searching… 42%"*, counting the wrap-around to the other end of the file). Esc in the text cancels it.
   Esc in the bar closes the bar.
 - A match beyond the 65,536-byte display cap of a long line cannot be shown: the bar says *"Match is
   beyond the displayed part of a long line"* and the end of the displayed part is selected.
@@ -576,7 +577,6 @@ Current limitations:
 - The filtered view is a snapshot: in follow mode, newly appended matching lines are not added to it.
 - Symbolic links are not resolved: a link and its target open in two tabs, and exporting onto the
   open file through a link is not detected as "the open document itself".
-- Find next / previous shows *"Searching…"* but no percentage (find all shows its progress).
 
 ## Manual checks
 
