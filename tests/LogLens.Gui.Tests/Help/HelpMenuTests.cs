@@ -26,6 +26,10 @@ public sealed class HelpMenuTests
     {
         Assert.Equal("https://github.com/mpavone/LogLens-Studio/blob/v1.1.0/docs/gui.md", AppInfo.GuideUrlOf("1.1.0"));
         Assert.Equal("https://github.com/mpavone/LogLens-Studio/issues", AppInfo.IssuesUrl);
+        Assert.Equal("https://github.com/mpavone/LogLens-Studio/issues/new?template=bug_report.yml&version=1.2.0-beta.1",
+            AppInfo.BugReportUrlOf("1.2.0-beta.1"));
+        Assert.Equal("https://github.com/mpavone/LogLens-Studio/issues/new?template=feature_request.yml",
+            AppInfo.FeatureRequestUrl);
         Assert.DoesNotContain("+", AppInfo.GuideUrl, StringComparison.Ordinal);
         Assert.EndsWith("/THIRD-PARTY-NOTICES.txt", AppInfo.OnlineUrlOf(AppInfo.NoticesFile), StringComparison.Ordinal);
     }
@@ -96,12 +100,14 @@ public sealed class HelpMenuTests
         var main = new MainWindowViewModel { Dialogs = dialogs };
 
         await main.OpenGuideCommand.ExecuteAsync(null);
-        await main.ReportProblemCommand.ExecuteAsync(null);
+        await main.ReportBugCommand.ExecuteAsync(null);
+        await main.RequestFeatureCommand.ExecuteAsync(null);
+        await main.ViewIssuesCommand.ExecuteAsync(null);
         await main.OpenProjectPageCommand.ExecuteAsync(null);
         await main.ShowShortcutsCommand.ExecuteAsync(null);
         await main.ShowAboutCommand.ExecuteAsync(null);
 
-        Assert.Equal([AppInfo.GuideUrl, AppInfo.IssuesUrl, AppInfo.RepositoryUrl], dialogs.OpenedUrls);
+        Assert.Equal([AppInfo.GuideUrl, AppInfo.BugReportUrl, AppInfo.FeatureRequestUrl, AppInfo.IssuesUrl, AppInfo.RepositoryUrl], dialogs.OpenedUrls);
         Assert.Equal(1, dialogs.ShortcutsCalls);
         Assert.Equal(1, dialogs.AboutCalls);
         Assert.Null(main.StatusMessage);
@@ -111,7 +117,7 @@ public sealed class HelpMenuTests
     public void Browser_ThatCannotStart_LeavesTheAddressInTheStatusBar() => HeadlessApp.RunAsync(async () =>
     {
         var main = new MainWindowViewModel { Dialogs = new FakeDialogs { UrlOpens = false } };
-        await main.ReportProblemCommand.ExecuteAsync(null);
+        await main.ViewIssuesCommand.ExecuteAsync(null);
         Assert.Equal($"Could not open the browser: {AppInfo.IssuesUrl}", main.StatusMessage);
 
         main.StatusMessage = null;
@@ -141,13 +147,16 @@ public sealed class HelpMenuTests
             var top = window.GetVisualDescendants().OfType<Menu>().First().Items.OfType<MenuItem>().ToList();
             Assert.Equal("_Help", top[^1].Header);
             var items = top[^1].Items.OfType<MenuItem>().ToList();
-            Assert.Equal(["_User Guide", "_Keyboard Shortcuts", "_Report a Problem…", "LogLens on _GitHub", "_About LogLens Studio"],
+            Assert.Equal(["_User Guide", "_Keyboard Shortcuts", "_Report a Bug…", "Request a _Feature…", "_View Issues",
+                    "LogLens on _GitHub", "_About LogLens Studio"],
                 items.Select(i => (string)i.Header!).ToArray());
             Assert.Same(main.OpenGuideCommand, items[0].Command);
             Assert.Same(main.ShowShortcutsCommand, items[1].Command);
-            Assert.Same(main.ReportProblemCommand, items[2].Command);
-            Assert.Same(main.OpenProjectPageCommand, items[3].Command);
-            Assert.Same(main.ShowAboutCommand, items[4].Command);
+            Assert.Same(main.ReportBugCommand, items[2].Command);
+            Assert.Same(main.RequestFeatureCommand, items[3].Command);
+            Assert.Same(main.ViewIssuesCommand, items[4].Command);
+            Assert.Same(main.OpenProjectPageCommand, items[5].Command);
+            Assert.Same(main.ShowAboutCommand, items[6].Command);
 
             window.KeyPress(Avalonia.Input.Key.F1, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.F1, null);
             Dispatcher.UIThread.RunJobs();

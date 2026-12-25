@@ -10,9 +10,17 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private Task OpenGuide() => OpenUrlAsync(AppInfo.GuideUrl);
 
-    /// <summary>Help › Report a Problem…: the project's issues, in the browser.</summary>
+    /// <summary>Help › Report a Bug…: a new bug report on GitHub, with this version filled in.</summary>
     [RelayCommand]
-    private Task ReportProblem() => OpenUrlAsync(AppInfo.IssuesUrl);
+    private Task ReportBug() => OpenUrlAsync(AppInfo.BugReportUrl);
+
+    /// <summary>Help › Request a Feature…: a new feature request on GitHub.</summary>
+    [RelayCommand]
+    private Task RequestFeature() => OpenUrlAsync(AppInfo.FeatureRequestUrl);
+
+    /// <summary>Help › View Issues: the reported bugs and requests on GitHub, to read, search and follow.</summary>
+    [RelayCommand]
+    private Task ViewIssues() => OpenUrlAsync(AppInfo.IssuesUrl);
 
     /// <summary>Help › LogLens on GitHub: the project's page, in the browser.</summary>
     [RelayCommand]
