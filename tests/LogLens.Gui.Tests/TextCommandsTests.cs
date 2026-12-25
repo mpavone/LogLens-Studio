@@ -244,7 +244,7 @@ public sealed class TextCommandsTests
         {
             var bar = window.GetVisualDescendants().OfType<Menu>().First();
             var top = Items(bar);
-            Assert.Equal(["_File", "_Edit", "_View", "_Go", "_Search"], top.Select(i => i.Header as string));
+            Assert.Equal(["_File", "_Edit", "_View", "_Go", "_Search", "_Help"], top.Select(i => i.Header as string));
             var edit = Items(top[1]);
             Assert.Equal(["_Copy", "Select _All", "Find \"beta\"", "Find All \"beta\""], edit.Select(i => i.Header as string));
             Assert.Same(tab.CopyCommand, edit[0].Command);

@@ -27,6 +27,7 @@
     <KeyBinding Gesture="Ctrl+Shift+J" Command="{Binding FormatLineCommand}" />
     <KeyBinding Gesture="F8" Command="{Binding NextFormatErrorCommand}" />
     <KeyBinding Gesture="F5" Command="{Binding ReformatCommand}" />
+    <KeyBinding Gesture="F1" Command="{Binding OpenGuideCommand}" />
     <!-- Fold: Ctrl+Shift+[ and Ctrl+Shift+]; the Ctrl+K, digit chord is handled in MainWindow.axaml.cs (FoldChord). -->
     <KeyBinding Gesture="Ctrl+Shift+OemOpenBrackets" Command="{Binding SelectedTab.CollapseNodeCommand, FallbackValue={x:Null}}" />
     <KeyBinding Gesture="Ctrl+Shift+OemCloseBrackets" Command="{Binding SelectedTab.ExpandNodeCommand, FallbackValue={x:Null}}" />
@@ -123,6 +124,15 @@
                   Command="{Binding SelectedTab.RunFindAllCommand, FallbackValue={x:Null}}" />
         <Separator />
         <MenuItem Header="Find in _Files…" InputGesture="Ctrl+Shift+H" Command="{Binding ShowFindInFilesCommand}" />
+      </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="_User Guide" InputGesture="F1" Command="{Binding OpenGuideCommand}" />
+        <MenuItem Header="_Keyboard Shortcuts" Command="{Binding ShowShortcutsCommand}" />
+        <Separator />
+        <MenuItem Header="_Report a Problem…" Command="{Binding ReportProblemCommand}" />
+        <MenuItem Header="LogLens on _GitHub" Command="{Binding OpenProjectPageCommand}" />
+        <Separator />
+        <MenuItem Header="_About LogLens Studio" Command="{Binding ShowAboutCommand}" />
       </MenuItem>
     </Menu>
     <Border DockPanel.Dock="Bottom" Padding="8,2">

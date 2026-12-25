@@ -515,6 +515,19 @@ Format Line panel or open a file (recent files). A missing file means defaults. 
 prevents LogLens Studio from starting or opening files: the invalid values are replaced by their defaults and the status bar says which (*"Invalid settings reset
 to defaults: …"*). Unknown keys are ignored.
 
+## Help menu
+
+- **User Guide** (F1) opens this guide, for the version you are running, in the browser.
+- **Keyboard Shortcuts** lists the shortcuts below, with Cmd on macOS. It works offline.
+- **Report a Problem…** opens the project's issues on GitHub. Say which version you run (Help › About) and,
+  if you can, attach a small file that shows the problem.
+- **LogLens on GitHub** opens the project's page: releases, source code and documentation.
+- **About LogLens Studio** shows the version and the license. Its **License** and **Third-Party Notices**
+  buttons show the files that come with the program (next to it, or in `share/doc/loglens` after `install.sh`);
+  a build from the source code has neither, so they open the same files on GitHub.
+
+When the browser cannot be started, the status bar shows the address so that you can open it yourself.
+
 ## Keyboard shortcuts
 
 On macOS, Cmd replaces Ctrl in the shortcuts below, with two exceptions: Ctrl+Insert stays Ctrl+Insert,
@@ -535,6 +548,8 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Go to column (CSV grid) | Ctrl+Shift+G |
 | Format Line | Ctrl+Shift+J |
 | Reformat | F5 |
+| Collapse / expand (formatted and YAML views) | Ctrl+Shift+[ / Ctrl+Shift+] (or Ctrl+Shift+- / Ctrl+Shift++) |
+| Collapse to level 1…9 / expand all | Ctrl+K, then 1…9 / Ctrl+K, then 0 |
 | Next format error (formatted view, YAML view) | F8 |
 | Find (open the search bar) | Ctrl+F |
 | Find next / previous | F3 / Shift+F3 (Enter / Shift+Enter in the bar) |
@@ -550,6 +565,9 @@ and moving the caret by word uses Alt+Left/Right (the macOS convention) instead 
 | Extend selection | Shift + any caret movement |
 | Scroll a page | Page Up / Page Down |
 | Scroll sideways | Shift+mouse wheel |
+| User guide | F1 |
+
+The same list is in the program: **Help › Keyboard Shortcuts**.
 
 ## Icon
 

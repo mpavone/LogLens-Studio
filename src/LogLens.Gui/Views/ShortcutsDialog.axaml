@@ -1,0 +1,13 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LogLens.Gui.Views.ShortcutsDialog"
+        Title="Keyboard Shortcuts" Width="700" Height="600" MinWidth="400" MinHeight="300"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <Button x:Name="CloseButton" DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,12,0,0"
+            Content="Close" IsDefault="True" IsCancel="True" MinWidth="80" />
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <Grid x:Name="Table" ColumnDefinitions="Auto,24,*" />
+    </ScrollViewer>
+  </DockPanel>
+</Window>

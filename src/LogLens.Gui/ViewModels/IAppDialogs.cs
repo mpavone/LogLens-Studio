@@ -20,4 +20,13 @@ public interface IAppDialogs
     /// <summary>Asks where to export (the platform's save picker, which confirms overwriting): a local path, or null
     /// when cancelled. <paramref name="folder"/> is where the picker starts (null = its default).</summary>
     Task<string?> PickExportTargetAsync(string suggestedName, string? folder);
+
+    /// <summary>Help › About LogLens Studio.</summary>
+    Task ShowAboutAsync();
+
+    /// <summary>Help › Keyboard Shortcuts.</summary>
+    Task ShowShortcutsAsync();
+
+    /// <summary>Opens a web page in the user's browser; false when the platform could not.</summary>
+    Task<bool> OpenUrlAsync(string url);
 }
