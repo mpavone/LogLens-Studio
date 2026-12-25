@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in LogLens Studio or the loglens command does not work as it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Help › About in LogLens Studio, or `loglens --version`.
+      placeholder: "1.1.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: program
+    attributes:
+      label: Program
+      options:
+        - LogLens Studio (desktop)
+        - loglens (command line / terminal viewer)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, step by step. If you can, attach a small file that shows the problem (remove anything confidential).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Error messages, the status bar text, screenshots.
+    validations:
+      required: true

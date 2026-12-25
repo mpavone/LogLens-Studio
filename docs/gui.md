@@ -518,9 +518,13 @@ to defaults: …"*). Unknown keys are ignored.
 ## Help menu
 
 - **User Guide** (F1) opens this guide, for the version you are running, in the browser.
-- **Keyboard Shortcuts** lists the shortcuts below, with Cmd on macOS. It works offline.
-- **Report a Problem…** opens the project's issues on GitHub. Say which version you run (Help › About) and,
-  if you can, attach a small file that shows the problem.
+- **Keyboard Shortcuts** lists the shortcuts below, with Cmd on macOS. It works offline. The window is not modal:
+  keep it open beside the text while you work; it closes with the program.
+- **Report a Bug…** opens a new bug report on GitHub, with your version already filled in. Say what you did,
+  what you expected and what happened; if you can, attach a small file that shows the problem.
+- **Request a Feature…** opens a new feature request on GitHub.
+- **View Issues** opens the list of reported bugs and requests on GitHub, to read, search and follow them
+  (https://github.com/mpavone/LogLens-Studio/issues).
 - **LogLens on GitHub** opens the project's page: releases, source code and documentation.
 - **About LogLens Studio** shows the version and the license. Its **License** and **Third-Party Notices**
   buttons show the files that come with the program (next to it, or in `share/doc/loglens` after `install.sh`);

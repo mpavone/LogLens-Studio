@@ -23,6 +23,15 @@ public static class AppInfo
         return plus < 0 ? informational : informational[..plus];
     }
 
+    /// <summary>A new bug report (the repository's bug form), with this version filled in.</summary>
+    public static string BugReportUrl => BugReportUrlOf(Version);
+
+    internal static string BugReportUrlOf(string version) =>
+        $"{IssuesUrl}/new?template=bug_report.yml&version={Uri.EscapeDataString(version)}";
+
+    /// <summary>A new feature request (the repository's feature form).</summary>
+    public const string FeatureRequestUrl = IssuesUrl + "/new?template=feature_request.yml";
+
     /// <summary>The user guide of this version (its release tag), on the project's site.</summary>
     public static string GuideUrl => GuideUrlOf(Version);
 

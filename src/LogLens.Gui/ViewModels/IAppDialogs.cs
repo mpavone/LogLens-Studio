@@ -24,7 +24,7 @@ public interface IAppDialogs
     /// <summary>Help › About LogLens Studio.</summary>
     Task ShowAboutAsync();
 
-    /// <summary>Help › Keyboard Shortcuts.</summary>
+    /// <summary>Help › Keyboard Shortcuts: a window beside the main one (not modal), closed with it.</summary>
     Task ShowShortcutsAsync();
 
     /// <summary>Opens a web page in the user's browser; false when the platform could not.</summary>
