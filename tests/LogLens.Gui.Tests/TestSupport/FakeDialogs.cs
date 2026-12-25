@@ -60,4 +60,29 @@ internal sealed class FakeDialogs : IAppDialogs
 
     public Task<FontChoice?> AskFontAsync(FontChoice current) =>
         Failure is { } f ? Task.FromException<FontChoice?>(f) : Task.FromResult(FontAnswer);
+
+    public int AboutCalls { get; private set; }
+    public int ShortcutsCalls { get; private set; }
+
+    public Task ShowAboutAsync()
+    {
+        AboutCalls++;
+        return Failure is { } f ? Task.FromException(f) : Task.CompletedTask;
+    }
+
+    public Task ShowShortcutsAsync()
+    {
+        ShortcutsCalls++;
+        return Failure is { } f ? Task.FromException(f) : Task.CompletedTask;
+    }
+
+    /// <summary>What <see cref="OpenUrlAsync"/> answers (false = the browser could not be started).</summary>
+    public bool UrlOpens { get; set; } = true;
+    public List<string> OpenedUrls { get; } = [];
+
+    public Task<bool> OpenUrlAsync(string url)
+    {
+        OpenedUrls.Add(url);
+        return Failure is { } f ? Task.FromException<bool>(f) : Task.FromResult(UrlOpens);
+    }
 }

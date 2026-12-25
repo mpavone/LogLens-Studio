@@ -48,4 +48,23 @@ internal sealed class WindowDialogs(Window owner) : IAppDialogs
     }
 
     public Task<FontChoice?> AskFontAsync(FontChoice current) => new FontDialog(current).ShowDialog<FontChoice?>(owner);
+
+    public Task ShowAboutAsync() => new AboutDialog().ShowDialog(owner);
+
+    public Task ShowShortcutsAsync() => new ShortcutsDialog().ShowDialog(owner);
+
+    public Task<bool> OpenUrlAsync(string url) => LaunchAsync(owner, url);
+
+    /// <summary>Opens <paramref name="url"/> with the platform's launcher (the browser); false when it could not.</summary>
+    internal static async Task<bool> LaunchAsync(TopLevel from, string url)
+    {
+        try
+        {
+            return await from.Launcher.LaunchUriAsync(new Uri(url));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;   // no browser, no launcher: reported by the caller
+        }
+    }
 }

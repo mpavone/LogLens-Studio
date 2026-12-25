@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LogLens.Gui.Views.AboutDialog"
+        Title="About LogLens Studio" Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="20" Spacing="14">
+    <StackPanel Orientation="Horizontal" Spacing="14">
+      <Image Source="avares://loglens-studio/Assets/loglens-256.png" Width="64" Height="64" />
+      <StackPanel VerticalAlignment="Center" Spacing="2">
+        <TextBlock x:Name="NameText" FontSize="20" FontWeight="SemiBold" />
+        <SelectableTextBlock x:Name="VersionText" />
+      </StackPanel>
+    </StackPanel>
+    <TextBlock TextWrapping="Wrap"
+               Text="A fast viewer for very large log files: plain text, JSON, XML, YAML and CSV." />
+    <StackPanel Spacing="2">
+      <TextBlock x:Name="CopyrightText" />
+      <TextBlock Text="Free software under the MIT License." />
+    </StackPanel>
+    <SelectableTextBlock x:Name="SiteText" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+    <TextBlock x:Name="ErrorText" TextWrapping="Wrap" IsVisible="False" Foreground="OrangeRed" />
+    <DockPanel>
+      <Button x:Name="OkButton" DockPanel.Dock="Right" Content="OK" IsDefault="True" IsCancel="True" MinWidth="80" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button x:Name="LicenseButton" Content="_License" />
+        <Button x:Name="NoticesButton" Content="_Third-Party Notices" />
+      </StackPanel>
+    </DockPanel>
+  </StackPanel>
+</Window>
