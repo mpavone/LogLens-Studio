@@ -51,7 +51,27 @@ internal sealed class WindowDialogs(Window owner) : IAppDialogs
 
     public Task ShowAboutAsync() => new AboutDialog().ShowDialog(owner);
 
-    public Task ShowShortcutsAsync() => new ShortcutsDialog().ShowDialog(owner);
+    private ShortcutsDialog? _shortcuts;
+
+    /// <summary>Not modal, so it can stay open beside the text while working; owned by the main window, so it closes
+    /// with it. Asked again while open, it is brought to the front instead of opening a second one.</summary>
+    public Task ShowShortcutsAsync()
+    {
+        if (_shortcuts is { } open)
+        {
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            open.Activate();
+            return Task.CompletedTask;
+        }
+        var window = new ShortcutsDialog();
+        window.Closed += (_, _) => { if (ReferenceEquals(_shortcuts, window)) _shortcuts = null; };
+        _shortcuts = window;
+        window.Show(owner);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The open Keyboard Shortcuts window, if any (tests).</summary>
+    internal ShortcutsDialog? ShortcutsWindow => _shortcuts;
 
     public Task<bool> OpenUrlAsync(string url) => LaunchAsync(owner, url);
 

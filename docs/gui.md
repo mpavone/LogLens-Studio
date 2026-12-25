@@ -518,7 +518,8 @@ to defaults: …"*). Unknown keys are ignored.
 ## Help menu
 
 - **User Guide** (F1) opens this guide, for the version you are running, in the browser.
-- **Keyboard Shortcuts** lists the shortcuts below, with Cmd on macOS. It works offline.
+- **Keyboard Shortcuts** lists the shortcuts below, with Cmd on macOS. It works offline. The window is not modal:
+  keep it open beside the text while you work; it closes with the program.
 - **Report a Problem…** opens the project's issues on GitHub. Say which version you run (Help › About) and,
   if you can, attach a small file that shows the problem.
 - **LogLens on GitHub** opens the project's page: releases, source code and documentation.

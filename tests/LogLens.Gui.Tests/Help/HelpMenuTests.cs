@@ -161,6 +161,71 @@ public sealed class HelpMenuTests
         }
     });
 
+    /// <summary>The shortcuts stay open beside the main window while working with it, once, and close with it.</summary>
+    [Fact]
+    public void ShortcutsWindow_IsNotModal_OpensOnce_AndClosesWithTheProgram() => HeadlessApp.RunAsync(async () =>
+    {
+        var main = new MainWindowViewModel();
+        var window = new MainWindow { DataContext = main, Width = 1000, Height = 700 };
+        window.Show();
+        try
+        {
+            var dialogs = Assert.IsType<WindowDialogs>(main.Dialogs);
+            var shown = main.ShowShortcutsCommand.ExecuteAsync(null);
+            Assert.True(shown.IsCompleted);   // not modal: the command does not wait for the window to close
+            await shown;
+            var shortcuts = Assert.IsType<ShortcutsDialog>(dialogs.ShortcutsWindow);
+            Assert.True(shortcuts.IsVisible);
+            Assert.Same(window, shortcuts.Owner);
+
+            main.ToggleLineNumbersCommand.Execute(null);   // the main window still works
+            Assert.False(main.ShowLineNumbers);
+
+            await main.ShowShortcutsCommand.ExecuteAsync(null);
+            Assert.Same(shortcuts, dialogs.ShortcutsWindow);   // brought to the front, not a second one
+            Assert.Single(window.OwnedWindows.OfType<ShortcutsDialog>());
+
+            var closed = new TaskCompletionSource();
+            shortcuts.Closed += (_, _) => closed.TrySetResult();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(shortcuts.IsVisible);
+            Assert.Null(dialogs.ShortcutsWindow);
+        }
+        finally
+        {
+            window.Close();
+            await main.CloseAllAsync();
+        }
+    });
+
+    [Fact]
+    public void ShortcutsWindow_ClosedByTheUser_OpensAgain() => HeadlessApp.RunAsync(async () =>
+    {
+        var main = new MainWindowViewModel();
+        var window = new MainWindow { DataContext = main, Width = 1000, Height = 700 };
+        window.Show();
+        try
+        {
+            var dialogs = Assert.IsType<WindowDialogs>(main.Dialogs);
+            await main.ShowShortcutsCommand.ExecuteAsync(null);
+            var first = dialogs.ShortcutsWindow!;
+            first.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(dialogs.ShortcutsWindow);
+            await main.ShowShortcutsCommand.ExecuteAsync(null);
+            Assert.NotNull(dialogs.ShortcutsWindow);
+            Assert.NotSame(first, dialogs.ShortcutsWindow);
+            Assert.True(dialogs.ShortcutsWindow!.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            await main.CloseAllAsync();
+        }
+    });
+
     [Fact]
     public void ShortcutsWindow_ListsEveryShortcutUnderItsGroup() => HeadlessApp.RunAsync(() =>
     {
