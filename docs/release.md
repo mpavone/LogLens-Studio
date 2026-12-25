@@ -54,3 +54,32 @@ attaches them to a **draft** release of the tag. A version with a `-` (`-alpha.3
 Review the draft on GitHub, write the notes and publish it. For a tag pushed earlier, run the workflow
 by hand (Actions › Release › Run workflow) with the tag's name; if the release already exists, its
 archives are replaced.
+
+## Microsoft Store
+
+The Store package (MSIX, Windows x64) holds LogLens Studio only, not the `loglens` command. It is built on Windows with
+PowerShell 7 and the .NET SDK of `global.json`:
+
+```
+build/package-msix.ps1 -Version 1.1.3
+```
+
+The package's identity is in `assets/windows/store-identity.json`: the three values of Partner Center › Product
+management › Product identity (they are public: every package contains them). If the three values are empty, the script
+builds a `-TEST` package, which the Store does not accept.
+
+The script writes `artifacts/store-<version>/` (not committed). To try the app, turn on Windows' Developer Mode,
+then:
+
+```
+Add-AppxPackage -Register artifacts/store-1.1.3/package/AppxManifest.xml
+```
+
+To submit a version:
+
+1. Publish the release first (see above): the app's User Guide command opens the page of the tag `v<version>`.
+2. Build the package from that tag.
+3. In Partner Center, start a submission and fill it in from [store/listing.md](store/listing.md). The Store signs the
+   package.
+
+Every submission needs a higher version than the last one.

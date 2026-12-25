@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>WinExe</OutputType>
     <AssemblyName>loglens-studio</AssemblyName>
     <RootNamespace>LogLens.Gui</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
